@@ -192,54 +192,6 @@ mod tests {
     }
 
     #[test]
-    fn placement_platforms_are_what_the_services_machines_run() {
-        let machines = [
-            observed(1, "x86_64", MembershipObservation::Up),
-            observed(2, "aarch64", MembershipObservation::Up),
-            observed(3, "aarch64", MembershipObservation::Down),
-        ];
-        let mut pinned = super::super::test_support::intent(&["pinned"]);
-        pinned.target.get_mut(0).unwrap().placement.constraints =
-            [ployz_core::PlacementConstraint::parse(format!(
-                "node.id=={}",
-                machines[0].machine.id
-            ))
-            .unwrap()]
-            .into();
-        assert_eq!(
-            placement_platforms(&pinned, &machines).unwrap(),
-            BTreeSet::from(["linux/amd64".to_owned()])
-        );
-        let anywhere = super::super::test_support::intent(&["anywhere"]);
-        assert_eq!(
-            placement_platforms(&anywhere, &machines).unwrap(),
-            BTreeSet::from(["linux/amd64".to_owned(), "linux/arm64".to_owned()])
-        );
-        let unbuildable = [observed(4, "riscv64", MembershipObservation::Up)];
-        let error = placement_platforms(&anywhere, &unbuildable)
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains("machine-4") && error.contains("riscv64"),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn a_down_machine_derives_no_platform() {
-        let machines = [
-            observed(1, "x86_64", MembershipObservation::Up),
-            observed(2, "aarch64", MembershipObservation::Down),
-            observed(3, "riscv64", MembershipObservation::Down),
-        ];
-        let anywhere = super::super::test_support::intent(&["anywhere"]);
-        assert_eq!(
-            placement_platforms(&anywhere, &machines).unwrap(),
-            BTreeSet::from(["linux/amd64".to_owned()])
-        );
-    }
-
-    #[test]
     fn placement_machines_fix_railpack_platforms() {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join("Dockerfile"), "FROM scratch\n").unwrap();

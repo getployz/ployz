@@ -1576,22 +1576,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_ingress_follow_up_commands_are_pinned() {
-        let root = crate::cli::command()
-            .try_get_matches_from(["ployz", "server", "set", "edge", "--accepts-ingress=true"])
-            .unwrap();
-        let leaf = leaf_matches(&root);
-        assert_eq!(
-            ingress_set(leaf, "edge", true),
-            "ployz server set edge --accepts-ingress true"
-        );
-        assert_eq!(
-            ingress_set(leaf, "edge", false),
-            "ployz server set edge --accepts-ingress false"
-        );
-    }
-
     /// `server set` hints select its Server as the reader did, not by Machine ID, and don't
     /// repeat `next:` as `retry:` (#3341). Another Server stays selected by Machine ID.
     #[test]

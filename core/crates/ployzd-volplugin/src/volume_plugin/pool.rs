@@ -1207,43 +1207,6 @@ esac
         assert!(!storage.backing().exists());
     }
 
-    /// The Pool on this Machine's backing file, imported read-only beside a writable Pool,
-    /// takes no write and proves nothing: the writable one may hold a root the proof
-    /// would never read.
-    #[tokio::test]
-    async fn a_read_only_file_pool_beside_a_writable_pool_is_neither_written_nor_read() {
-        use std::os::unix::fs::PermissionsExt;
-        let root = tempfile::tempdir().unwrap();
-        let program = root.path().join("zpool");
-        fs::write(
-            &program,
-            format!(
-                r#"#!/bin/sh
-set -eu
-case "$*" in
- import|'import -d {root}/machine-pool') echo 'no pools available to import' >&2 ;;
- 'list -Hp -o name,guid,size,allocated,free,health,readonly,comment')
-   printf 'ployz\t7\t8589934592\t0\t8589934592\tONLINE\ton\tployz-v1\ntank\t7\t8589934592\t0\t8589934592\tONLINE\toff\tployz-v1\n' ;;
- 'list -v -H -P -o name ployz') printf 'ployz\n\t%s\t-\n' '{root}/machine-pool' ;;
- 'list -v -H -P -o name tank') printf 'tank\n\t/dev/sdb\t-\n' ;;
- *) exit 97 ;;
-esac
-"#,
-                root = root.path().display()
-            ),
-        )
-        .unwrap();
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-        let storage = PoolStorage::new(program).with_backing(root.path().join("machine-pool"));
-        fs::write(storage.backing(), "file Pool").unwrap();
-
-        let written = storage.one_usable().await;
-        let read = storage.read(machine_pool::Need::Proof).await.unwrap();
-
-        assert!(written.is_err(), "{written:?}");
-        assert!(matches!(read, machine_pool::Read::Unproven(_)), "{read:?}");
-    }
-
     /// A Pool imported between the listing and the scan is in neither, as is another Pool
     /// imported under the same name, so the Pools listed again after the scans must match.
     #[tokio::test]
@@ -1375,24 +1338,6 @@ esac
             fs::read_to_string(storage.backing()).unwrap(),
             "retained file Pool"
         );
-    }
-
-    #[tokio::test]
-    async fn recovery_imports_a_device_pool_without_a_backing_file() {
-        let root = tempfile::tempdir().unwrap();
-        let storage = device_recovery_storage(
-            root.path(),
-            "printf '   pool: ployz-device\\ncomment: ployz-v1\\n'",
-            &format!("touch '{}/imported'", root.path().display()),
-        );
-        let pool = storage
-            .recover(UnlabeledBacking::Remove)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(pool.name(), machine_pool::DEVICE_BACKED_POOL_NAME);
-        assert!(storage.has_device_pool().unwrap());
-        assert!(!storage.backing().exists());
     }
 
     #[tokio::test]

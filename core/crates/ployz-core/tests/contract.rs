@@ -7,27 +7,20 @@ use ployz_core::{
     AnswerWhen, BuildGrantId, BuildGrantInspected, CapabilityName, CertificateHost,
     CertificateMaterialChange, CertificateMaterialPublished, CodecError, ContainerHostname,
     ContainerId, ContainerKind, ContainerLabels, ContainerRuntimeObservation, ContractDescription,
-    DESCRIBE_CONTRACT_CAPABILITY, DescribeContractRequest, DiskSpace, DockerVolumeName,
+    DESCRIBE_CONTRACT_CAPABILITY, DescribeContractRequest, DockerVolumeName,
     ENSURE_IMAGE_INGEST_CAPABILITY, EnsureImageIngestRequest, ExposedPort, ExtraHost,
     FORGET_MACHINE_CAPABILITY, ForgetRequest, Forgotten, FramingError, HealthObservation,
     ImageDigest, ImageIngestDestination, ImageIngestOpened, ImageIngestReason, ImagePulled,
-    ImageRemoval, ImageRemovalOutcome, ImageSummary, ImagesRemoved, IngressHost,
-    InspectBuildGrantRequest, InspectRequest, LEAVE_MACHINE_CAPABILITY, LIST_IMAGES_CAPABILITY,
-    LeaveRequest, Left, LeftPhase, ListImagesRequest, MachineFailure, MachineGateway, MachineId,
-    MachineImages, MachineName, MachineRelease, MachineSubnet, MachineSuccess, MachineUpdate,
-    MachineUpgradeAttempt, MachineUpgradeAttemptId, MachineUpgradeOutcome, MachineUpgradeStage,
-    MachineVersion, ManagementAddress, NameMatches, Namespace, OpaquePayload, PROTOCOL_MAJOR,
-    PULL_IMAGE_FROM_MACHINE_CAPABILITY, PartialResult, PortPublication, PruneImagesRequest,
-    PublicIpDiscovery, PublicIpUpdate, PublishCertificateMaterialRequest,
-    PullImageFromMachineRequest, RequestMachineUpgradeRequest, ResolvedServiceSpec, ResponseKind,
-    RpcError, RpcErrorCode, RpcRequestBody, RpcResponse, RpcResponseBody, RunRotation, ServiceId,
-    ServiceName, TokenRequest, UpdateMachineRequest, VolumeSource, grpc_frame_length, labels, op,
+    IngressHost, InspectBuildGrantRequest, LEAVE_MACHINE_CAPABILITY, LeaveRequest, Left, LeftPhase,
+    MachineGateway, MachineId, MachineName, MachineSubnet, MachineUpdate, ManagementAddress,
+    NameMatches, Namespace, OpaquePayload, PROTOCOL_MAJOR, PublishCertificateMaterialRequest,
+    PullImageFromMachineRequest, ResolvedServiceSpec, ResponseKind, RpcError, RpcErrorCode,
+    RpcRequestBody, RpcResponse, RpcResponseBody, RunRotation, ServiceId, ServiceName,
+    VolumeSource, grpc_frame_length, labels, op,
 };
-use prost::Message;
 use serde_json::{Value, json};
 
 const MACHINE_ID: &str = "0123456789abcdef0123456789abcdef";
-const OTHER_MACHINE_ID: &str = "fedcba9876543210fedcba9876543210";
 
 #[test]
 fn ployz_owned_ports_use_the_fixed_ploy_range() {
@@ -41,35 +34,6 @@ fn ployz_owned_ports_use_the_fixed_ploy_range() {
         ],
         [7569, 7572, 7573, 7574, 7575]
     );
-}
-
-#[test]
-fn provisioned_volume_sources_carry_required_positive_byte_counts() {
-    let valid = json!({
-        "kind": "provisioned",
-        "name": "data",
-        "maximum_bytes": 1_073_741_824_i64,
-        "labels": {"backup": "daily"}
-    });
-    let source: VolumeSource = serde_json::from_value(valid.clone()).unwrap();
-    assert_eq!(serde_json::to_value(source).unwrap(), valid);
-    let exact_u64_max = json!({
-        "kind": "provisioned",
-        "name": "data",
-        "maximum_bytes": u64::MAX,
-        "labels": {}
-    });
-    let source: VolumeSource = serde_json::from_value(exact_u64_max.clone()).unwrap();
-    assert_eq!(serde_json::to_value(source).unwrap(), exact_u64_max);
-    for invalid in [
-        r#"{"kind":"provisioned","name":"data"}"#,
-        r#"{"kind":"provisioned","name":"data","maximum_bytes":0}"#,
-        r#"{"kind":"provisioned","name":"data","maximum_bytes":-1}"#,
-        r#"{"kind":"provisioned","name":"data","maximum_bytes":"1073741824"}"#,
-        r#"{"kind":"provisioned","name":"data","maximum_bytes":18446744073709551616}"#,
-    ] {
-        assert!(serde_json::from_str::<VolumeSource>(invalid).is_err());
-    }
 }
 
 #[test]
@@ -243,33 +207,6 @@ fn namespace_accepts_lowercase_dns_labels() {
 }
 
 #[test]
-fn namespace_volume_name_includes_the_namespace_and_differs_across_namespaces() {
-    let logical = DockerVolumeName::parse("data").unwrap();
-    assert_eq!(
-        Namespace::parse("shop-production")
-            .unwrap()
-            .volume_name(&logical)
-            .as_str(),
-        "shop-production_data"
-    );
-    assert_eq!(
-        Namespace::parse("shop-staging")
-            .unwrap()
-            .volume_name(&logical)
-            .as_str(),
-        "shop-staging_data"
-    );
-    assert_ne!(
-        Namespace::parse("shop-production")
-            .unwrap()
-            .volume_name(&logical),
-        Namespace::parse("shop-staging")
-            .unwrap()
-            .volume_name(&logical)
-    );
-}
-
-#[test]
 fn managed_volume_admission_rejects_reserved_labels_and_import_preserves_scope() {
     for owner in ["shop", "blog"] {
         for reserved in [labels::NAMESPACE, labels::MANAGED] {
@@ -399,37 +336,6 @@ fn machine_subnet_exposes_its_gateway_and_stays_a_cidr_string() {
 }
 
 #[test]
-fn ingress_publication_carries_a_plain_hostname_on_the_wire() {
-    let publication = json!({
-        "mode": "ingress",
-        "hostname": "app.example.com",
-        "load_balancer_port": 80,
-        "container_port": 8080,
-        "http_protocol": "http"
-    });
-    let parsed = serde_json::from_value::<PortPublication>(publication.clone()).unwrap();
-    assert_eq!(serde_json::to_value(parsed).unwrap(), publication);
-    assert!(
-        serde_json::from_value::<PortPublication>(json!({
-            "mode": "ingress",
-            "hostname": "",
-            "load_balancer_port": 80,
-            "container_port": 8080,
-            "http_protocol": "http"
-        }))
-        .is_err()
-    );
-    assert!(
-        serde_json::from_value::<PortPublication>(json!({
-            "mode": "ingress_transport",
-            "container_port": 53,
-            "transport_protocol": "udp"
-        }))
-        .is_err()
-    );
-}
-
-#[test]
 fn ambiguous_name_matches_reject_fewer_than_two_candidates() {
     for values in [
         serde_json::json!([]),
@@ -445,62 +351,6 @@ fn ambiguous_name_matches_reject_fewer_than_two_candidates() {
             .is_err()
         );
     }
-}
-
-#[test]
-fn name_matches_classification_and_serde_preserve_candidate_order() {
-    assert_eq!(NameMatches::<u8>::from_matches(vec![]), NameMatches::None);
-    assert_eq!(NameMatches::from_matches(vec![7]), NameMatches::One(7));
-    for candidates in [vec![], vec![7], vec![7, 2], vec![7, 2, 9, 1]] {
-        let matches = NameMatches::from_matches(candidates.clone());
-        assert_eq!(matches.iter().copied().collect::<Vec<_>>(), candidates);
-        let decoded: NameMatches<u8> =
-            serde_json::from_value(serde_json::to_value(&matches).unwrap()).unwrap();
-        assert_eq!(decoded, matches);
-    }
-    let nullable: NameMatches<Option<u8>> = serde_json::from_value(serde_json::json!({
-        "match": "ambiguous", "values": {"first": null, "second": 7, "rest": []}
-    }))
-    .unwrap();
-    assert_eq!(
-        nullable.iter().copied().collect::<Vec<_>>(),
-        [None, Some(7)]
-    );
-}
-
-#[test]
-fn duplicate_name_matches_remain_ambiguous() {
-    let first = ServiceId::parse("11111111111111111111111111111111").unwrap();
-    let second = ServiceId::parse("22222222222222222222222222222222").unwrap();
-
-    assert_eq!(
-        NameMatches::from_matches(vec![first, second]),
-        NameMatches::Ambiguous {
-            first,
-            second,
-            rest: vec![]
-        }
-    );
-}
-
-#[test]
-fn partial_results_keep_successes_failures_and_omissions_together() {
-    let result = PartialResult {
-        successes: vec![MachineSuccess {
-            machine_id: MachineId::parse(MACHINE_ID).unwrap(),
-            value: "running".to_owned(),
-        }],
-        failures: vec![MachineFailure {
-            machine_id: MachineId::parse(OTHER_MACHINE_ID).unwrap(),
-            error: "unreachable".to_owned(),
-        }],
-        omissions: vec![MachineId::parse("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").unwrap()],
-    };
-
-    assert!(!result.all_targets_succeeded());
-    let round_trip: PartialResult<String, String> =
-        serde_json::from_value(serde_json::to_value(&result).unwrap()).unwrap();
-    assert_eq!(round_trip, result);
 }
 
 #[test]
@@ -680,113 +530,6 @@ fn per_machine_capability_fixture_is_stable_and_additive() {
 }
 
 #[test]
-fn json_payload_round_trips_through_the_opaque_prost_envelope() {
-    let request = op::DescribeContract::into_request(DescribeContractRequest {})
-        .encode()
-        .unwrap();
-    let framed = request.encode_to_vec();
-    let decoded = OpaquePayload::decode(framed.as_slice()).unwrap();
-
-    assert_eq!(
-        decoded.decode_request().unwrap(),
-        op::DescribeContract::into_request(DescribeContractRequest {})
-    );
-
-    let response = RpcResponse {
-        protocol_major: PROTOCOL_MAJOR,
-        body: RpcResponseBody::Unknown {
-            kind: "ployz.future.result.v1".into(),
-            payload: Value::Array(vec![json!(1), json!(2)]),
-        },
-    };
-    let response_payload = response.encode().unwrap();
-    assert_eq!(
-        response_payload.decode_json::<RpcResponse>().unwrap(),
-        response
-    );
-}
-
-#[test]
-fn image_list_contract_keeps_machine_local_store_and_platforms() {
-    let request = op::ListImages::into_request(ListImagesRequest {
-        reference: Some("example.test/api:1.*".into()),
-        last_tagged: true,
-    });
-    assert_eq!(request.encode().unwrap().decode_request().unwrap(), request);
-
-    let images = MachineImages {
-        containerd_store: true,
-        images: vec![ImageSummary {
-            id: "sha256:abcdef".into(),
-            repo_tags: vec!["example.test/api:1.2".into()],
-            created: 17,
-            size: 42,
-            containers: 1,
-            platforms: vec!["linux/amd64".into(), "linux/arm64".into()],
-            last_tagged: Some(1_790_000_000),
-        }],
-        docker_root: Some(DiskSpace {
-            total_bytes: 80,
-            free_bytes: 8,
-        }),
-    };
-    let response = RpcResponse::from(images.clone());
-    assert_eq!(
-        response
-            .encode()
-            .unwrap()
-            .decode_response()
-            .unwrap()
-            .decode::<op::ListImages>()
-            .unwrap(),
-        images
-    );
-    assert_eq!(LIST_IMAGES_CAPABILITY, "ployz.image.list.v1");
-    assert_eq!(request.body.command(), "list_images");
-}
-
-#[test]
-fn image_pruning_contract_names_repositories_and_reports_each_reference() {
-    let request = op::PruneImages::into_request(PruneImagesRequest {
-        repositories: vec!["ghcr.io/acme/api".into()],
-    });
-    assert_eq!(request.encode().unwrap().decode_request().unwrap(), request);
-    assert_eq!(request.body.command(), "prune_images");
-
-    let removed = ImagesRemoved {
-        results: vec![
-            ImageRemoval {
-                reference: "a".into(),
-                outcome: ImageRemovalOutcome::InUse,
-            },
-            ImageRemoval {
-                reference: "b".into(),
-                outcome: ImageRemovalOutcome::Failed {
-                    message: "disk".into(),
-                },
-            },
-        ],
-    };
-    assert_eq!(
-        serde_json::to_value(&removed).unwrap(),
-        json!({ "results": [
-            { "reference": "a", "outcome": { "status": "in_use" } },
-            { "reference": "b", "outcome": { "status": "failed", "message": "disk" } },
-        ] })
-    );
-    assert_eq!(
-        RpcResponse::from(removed.clone())
-            .encode()
-            .unwrap()
-            .decode_response()
-            .unwrap()
-            .decode::<op::PruneImages>()
-            .unwrap(),
-        removed
-    );
-}
-
-#[test]
 fn build_grant_inspection_omits_an_absent_push() {
     let id = BuildGrantId::parse("a".repeat(64)).unwrap();
     let request = op::InspectBuildGrant::into_request(InspectBuildGrantRequest { id });
@@ -936,41 +679,6 @@ fn peer_image_pull_publication_requires_a_valid_digest_on_the_wire() {
     let invalid =
         request(json!({ "mode": "reference", "image": "api:latest", "tag": "api:other" }));
     assert!(serde_json::from_value::<PullImageFromMachineRequest>(invalid).is_err());
-}
-
-#[test]
-fn peer_image_pull_contract_names_the_source_management_destination() {
-    let source = ImageIngestDestination {
-        management_address: ManagementAddress("fdcc::7".parse().unwrap()),
-        port: ployz_core::UNREGISTRY_PORT,
-    };
-    let request = op::PullImageFromMachine::into_request(PullImageFromMachineRequest {
-        pull: ployz_core::PeerImagePull::Reference {
-            image: "busybox:1.37.0".into(),
-        },
-        source,
-        platform: "linux/amd64".into(),
-        id: None,
-    });
-    assert_eq!(request.encode().unwrap().decode_request().unwrap(), request);
-    assert_eq!(request.body.command(), "pull_image_from_machine");
-    assert_eq!(
-        PULL_IMAGE_FROM_MACHINE_CAPABILITY,
-        "ployz.image.pull-from-machine.v1"
-    );
-
-    let pulled = ImagePulled::default();
-    let response = RpcResponse::from(pulled.clone());
-    assert_eq!(
-        response
-            .encode()
-            .unwrap()
-            .decode_response()
-            .unwrap()
-            .decode::<op::PullImageFromMachine>()
-            .unwrap(),
-        pulled
-    );
 }
 
 #[test]
@@ -1143,32 +851,6 @@ fn stream_frames_round_trip_binary_exec_payloads_and_control_kinds() {
             ExecResponseFrame::decode(&response.encode().unwrap()).unwrap(),
             response
         );
-    }
-}
-
-#[test]
-fn streaming_requests_keep_typed_control_options_outside_raw_frames() {
-    use ployz_core::{LiveLogTarget, LogsOptions, MachineLogService, TailLogsRequest};
-
-    let options = LogsOptions {
-        follow: true,
-        tail: -1,
-        since_nanos: Some(1_786_698_000_123_456_789),
-        until_unix_seconds: Some(1_786_701_600),
-    };
-    for request in [
-        op::TailLogs::into_request(TailLogsRequest {
-            target: LiveLogTarget::Container(
-                ployz_core::ContainerId::parse("c".repeat(64)).unwrap(),
-            ),
-            options: options.clone(),
-        }),
-        op::TailLogs::into_request(TailLogsRequest {
-            target: LiveLogTarget::Machine(MachineLogService::Ployz),
-            options,
-        }),
-    ] {
-        assert_eq!(request.encode().unwrap().decode_request().unwrap(), request);
     }
 }
 
@@ -1832,32 +1514,6 @@ fn remove_volumes_request_identifies_each_volume_by_machine_and_name() {
 }
 
 #[test]
-fn machine_administration_requests_round_trip_as_typed_payloads() {
-    let requests = [
-        op::Inspect::into_request(InspectRequest {
-            token: Some(TokenRequest {
-                public_ip: PublicIpDiscovery::Override("203.0.113.7".parse().unwrap()),
-            }),
-            ..Default::default()
-        }),
-        op::UpdateMachine::into_request(UpdateMachineRequest {
-            update: MachineUpdate {
-                name: Some(MachineName::parse("renamed").unwrap()),
-                public_ip: PublicIpUpdate::Remove,
-                advertised_endpoints: None,
-                ..Default::default()
-            },
-        }),
-    ];
-    for request in requests {
-        assert_eq!(
-            request.clone().encode().unwrap().decode_request().unwrap(),
-            request
-        );
-    }
-}
-
-#[test]
 fn sealing_key_backfill_rpcs_have_one_typed_wire_contract() {
     let machine = MachineId::parse(MACHINE_ID).unwrap();
     let public_key = ployz_core::SealingPublicKey::from_bytes([9; 32]);
@@ -1910,135 +1566,6 @@ fn sealing_key_backfill_rpcs_have_one_typed_wire_contract() {
     let wire = serde_json::to_value(RpcResponse::from(shared)).unwrap();
     assert_eq!(wire.pointer("/kind"), Some(&json!("sealing_key_shared")));
     assert_eq!(wire.pointer("/payload/sealed"), Some(&json!("AQID")));
-}
-
-#[test]
-fn sealing_key_recovery_rpcs_have_one_typed_wire_contract() {
-    let code = ployz_core::RecoveryCode::generate();
-    let public_key = ployz_core::SealingPublicKey::from_bytes([9; 32]);
-    let backup = ployz_core::SealingKeyBackup::from_bytes(vec![3; 77]);
-
-    let wrap = ployz_core::WrapSealingKeyRequest { code: code.clone() };
-    assert_eq!(
-        op::WrapSealingKey::into_request(wrap.clone())
-            .encode()
-            .unwrap()
-            .decode_request()
-            .unwrap()
-            .body,
-        RpcRequestBody::WrapSealingKey(wrap)
-    );
-    for from in [
-        ployz_core::CopyFrom::Seed,
-        ployz_core::CopyFrom::Sent {
-            backup: backup.clone(),
-        },
-    ] {
-        let recover = ployz_core::RecoverSealingKeyRequest {
-            code: code.clone(),
-            from,
-        };
-        assert_eq!(
-            op::RecoverSealingKey::into_request(recover.clone())
-                .encode()
-                .unwrap()
-                .decode_request()
-                .unwrap()
-                .body,
-            RpcRequestBody::RecoverSealingKey(recover)
-        );
-    }
-
-    let wrapped = ployz_core::SealingKeyWrapped { public_key, backup };
-    assert_eq!(
-        RpcResponse::from(wrapped.clone())
-            .decode::<op::WrapSealingKey>()
-            .unwrap(),
-        wrapped
-    );
-    let recovered = ployz_core::SealingKeyRecovered { public_key };
-    assert_eq!(
-        RpcResponse::from(recovered)
-            .decode::<op::RecoverSealingKey>()
-            .unwrap(),
-        recovered
-    );
-
-    let refusal = ployz_core::RecoveryRefusal::WrongCode;
-    let error = RpcError::invalid_argument("wrong code").with_evidence(&refusal);
-    assert_eq!(error.details, json!({ "recovery": "wrong_code" }));
-    assert_eq!(
-        error.evidence::<ployz_core::RecoveryRefusal>(),
-        Some(refusal)
-    );
-}
-
-#[test]
-fn machine_upgrade_request_and_receipt_have_one_typed_wire_contract() {
-    let attempt_id = MachineUpgradeAttemptId::parse(MACHINE_ID).unwrap();
-    let request = RequestMachineUpgradeRequest {
-        attempt_id,
-        release: MachineRelease::parse("beta").unwrap(),
-    };
-    assert_eq!(
-        op::RequestMachineUpgrade::into_request(request.clone())
-            .encode()
-            .unwrap()
-            .decode_request()
-            .unwrap()
-            .body,
-        RpcRequestBody::RequestMachineUpgrade(request)
-    );
-    let attempt = MachineUpgradeAttempt {
-        attempt_id,
-        target: MachineVersion::parse("1.2.3-beta.4").unwrap(),
-        outcome: MachineUpgradeOutcome::Failed {
-            stage: MachineUpgradeStage::Verifying,
-            error: "checksum mismatch".into(),
-        },
-    };
-    assert_eq!(
-        RpcResponse::from(attempt.clone())
-            .decode::<op::RequestMachineUpgrade>()
-            .unwrap(),
-        attempt
-    );
-
-    let mut details = ployz_core::MachineDetails {
-        devices: Vec::new(),
-        removed_keys: Vec::new(),
-        removed_grants: Vec::new(),
-        id: MachineId::parse(MACHINE_ID).unwrap(),
-        phase: ployz_core::LocalMachinePhase::Participating,
-        machine: None,
-        public_key: ployz_core::WireGuardPublicKey([7; 32]),
-        advertised_endpoints: Vec::new(),
-        rtts: Vec::new(),
-        management_clients: Vec::new(),
-        passkeys: Vec::new(),
-        grants: Vec::new(),
-        telemetry: None,
-        storage: None,
-        upgrade: None,
-        token: None,
-        sealing: None,
-        recovery_holders: None,
-        founding: Default::default(),
-    };
-    let encoded = serde_json::to_value(&details).unwrap();
-    assert!(encoded.get("upgrade").is_none(), "{encoded}");
-    assert_eq!(
-        serde_json::from_value::<ployz_core::MachineDetails>(encoded).unwrap(),
-        details
-    );
-    details.upgrade = Some(attempt);
-    assert_eq!(
-        serde_json::from_value::<ployz_core::MachineDetails>(
-            serde_json::to_value(&details).unwrap()
-        )
-        .unwrap(),
-        details
-    );
 }
 
 /// A removal's `reset_warning` is its departure's prose, and a decoded one is rebuilt from

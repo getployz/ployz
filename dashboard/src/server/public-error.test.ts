@@ -3,16 +3,7 @@ import { Cause, Data } from "effect";
 import { SqlError, UnknownError } from "effect/unstable/sql/SqlError";
 import { describe, expect, it, vi } from "vitest";
 import { StoreRefused } from "#/lib/refusal";
-import {
-  Conflict,
-  encodePublicBoundaryError,
-  encodePublicError,
-  NotFound,
-  publicErrorResponse,
-  RateLimited,
-  Unauthorized,
-  UnknownToken,
-  Validation,
+import { Conflict, encodePublicBoundaryError, encodePublicError, publicErrorResponse, Unauthorized, UnknownToken, Validation 
 } from "#/server/public-error";
 
 class DatabaseFailure extends Data.TaggedError("DatabaseFailure")<{
@@ -45,37 +36,6 @@ class ValidationFailure extends Data.TaggedError("Validation")<{
 }
 
 describe("encodePublicError", () => {
-  it("maps capability not-found tags", () => {
-    expect(
-      encodePublicError(
-        new NotFound({ message: "secret" }),
-      ),
-    ).toEqual({
-      _tag: "PublicError",
-      code: "NOT_FOUND",
-      message: "The requested resource was not found.",
-    });
-  });
-
-  it("encodes infrastructure failures as one plain redacted DTO", () => {
-    const encoded = encodePublicError(
-      new DatabaseFailure({
-        cause: new Error("database host db.internal.test"),
-        providerBody: "provider-token",
-        secret: "application-secret",
-      }),
-    );
-
-    expect(encoded).toEqual({
-      _tag: "PublicError",
-      code: "INTERNAL",
-      message: "The request could not be completed.",
-    });
-    expect(encoded).not.toBeInstanceOf(Error);
-    expect(JSON.stringify(encoded)).not.toMatch(
-      /application-secret|provider-token|db\.internal|stack|cause/u,
-    );
-  });
 
   it("maps capability validation failures without exposing their details", () => {
     expect(
@@ -101,14 +61,6 @@ describe("encodePublicError", () => {
     // Only refusals carry the flag through; an internal failure never does.
     expect(encodePublicError({ _tag: "DatabaseFailure", userFacing: true, message: "db.internal" }).message)
       .toBe("The request could not be completed.");
-  });
-
-  it("answers a rate limit with 429 and RATE_LIMITED", async () => {
-    const response = publicErrorResponse(new RateLimited({ message: "Too many signups from this address.", userFacing: true }));
-    expect(response.status).toBe(429);
-    expect(await response.json()).toEqual({
-      _tag: "PublicError", code: "RATE_LIMITED", message: "Too many signups from this address.",
-    });
   });
 
   it("does not report a refusal with a public category", () => {

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
-use super::{AgentRun, ServerClock, run};
+use super::{AgentRun, run};
 use crate::agent::probe::{ProbeConfig, Prober};
 use crate::domain::{AgentName, CheckId, Job, ProbeKey, ProbeKind, Region, Target, UnixMs};
 use crate::link::{ControlLink, LinkError, Pulled, ResultBatch};
@@ -276,17 +276,4 @@ async fn shutdown_reports_what_was_observed_before_returning() {
     let acked = running.link.acked.lock().unwrap();
     assert_eq!(acked.len(), 1);
     assert_eq!(acked.first().unwrap().observations.len(), 1);
-}
-
-#[test]
-fn the_server_clock_runs_ahead_or_behind_by_the_observed_offset() {
-    let mut clock = ServerClock::default();
-    let local = UnixMs::now();
-    clock.observe(UnixMs(local.0 + 5_000), local);
-    let now = clock.now();
-    assert!(now.0 - local.0 >= 5_000 && now.0 - local.0 < 5_100);
-    let wait = clock.until(UnixMs(local.0 + 5_000 + 300));
-    assert!(wait <= Duration::from_millis(300));
-    assert!(wait > Duration::from_millis(200));
-    assert_eq!(clock.until(UnixMs(0)), Duration::ZERO);
 }

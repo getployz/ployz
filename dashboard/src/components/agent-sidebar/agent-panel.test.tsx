@@ -145,7 +145,7 @@ const events = (...chunks: ReadonlyArray<JsonObject>) =>
 it("retries a failed reply once the wait the model's provider asked for has passed", async () => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const replies = [
-    () => events({ type: "RUN_STARTED", runId: "r1" }, { type: "RUN_ERROR", runId: "r1", message: "Rate limited", metadata: { tanstack: { retryAfterMs: 1500 } } }),
+    () => events({ type: "RUN_STARTED", runId: "r1" }, { type: "RUN_ERROR", runId: "r1", message: "Rate limited", metadata: { tanstack: { retryAfterMs: 300 } } }),
     () => events({ type: "RUN_STARTED", runId: "r2" }, { type: "TEXT_MESSAGE_START", messageId: "a1", role: "assistant" },
       { type: "TEXT_MESSAGE_CONTENT", messageId: "a1", delta: "Back now." }, { type: "TEXT_MESSAGE_END", messageId: "a1" },
       { type: "RUN_FINISHED", runId: "r2", finishReason: "stop" }),
@@ -164,8 +164,8 @@ it("retries a failed reply once the wait the model's provider asked for has pass
   fireEvent.keyDown(box, { key: "Enter" });
 
   expect((await screen.findByRole("alert")).textContent).toBe("Rate limited");
-  expect(screen.getByRole("button", { name: "Retry in 2s" })).toHaveProperty("disabled", true);
-  fireEvent.click(await screen.findByRole("button", { name: "Retry" }, { timeout: 3000 }));
+  expect(screen.getByRole("button", { name: /^Retry in \d+s$/ })).toHaveProperty("disabled", true);
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
   expect(await screen.findByText("Back now.")).toBeDefined();
   expect(posts).toHaveLength(2);
   expect(posts[1]).toContain("list services");

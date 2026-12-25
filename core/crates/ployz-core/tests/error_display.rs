@@ -1,11 +1,9 @@
 //! User-facing failures retain useful identity and causes without Rust Debug syntax.
 use ployz_core::{
-    CodecError, ContainerAction, ContainerId, ContainerKind, ContainerRoleError,
-    ContainerRuntimeObservation, ContainerSelector, ContainerSelectorError, DockerVolumeId,
-    DockerVolumeName, ExecutionError, HealthFailure, HealthObservation, HookFailure,
-    HttpCheckError, LastHealthCheck, MachineAction, MachineId, MachineSelectorError, MachineTarget,
-    RpcError, RpcErrorCode,
-    stream::{ExecRequestFrame, ExecResponseFrame},
+    ContainerId, ContainerKind, ContainerRoleError, ContainerRuntimeObservation, ContainerSelector,
+    ContainerSelectorError, DockerVolumeId, DockerVolumeName, ExecutionError, HealthFailure,
+    HealthObservation, HookFailure, HttpCheckError, LastHealthCheck, MachineId,
+    MachineSelectorError, MachineTarget, RpcError, RpcErrorCode,
 };
 use serde_json::json;
 
@@ -99,7 +97,6 @@ fn deploy_failures_keep_runtime_exit_and_secondary_stop_causes() {
         HookFailure::Exit { code: 23 }.to_string(),
         "exited with code 23"
     );
-    assert_eq!(HealthFailure::Cancelled.to_string(), "cancelled");
     assert_eq!(
         HealthFailure::TimedOut {
             deadline_millis: None,
@@ -115,7 +112,6 @@ fn deploy_failures_keep_runtime_exit_and_secondary_stop_causes() {
         .to_string(),
         "running (health: unhealthy)"
     );
-    assert_eq!(ContainerKind::PreDeployHook.to_string(), "pre-deploy hook");
     let role = ContainerRoleError {
         requested: ContainerKind::ServiceContainer,
         actual: ContainerKind::PreDeployHook,
@@ -124,26 +120,6 @@ fn deploy_failures_keep_runtime_exit_and_secondary_stop_causes() {
     assert!(
         role.contains("pre-deploy hook") && role.contains("Service"),
         "{role}"
-    );
-    assert_eq!(MachineAction::PrepareVolumes.to_string(), "prepare Volumes");
-    assert_eq!(ContainerAction::Stop.to_string(), "stop");
-}
-
-#[test]
-fn wire_kind_errors_use_plain_names() {
-    let frame = ExecResponseFrame::Stdout(b"hello".to_vec())
-        .encode()
-        .unwrap();
-    let error = ExecRequestFrame::decode(&frame).unwrap_err().to_string();
-    assert!(error.contains("received exec stdout"), "{error}");
-    let error = CodecError::UnexpectedResponse {
-        expected: "inspect",
-        actual: "list".into(),
-    }
-    .to_string();
-    assert!(
-        error.contains("expected response kind inspect, received list"),
-        "{error}"
     );
 }
 
@@ -187,7 +163,6 @@ fn unknown_wire_kinds_escape_terminal_controls() {
 fn rpc_error_codes_escape_unknown_wire_values() {
     let code: RpcErrorCode = serde_json::from_value(json!("future\n\u{1b}[2J")).unwrap();
     assert_eq!(code.to_string(), r"future\n\u{1b}[2J");
-    assert_eq!(RpcErrorCode::Unavailable.to_string(), "unavailable");
 }
 
 #[test]

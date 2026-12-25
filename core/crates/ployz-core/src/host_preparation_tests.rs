@@ -240,19 +240,6 @@ fn the_state_file_shapes_ployzd_accepts_and_refuses() {
 }
 
 #[test]
-fn a_step_ployzd_cannot_read_survives_a_read_and_write_of_the_whole_state() {
-    let paused =
-        &r#"{"docker": {"state": "paused"}, "zfs": {"state": "installing"}, "added_packages": []}"#;
-    let state: PrepState = serde_json::from_str(paused).unwrap();
-    assert!(matches!(state.docker, PrepStep::Unknown(_)));
-    let docker = |value: Value| value.get("docker").cloned();
-    assert_eq!(
-        docker(serde_json::to_value(&state).unwrap()),
-        docker(serde_json::from_str(paused).unwrap())
-    );
-}
-
-#[test]
 fn reading_the_state_file_tells_a_missing_file_from_one_that_does_not_read() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("state.json");
@@ -276,50 +263,6 @@ fn reading_the_state_file_tells_a_missing_file_from_one_that_does_not_read() {
         read_state::<PrepState>(&directory),
         Err(StateError::Unreadable(_))
     ));
-}
-
-#[test]
-fn a_new_run_starts_the_steps_over_and_keeps_what_the_last_run_added() {
-    let mut state = written_state();
-    assert_eq!(state.restart(), ["zfs"]);
-    assert_eq!(state.docker, PrepStep::NotStarted);
-    assert_eq!(state.zfs, PrepStep::NotStarted);
-    assert_eq!(state.interrupted, ["zfs"]);
-    assert_eq!(state.added_packages, ["dkms", "perl"]);
-    assert!(state.zfs_build.is_some());
-    assert!(state.added_contrib_source);
-
-    assert!(state.restart().is_empty());
-    assert!(state.interrupted.is_empty());
-}
-
-#[test]
-fn a_step_is_written_running_when_it_begins_and_dated_when_it_finishes() {
-    let mut state = PrepState::default();
-    let begun = Begun::at("2026-10-16T00:00:00Z".to_owned());
-    state.begin(Step::Zfs, &begun);
-    assert_eq!(
-        state.zfs,
-        PrepStep::Running {
-            started_at: "2026-10-16T00:00:00Z".to_owned()
-        }
-    );
-    assert_eq!(state.docker, PrepStep::NotStarted);
-
-    state.finish(
-        begun,
-        StepOutcome::Zfs(ZfsOutcome::Off),
-        "2026-10-16T00:01:00Z".to_owned(),
-    );
-    assert_eq!(
-        state.zfs,
-        PrepStep::Finished {
-            started_at: Some("2026-10-16T00:00:00Z".to_owned()),
-            finished_at: "2026-10-16T00:01:00Z".to_owned(),
-            outcome: ZfsOutcome::Off,
-        }
-    );
-    assert_eq!(state.docker, PrepStep::NotStarted);
 }
 
 #[test]

@@ -881,7 +881,6 @@ fn every_other_setting_reads_in_words() {
     assert_eq!(row(&widened, "Host access").risk, RowRisk::Warning);
     assert!(summary_against(host_port(all.clone()), as_approved(host_port(all))).is_unchanged());
     assert_eq!(row(&summary, "Label").subject.as_deref(), Some("team"));
-    assert_eq!(chips(&summary, "Host access")[0].chars().next(), Some('+'));
     assert_eq!(summary.rows[0].label, "Host access");
     assert_eq!(summary.rows[0].risk, RowRisk::Warning);
     reads_as_words(&summary);

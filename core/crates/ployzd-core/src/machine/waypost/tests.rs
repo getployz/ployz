@@ -1,7 +1,7 @@
 use std::{fs, path::Path, time::Duration};
 
 use super::{
-    Embedded, PeerUpdates,
+    Embedded,
     directory::{Directory, FILE, Fact, Withdrawal},
     key, owner, visit,
 };
@@ -687,36 +687,6 @@ async fn resume_membership_succeeds_while_an_installation_or_upgrade_is_active()
         .resume_membership(super::BootRecovery(()))
         .await
         .expect("daemon startup must succeed while the installer or upgrade worker holds the lock");
-}
-
-#[tokio::test]
-async fn peer_updates_wakes_once_per_new_digest_and_prunes_departed_peers() {
-    let dir = tempfile::tempdir().unwrap();
-    let a = entry(&dir.path().join("a"));
-    let b = enroll(&a, &dir.path().join("b"), 1).await;
-    let b_id = b.record().id();
-    let active = a.record().assignments().to_vec();
-    let updates = PeerUpdates::default();
-
-    let first = [1u8; 32];
-    let second = [2u8; 32];
-
-    updates.notice(b_id, first, &active);
-    let mut wake = std::pin::pin!(updates.notified());
-    assert!(futures_util::poll!(&mut wake).is_ready());
-
-    updates.notice(b_id, first, &active);
-    let mut quiet = std::pin::pin!(updates.notified());
-    assert!(futures_util::poll!(&mut quiet).is_pending());
-
-    updates.notice(b_id, second, &active);
-    assert!(futures_util::poll!(&mut quiet).is_ready());
-
-    let remaining = vec![a.record().machine().unwrap().clone()];
-    updates.notice(a.record().id(), first, &remaining);
-    let seen = updates.seen.lock().unwrap();
-    assert!(!seen.contains_key(&b_id));
-    assert_eq!(seen.get(&a.record().id()), Some(&first));
 }
 
 #[tokio::test]

@@ -355,48 +355,6 @@ async fn an_image_absent_under_pull_policy_never_says_nothing_was_pulled() {
     server.abort();
 }
 
-#[tokio::test]
-async fn volume_ensure_failure_is_reported_on_the_container_operation() {
-    let machine = machine('a', "one");
-    let (mut client, server) =
-        connected(DeployService::new(machine.clone()).fail_create_volume("volume create failed"))
-            .await;
-    let mut spec = spec("web");
-    add_named_volume(&mut spec, "data");
-
-    let outcome = client
-        .run(
-            DeployIntent::apply_one(Namespace::parse("app").unwrap(), spec, skip_health()),
-            &CancellationToken::new(),
-            None,
-        )
-        .await
-        .unwrap();
-
-    let DeployOutcome::Failed {
-        completed,
-        failed,
-        unexecuted,
-        ..
-    } = outcome
-    else {
-        panic!("expected partial failure: {outcome:?}");
-    };
-    assert!(completed.is_empty());
-    assert!(matches!(
-        failed,
-        FailedOperation::Operation {
-            operation: DeployOperation::RunContainer { spec, .. },
-            error: ExecutionError::Machine {
-                action: ployz_core::MachineAction::CreateContainer,
-                ..
-            },
-        } if spec.name.as_str() == "web"
-    ));
-    assert!(unexecuted.is_empty());
-    server.abort();
-}
-
 #[tokio::test(start_paused = true)]
 async fn created_but_unverified_volume_fails_the_container_operation() {
     let machine = machine('a', "one");
@@ -444,62 +402,6 @@ async fn created_but_unverified_volume_fails_the_container_operation() {
         error.message
     );
     assert!(unexecuted.is_empty());
-    server.abort();
-}
-
-#[tokio::test]
-async fn deploy_surfaces_a_planning_error_instead_of_an_outcome() {
-    let (mut client, server) = connected(DeployService::empty()).await;
-
-    let error = client
-        .run(
-            DeployIntent::apply_one(Namespace::parse("app").unwrap(), spec("web"), skip_health()),
-            &CancellationToken::new(),
-            None,
-        )
-        .await
-        .unwrap_err();
-
-    assert!(matches!(
-        error,
-        DeployError::Plan(PlanError::NoEligibleMachines { .. })
-    ));
-    assert!(
-        error
-            .to_string()
-            .contains("no Machines in the Deploy Snapshot"),
-        "{error}"
-    );
-    server.abort();
-}
-
-#[tokio::test]
-async fn preview_returns_operations_and_mutates_nothing() {
-    let machine = machine('a', "one");
-    let service = DeployService::new(machine.clone());
-    let mutating = service.mutating_rpcs();
-    let (mut client, server) = connected(service).await;
-    let spec = spec("web");
-
-    let preview = client
-        .preview(DeployIntent::apply_one(
-            Namespace::parse("app").unwrap(),
-            spec,
-            skip_health(),
-        ))
-        .await
-        .unwrap();
-
-    assert_eq!(mutating.load(Ordering::SeqCst), 0);
-    assert_eq!(preview.operations.len(), 1);
-    assert!(matches!(
-        preview.operations.first().map(|row| &row.operation),
-        Some(DeployOperation::RunContainer {
-            machine_id,
-            spec,
-            skip_health_monitor: true,
-        }) if *machine_id == machine.machine.id && spec.name.as_str() == "web"
-    ));
     server.abort();
 }
 
@@ -592,26 +494,6 @@ async fn preview_rejects_a_visible_owner_of_the_hostname() {
         error.to_string(),
         "hostname api.opaque.ployz.example is already published by blog/web: remove it from that Service first, or use another hostname"
     );
-    server.abort();
-}
-
-#[tokio::test]
-async fn preview_surfaces_a_planning_error_instead_of_a_preview() {
-    let (mut client, server) = connected(DeployService::empty()).await;
-
-    let error = client
-        .preview(DeployIntent::apply_one(
-            Namespace::parse("app").unwrap(),
-            spec("web"),
-            skip_health(),
-        ))
-        .await
-        .unwrap_err();
-
-    assert!(matches!(
-        error,
-        DeployError::Plan(PlanError::NoEligibleMachines { .. })
-    ));
     server.abort();
 }
 

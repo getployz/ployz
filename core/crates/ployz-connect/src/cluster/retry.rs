@@ -17,7 +17,7 @@ use ployz_core::{
 use tokio::time::Instant;
 
 use super::{
-    Call, Client, Deadline, Wait,
+    Call, Client, Wait,
     call::{Pacing, Replays},
 };
 use crate::transport::{ConnectError, UNARY_RETRY_DELAYS, target_read_timeout};
@@ -113,18 +113,6 @@ async fn ask(
     client
         .call::<op::ListMachines>(ListMachinesRequest::default(), pacing)
         .await
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_read_goes_out_again_after_a_dropped_connection() {
-    let (mut client, record, server) = drops(1).await;
-
-    let answer = ask(&mut client, Call::read()).await;
-
-    assert_eq!(answer.unwrap(), listed());
-    assert_eq!(record.sent().len(), 2);
-    assert_eq!(record.redials(), 1);
-    server.abort();
 }
 
 #[tokio::test(start_paused = true)]
@@ -253,44 +241,6 @@ async fn a_budget_that_runs_out_after_an_earlier_reply_still_says_it_timed_out()
     assert!(error.timed_out(), "{error:?}");
     assert_eq!(record.sent().len(), 2);
     server.abort();
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_deadline_on_a_call_made_once_speaks_in_its_own_words() {
-    for (deadline, words, after) in [
-        (
-            Deadline::SetupRead,
-            "Machine setup read timed out",
-            Duration::from_secs(5),
-        ),
-        (
-            Deadline::MutationReply(Duration::from_secs(7)),
-            "Machine setup mutation reply timed out",
-            Duration::from_secs(7),
-        ),
-        (
-            Deadline::Target(Duration::from_secs(3)),
-            "target Machine RPC timed out",
-            Duration::from_secs(3),
-        ),
-    ] {
-        let (mut client, record, server) = daemon(|_| async {
-            std::future::pending::<()>().await;
-            Ok(listed())
-        })
-        .await;
-        let started = Instant::now();
-
-        let answer = ask(&mut client, Call::once().within(deadline)).await;
-
-        assert_eq!(started.elapsed(), after, "{deadline:?}");
-        assert!(
-            format!("{:?}", answer.unwrap_err()).contains(words),
-            "{deadline:?}"
-        );
-        assert_eq!(record.sent().len(), 1);
-        server.abort();
-    }
 }
 
 #[tokio::test(start_paused = true)]

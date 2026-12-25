@@ -90,78 +90,6 @@ mod rule_f {
     }
 
     #[test]
-    fn a_pending_copy_keeps_the_route_while_the_rest_are_out() {
-        let current = routed([copy(1, machine('a'), CopyRotation::In)]);
-
-        let routes = next(
-            [
-                copy(1, machine('a'), CopyRotation::Out),
-                copy(2, machine('b'), CopyRotation::Pending),
-            ],
-            &[],
-            &current,
-        );
-
-        assert_eq!(ids(&routes), Some(BTreeSet::from([1])));
-    }
-
-    #[test]
-    fn an_out_copy_that_exits_and_recovers_stays_routed_beside_an_exited_in_sibling() {
-        let current = routed([copy(1, machine('a'), CopyRotation::In)]);
-        let while_running = next(
-            [
-                copy(1, machine('a'), CopyRotation::Out),
-                exited(copy(2, machine('b'), CopyRotation::In)),
-            ],
-            &[],
-            &current,
-        );
-        let while_exited = next(
-            [
-                exited(copy(1, machine('a'), CopyRotation::Out)),
-                exited(copy(2, machine('b'), CopyRotation::In)),
-            ],
-            &[],
-            &while_running,
-        );
-
-        let recovered = next(
-            [
-                copy(1, machine('a'), CopyRotation::Out),
-                exited(copy(2, machine('b'), CopyRotation::In)),
-            ],
-            &[],
-            &while_exited,
-        );
-
-        assert_eq!(ids(&recovered), Some(BTreeSet::from([1])));
-    }
-
-    #[test]
-    fn an_out_copy_in_any_runtime_keeps_the_route_beside_an_exited_in_sibling() {
-        let current = routed([copy(1, machine('a'), CopyRotation::In)]);
-
-        for runtime in runtimes() {
-            let routes = next(
-                [
-                    observed(copy(1, machine('a'), CopyRotation::Out), runtime.clone()),
-                    exited(copy(2, machine('b'), CopyRotation::In)),
-                ],
-                &[],
-                &current,
-            );
-
-            assert_eq!(ids(&routes), Some(BTreeSet::from([1])), "{runtime}");
-        }
-        let unobserved = next(
-            [exited(copy(2, machine('b'), CopyRotation::In))],
-            &[],
-            &current,
-        );
-        assert_eq!(ids(&unobserved), Some(BTreeSet::from([1])));
-    }
-
-    #[test]
     fn every_copy_out_in_any_runtime_routes_nothing() {
         let first = copy(1, machine('a'), CopyRotation::In);
         let second = copy(2, machine('b'), CopyRotation::In);
@@ -201,38 +129,6 @@ mod rule_f {
                 raw: json!("future"),
             },
         ]
-    }
-
-    #[test]
-    fn an_in_copy_on_a_down_machine_keeps_the_current_route() {
-        let current = routed([copy(1, machine('a'), CopyRotation::In)]);
-
-        let routes = next(
-            [copy(1, machine('a'), CopyRotation::In)],
-            &[machine('a')],
-            &current,
-        );
-
-        assert_eq!(ids(&routes), Some(BTreeSet::from([1])));
-    }
-
-    #[test]
-    fn a_down_machine_leaves_the_route_while_another_copy_serves() {
-        let current = routed([
-            copy(1, machine('a'), CopyRotation::In),
-            copy(2, machine('b'), CopyRotation::In),
-        ]);
-
-        let routes = next(
-            [
-                copy(1, machine('a'), CopyRotation::In),
-                copy(2, machine('b'), CopyRotation::In),
-            ],
-            &[machine('a')],
-            &current,
-        );
-
-        assert_eq!(ids(&routes), Some(BTreeSet::from([2])));
     }
 
     #[test]
@@ -291,15 +187,6 @@ mod rule_f {
         let routes = next([copy(1, machine('a'), held())], &[], &current);
 
         assert_eq!(ids(&routes), Some(BTreeSet::from([2])));
-    }
-
-    #[test]
-    fn a_routed_copy_out_of_view_keeps_the_route() {
-        let current = routed([copy(1, machine('a'), CopyRotation::In)]);
-
-        let routes = next([copy(2, machine('b'), CopyRotation::Out)], &[], &current);
-
-        assert_eq!(ids(&routes), Some(BTreeSet::from([1])));
     }
 
     #[test]

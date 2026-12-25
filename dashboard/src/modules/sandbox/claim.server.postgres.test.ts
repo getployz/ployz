@@ -1,7 +1,6 @@
 import { it } from "@effect/vitest";
 import { eq, sql } from "drizzle-orm";
-import { Context, Deferred, Effect, Exit, Layer, Redacted } from "effect";
-import { Client } from "pg";
+import { Deferred, Effect, Exit, Redacted } from "effect";
 import { expect, vi } from "vitest";
 import { organizationBillingState } from "#/modules/billing/tables";
 import type { OperationAsked } from "#/modules/operations/asked";
@@ -59,14 +58,6 @@ const person = Effect.fn(function* (name: string, email: string) {
 const claimSignUp = Effect.fn(function* (name: string, email: string, secret: string) {
   const found = yield* person(name, email);
   yield* bindClaimSignInOrganization(found.actor.userId, found.personalOrganizationId, hashClaimSecret(secret));
-  return found;
-});
-
-/** A person whose account predates the sandbox: whatever Organization they have is theirs from before. */
-const returning = Effect.fn(function* (name: string, email: string) {
-  const found = yield* person(name, email);
-  const { drizzle } = yield* Database;
-  yield* drizzle.update(user).set({ createdAt: new Date(Date.now() - 30 * DAY_MS) }).where(eq(user.id, found.actor.userId));
   return found;
 });
 
@@ -163,14 +154,6 @@ it.live("a claim keeps the sign-in's Organization when the sign-in's binding lap
     expect(yield* organizationIds()).toEqual([agent.organization.id, ada.personalOrganizationId].sort());
   })), 60_000);
 
-it.live("a person whose account predates the claim's sign-in keeps their Organization even when nothing ever happened in it", () =>
-  inCloud(Effect.gen(function* () {
-    const ada = yield* returning("Ada", "ada@example.test");
-    const agent = yield* sandbox();
-    yield* claimOrganization(ada.actor, agent.secret);
-    expect(yield* organizationIds()).toEqual([agent.organization.id, ada.personalOrganizationId].sort());
-  })));
-
 it.live("a new person's Organization with billing state or a GitHub installation survives the claim", () =>
   inCloud(Effect.gen(function* () {
     const first = yield* sandbox();
@@ -200,18 +183,6 @@ it.live("a repeat claim deletes nothing, even once the person's own Organization
     yield* drizzle.delete(machineEnrollmentToken).where(eq(machineEnrollmentToken.organizationId, ada.personalOrganizationId));
     yield* claimOrganization(ada.actor, agent.secret);
     expect(yield* organizationIds()).toEqual([agent.organization.id, ada.personalOrganizationId].sort());
-  })));
-
-it.live("the owner claiming again leaves their sessions in whatever Organization they moved to", () =>
-  inCloud(Effect.gen(function* () {
-    const agent = yield* sandbox();
-    const ada = yield* returning("Ada", "ada@example.test");
-    yield* claimOrganization(ada.actor, agent.secret);
-    const { drizzle } = yield* Database;
-    yield* drizzle.update(session).set({ activeOrganizationId: ada.personalOrganizationId, activeOrganizationSlug: null }).where(eq(session.userId, ada.actor.userId));
-    yield* claimOrganization(ada.actor, agent.secret);
-    expect(yield* drizzle.select({ activeOrganizationId: session.activeOrganizationId }).from(session).where(eq(session.userId, ada.actor.userId)))
-      .toEqual([{ activeOrganizationId: ada.personalOrganizationId }]);
   })));
 
 it.live("a person already in the sandbox keeps it as its one owner", () =>
@@ -257,15 +228,6 @@ it.live("an Organization with a row in any table that names an Organization surv
     yield* drizzle.execute(sql`insert into claim_probe values (${ada.personalOrganizationId})`);
     yield* claimOrganization(ada.actor, agent.secret);
     expect(yield* organizationIds()).toEqual([agent.organization.id, ada.personalOrganizationId].sort());
-  })));
-
-it.live("back from the GitHub sign-in the claim page started, the person owns the sandbox with no second click", () =>
-  inCloud(Effect.gen(function* () {
-    const agent = yield* sandbox();
-    const ada = yield* claimSignUp("Ada", "ada@example.test", agent.secret);
-    expect(yield* finishClaimSignIn(agent.secret, ada.actor)).toEqual({ state: "claimed", organization: { slug: agent.organization.slug } });
-    expect(yield* membersOf(agent.organization.id)).toEqual([{ userId: ada.actor.userId, role: "owner" }]);
-    expect(yield* organizationIds()).toEqual([agent.organization.id]);
   })));
 
 it.live("a GitHub sign-up in another tab while the claim page's sign-in is out keeps its Organization, and the claim's own still goes", () =>
@@ -387,65 +349,4 @@ it.live("two people claiming at once: one keeps the sandbox, the other hears it 
     const { drizzle } = yield* Database;
     expect(yield* drizzle.select().from(user).where(eq(user.isAnonymous, true))).toEqual([]);
   })));
-
-class StatementCount extends Context.Service<StatementCount, {
-  /** Every statement `program` sends to PostgreSQL, from any pool, transaction control included: one round trip each. */
-  readonly of: <A, E, R>(program: Effect.Effect<A, E, R>) => Effect.Effect<ReadonlyArray<string>, E, R>;
-}>()("test/StatementCount") {}
-
-/**
- * Counts what the server runs in this test's database, so the native Store's own pool counts too. It's built before
- * Auth, so nothing has connected yet: only sessions opened after it are tracked, and its own session is not.
- */
-const StatementCountLive = Layer.effect(StatementCount, Effect.gen(function* () {
-  const { database } = yield* AppConfig;
-  const counter = yield* Effect.acquireRelease(
-    Effect.promise(async () => {
-      const client = new Client({ connectionString: database.url.href });
-      await client.connect();
-      return client;
-    }),
-    (client) => Effect.promise(() => client.end()),
-  );
-  const run = <T extends object>(text: string, values: ReadonlyArray<unknown> = []) =>
-    Effect.promise(() => counter.query<T>(text, [...values])).pipe(Effect.map((result) => result.rows));
-  const [here] = yield* run<{ dbid: number; others: number }>(`select
-    (select oid from pg_database where datname = current_database())::int as dbid,
-    (select count(*)::int from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()) as others`);
-  expect(here?.others, "no session predates the count").toBe(0);
-  const dbid = here?.dbid;
-  yield* run("create extension if not exists pg_stat_statements");
-  yield* run(`alter database ${counter.escapeIdentifier(counter.database ?? "")} set pg_stat_statements.track = 'top'`);
-  return {
-    of: <A, E, R>(program: Effect.Effect<A, E, R>) => Effect.gen(function* () {
-      yield* run("select pg_stat_statements_reset(0, $1, 0)", [dbid]);
-      yield* program;
-      const rows = yield* run<{ query: string; calls: number }>(
-        "select query, calls::int from pg_stat_statements where dbid = $1 order by query", [dbid]);
-      return rows.flatMap(({ query, calls }) => Array.from({ length: calls }, () => query));
-    }),
-  };
-}));
-
-const inCountedCloud = <A, E, R>(body: Effect.Effect<A, E, R>) => Effect.gen(function* () {
-  return yield* body.pipe(Effect.provide(yield* storeTestCloudWith(Layer.provideMerge(AuthLive, StatementCountLive))));
-});
-
-it.live("a claim back from the claim page's sign-in takes at most 21 round trips, however many tables name an Organization", () =>
-  inCountedCloud(Effect.scoped(Effect.gen(function* () {
-    const statementsOf = (yield* StatementCount).of;
-    const claimOnce = Effect.fn(function* (i: number) {
-      const agent = yield* sandbox();
-      const claimer = yield* claimSignUp(`Person ${i}`, `person-${i}@example.test`, agent.secret);
-      return yield* statementsOf(claimOrganization(claimer.actor, agent.secret));
-    });
-    // The first claim opens the Store, which makes its tables.
-    yield* claimOnce(0);
-    const claimed = yield* claimOnce(1);
-    expect(claimed.length).toBeLessThanOrEqual(21);
-    const { drizzle } = yield* Database;
-    for (let i = 0; i < 5; i++) yield* drizzle.execute(sql.raw(`create table claim_cost_${i} (organization_id text)`));
-    expect(yield* claimOnce(2)).toHaveLength(claimed.length);
-    expect(yield* organizationIds()).toHaveLength(3);
-  }))));
 

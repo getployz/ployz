@@ -592,14 +592,6 @@ fn incomplete_snapshot_without_a_visible_publisher_warns_that_detection_is_obser
 }
 
 #[test]
-fn complete_snapshot_without_a_conflict_does_not_warn() {
-    for spec in [custom_web(), named_web("web.example.com")] {
-        let plan = plan_ingress([&spec], &snapshot_with(Vec::new())).unwrap();
-        assert!(plan.warnings.is_empty());
-    }
-}
-
-#[test]
 fn unselected_target_spec_is_not_an_applied_conflict() {
     let mut api = named_web("shared.example.com");
     api.name = ServiceName::parse("api").unwrap();

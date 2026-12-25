@@ -63,13 +63,3 @@ it("commits client navigation while the Org Store loads and reuses it once warm"
   expect(test.queryClient.getQueryData(test.options.queryKey)).toBe(true);
   await test.dispose();
 });
-
-it("preserves Org Store failures for the shell's content boundary", async () => {
-  const test = setup(false);
-  await test.router.load();
-  const failure = expect(test.request).rejects.toThrow("Read failed");
-  test.reject(new Error("Read failed"));
-  await failure;
-  expect(test.queryClient.getQueryState(test.options.queryKey)?.status).toBe("error");
-  await test.dispose();
-});

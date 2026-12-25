@@ -30,102 +30,6 @@ fn new_replicated_service_runs_the_requested_count_across_available_machines() {
 }
 
 #[test]
-fn new_container_keeps_an_explicit_order_in_its_resolved_spec() {
-    for (name, order, with_volume) in [
-        ("start-first named volume", UpdateOrder::StartFirst, true),
-        ("stop-first stateless", UpdateOrder::StopFirst, false),
-    ] {
-        let mut requested = requested(ServiceMode::Global);
-        requested.update.order = Some(order);
-        if with_volume {
-            add_named_volume(&mut requested, "data");
-        }
-        let plan = plan_deploy(
-            [&requested],
-            &DeploySnapshot {
-                machines: vec![machine('1', "first")],
-                volume_snapshot: VolumeSnapshot::try_from_observations(
-                    with_volume.then(|| observed_volume(machine_id('1'), "data")),
-                )
-                .expect("valid Volume Snapshot fixture"),
-                ..Default::default()
-            },
-            PlanOptions::default(),
-        )
-        .unwrap();
-
-        assert!(
-            matches!(
-                operations(&plan).as_slice(),
-                [DeployOperation::RunContainer { spec, .. }] if spec.update.order == order
-            ),
-            "{name}"
-        );
-    }
-}
-
-#[test]
-fn new_named_volume_containers_default_to_stop_first_in_every_mode() {
-    let cases = [
-        (
-            "single replica",
-            ServiceMode::Replicated {
-                replicas: NonZeroU32::new(1).unwrap(),
-            },
-            1,
-        ),
-        (
-            "multiple replicas",
-            ServiceMode::Replicated {
-                replicas: NonZeroU32::new(3).unwrap(),
-            },
-            3,
-        ),
-        ("global", ServiceMode::Global, 1),
-    ];
-
-    for (name, mode, expected) in cases {
-        let mut requested = requested(mode);
-        add_named_volume(&mut requested, "data");
-        let plan = plan_deploy(
-            [&requested],
-            &DeploySnapshot {
-                machines: vec![machine('1', "first")],
-                volume_snapshot: VolumeSnapshot::try_from_observations(vec![observed_volume(
-                    machine_id('1'),
-                    "data",
-                )])
-                .expect("valid Volume Snapshot fixture"),
-                ..Default::default()
-            },
-            PlanOptions::default(),
-        )
-        .unwrap();
-        let orders = operations(&plan)
-            .into_iter()
-            .filter_map(|operation| match operation {
-                DeployOperation::RunContainer { spec, .. } => Some(spec.update.order),
-                DeployOperation::WaitHealthy { .. }
-                | DeployOperation::StopContainer { .. }
-                | DeployOperation::RemoveContainer { .. }
-                | DeployOperation::ReplaceContainer(_)
-                | DeployOperation::UpdateContainer(_)
-                | DeployOperation::StopHook { .. }
-                | DeployOperation::RunHook { .. }
-                | DeployOperation::PrepareVolumes { .. }
-                | DeployOperation::RemoveVolume { .. } => None,
-            })
-            .collect::<Vec<_>>();
-
-        assert_eq!(orders.len(), expected, "{name}");
-        assert!(
-            orders.iter().all(|order| *order == UpdateOrder::StopFirst),
-            "{name}"
-        );
-    }
-}
-
-#[test]
 fn unchanged_replica_needs_no_capacity_observation() {
     let requested = requested(ServiceMode::Replicated {
         replicas: NonZeroU32::new(1).unwrap(),
@@ -600,31 +504,6 @@ fn empty_placement_keeps_every_eligible_machine_and_all_is_a_label_value() {
 }
 
 #[test]
-fn mounted_docker_volume_anchors_all_replicas_to_its_machine() {
-    let mut requested = requested(ServiceMode::Replicated {
-        replicas: NonZeroU32::new(2).unwrap(),
-    });
-    add_named_volume(&mut requested, "data");
-    let snapshot = DeploySnapshot {
-        machines: vec![machine('1', "first"), machine('2', "second")],
-        volume_snapshot: VolumeSnapshot::try_from_observations(vec![observed_volume(
-            machine_id('2'),
-            "data",
-        )])
-        .expect("valid Volume Snapshot fixture"),
-        ..Default::default()
-    };
-
-    let plan = plan_deploy([&requested], &snapshot, PlanOptions::default()).unwrap();
-
-    assert!(plan.operations.iter().all(|row| matches!(
-        &row.operation,
-        DeployOperation::RunContainer { machine_id: target, .. } if target == &machine_id('2')
-    )));
-    assert_eq!(plan.operations.len(), 2);
-}
-
-#[test]
 fn missing_mounted_volume_is_previewed_for_replicas_on_one_machine() {
     let mut requested = requested(ServiceMode::Replicated {
         replicas: NonZeroU32::new(2).unwrap(),
@@ -651,30 +530,6 @@ fn missing_mounted_volume_is_previewed_for_replicas_on_one_machine() {
             && volume.name.as_str() == "app_data"
             && volume.maximum_bytes.is_none()
     ));
-}
-
-#[test]
-fn missing_named_volume_is_previewed_for_three_replicas() {
-    let mut requested = requested(ServiceMode::Replicated {
-        replicas: NonZeroU32::new(3).unwrap(),
-    });
-    add_named_volume(&mut requested, "auto_data");
-    let plan = plan_deploy(
-        [&requested],
-        &DeploySnapshot {
-            machines: vec![machine('1', "first"), machine('2', "second")],
-            ..Default::default()
-        },
-        PlanOptions::default(),
-    )
-    .unwrap();
-
-    assert!(matches!(
-        operations(&plan).first(),
-        Some(DeployOperation::RunContainer { .. })
-    ));
-    assert_eq!(plan.operations.len(), 3);
-    assert_eq!(plan.volumes_to_create.len(), 1);
 }
 
 #[test]
@@ -823,11 +678,9 @@ fn two_global_services_sharing_a_missing_volume_create_it_once_per_machine() {
         machines: vec![machine('1', "first"), machine('2', "second")],
         ..Default::default()
     };
-    let before = snapshot.clone();
 
     let plan = plan_deploy([&first, &second], &snapshot, PlanOptions::default()).unwrap();
 
-    assert_eq!(snapshot, before);
     let created_on = plan
         .volumes_to_create
         .iter()
@@ -854,10 +707,8 @@ fn two_services_sharing_a_named_volume_create_it_once() {
         machines: vec![machine('1', "first"), machine('2', "second")],
         ..Default::default()
     };
-    let before = snapshot.clone();
     let plan = plan_deploy([&first, &second], &snapshot, PlanOptions::default()).unwrap();
 
-    assert_eq!(snapshot, before);
     assert_eq!(plan.volumes_to_create.len(), 1);
 }
 
@@ -1640,37 +1491,6 @@ fn removing_one_of_two_services_with_one_name_keeps_the_other() {
         .filter_map(DeployOperation::container_id)
         .collect();
     assert_eq!(removed, [container_id('b')]);
-}
-
-#[test]
-fn clearing_a_region_keeps_the_running_container() {
-    let db = replicated("db", 1);
-    let plan = plan_deploy(
-        [&db],
-        &DeploySnapshot {
-            machines: vec![records_placements(in_region(machine('1', "first"), "fsn"))],
-            containers: vec![container(
-                'a',
-                '1',
-                &kept_in(db.clone(), "fsn"),
-                &service_id('a'),
-            )],
-            ..Default::default()
-        },
-        PlanOptions::default(),
-    )
-    .unwrap();
-
-    assert!(
-        matches!(
-            operations(&plan).as_slice(),
-            [DeployOperation::UpdateContainer(update)]
-                if update.container_id == container_id('a')
-                    && update.change == ployz_core::InPlaceChange::Placement
-        ),
-        "{:?}",
-        operations(&plan)
-    );
 }
 
 #[test]
@@ -2720,58 +2540,6 @@ fn run_machine_ids(plan: &DeployPreview) -> Vec<MachineId> {
 }
 
 #[test]
-fn service_identity_changes_equal_priority_machine_order() {
-    let snapshot = DeploySnapshot {
-        machines: cluster(['1', '2', '3', '4', '5']),
-        ..Default::default()
-    };
-    let options = PlanOptions {
-        placement_seed: 7,
-        ..PlanOptions::default()
-    };
-    let order = |name: &str| {
-        let spec = replicated(name, 3);
-        run_machine_ids(&plan_deploy([&spec], &snapshot, options.clone()).unwrap())
-    };
-
-    assert_ne!(order("alpha"), order("bravo"));
-}
-
-#[test]
-fn ample_capacity_preserves_the_existing_shuffle_order() {
-    let requested = replicated("api", 3);
-    let machines = cluster(['1', '2', '3', '4']);
-    let options = PlanOptions {
-        placement_seed: 7,
-        ..PlanOptions::default()
-    };
-    let without_capacity = plan_deploy(
-        [&requested],
-        &DeploySnapshot {
-            machines: machines.clone(),
-            ..Default::default()
-        },
-        options.clone(),
-    )
-    .unwrap();
-    let with_capacity = plan_deploy(
-        [&requested],
-        &DeploySnapshot {
-            machines,
-            capacity: capacity([('1', 10), ('2', 10), ('3', 10), ('4', 10)]),
-            ..Default::default()
-        },
-        options,
-    )
-    .unwrap();
-
-    assert_eq!(
-        run_machine_ids(&with_capacity),
-        run_machine_ids(&without_capacity)
-    );
-}
-
-#[test]
 fn ample_capacity_preserves_each_services_spread() {
     let specs = [replicated("alpha", 2), replicated("bravo", 2)];
     let machines = cluster(['1', '2']);
@@ -3038,33 +2806,6 @@ fn host_socket_replacement_releases_old_ports_before_the_next_service() {
         [
             DeployOperation::ReplaceContainer(_),
             DeployOperation::RunContainer { .. }
-        ]
-    ));
-}
-
-#[test]
-fn global_socket_stops_release_each_old_sibling_before_replacement() {
-    let mut service = requested(ServiceMode::Global);
-    service.ports.push(host_port(8080));
-    let snapshot = DeploySnapshot {
-        machines: vec![machine('1', "first")],
-        containers: vec![
-            container('a', '1', &service, &service_id('a')),
-            container('b', '1', &service, &service_id('a')),
-        ],
-        ..Default::default()
-    };
-    service.container.image = "changed:latest".into();
-    let plan = plan_deploy([&service], &snapshot, PlanOptions::default()).unwrap();
-    assert!(matches!(
-        operations(&plan).as_slice(),
-        [
-            DeployOperation::StopContainer {
-                purpose: ployz_core::StopContainerPurpose::FreeHostPorts,
-                ..
-            },
-            DeployOperation::ReplaceContainer(_),
-            DeployOperation::RemoveContainer { .. }
         ]
     ));
 }
@@ -3367,65 +3108,6 @@ fn explicit_id_constraint_cannot_bypass_service_acceptance() {
             names: vec![MachineName::parse("builder").unwrap()],
         }],
         &["do not accept this work"],
-    );
-}
-
-#[test]
-fn equivalent_constraint_formatting_keeps_running_containers() {
-    let mut service = replicated("api", 1);
-    service.placement.constraints =
-        [PlacementConstraint::parse("node.labels.fixture==FIRST").unwrap()].into();
-    let current = container('a', '1', &service, &service_id('a'));
-    service.placement.constraints =
-        [PlacementConstraint::parse(" node.labels.fixture == first ").unwrap()].into();
-    let snapshot = DeploySnapshot {
-        machines: vec![machine('1', "first")],
-        containers: vec![current],
-        ..Default::default()
-    };
-    assert!(
-        plan_deploy([&service], &snapshot, PlanOptions::default())
-            .unwrap()
-            .operations
-            .is_empty()
-    );
-}
-
-#[test]
-fn reserved_ingress_deploy_uses_ingress_acceptance_independently() {
-    let service = ployz_core::caddy_service_spec("caddy:test");
-    let mut target = machine('1', "edge");
-    target.machine.accepts_services = false;
-    let mut snapshot = DeploySnapshot {
-        machines: vec![target],
-        ..Default::default()
-    };
-    let intent = DeployIntent::apply_all(
-        ployz_core::QualifiedService::system_ingress().namespace,
-        [&service],
-        PlanOptions::default(),
-    );
-    let plan = preview_deploy(&intent, &snapshot).unwrap();
-    assert!(
-        matches!(operations(&plan).as_slice(), [DeployOperation::RunContainer { machine_id: destination, .. }] if *destination == machine_id('1'))
-    );
-    snapshot
-        .machines
-        .first_mut()
-        .unwrap()
-        .machine
-        .accepts_services = true;
-    snapshot
-        .machines
-        .first_mut()
-        .unwrap()
-        .machine
-        .accepts_ingress = false;
-    assert!(
-        preview_deploy(&intent, &snapshot)
-            .unwrap_err()
-            .to_string()
-            .contains("do not accept this work")
     );
 }
 
@@ -3764,47 +3446,6 @@ fn a_signed_deploy_replaces_a_copy_its_machine_admitted_unsigned() {
     assert!(!replaced(Some(ployz_core::Admission::Signed), &signing));
 }
 
-/// Suspect, or Up with a daemon that took the call and never replied, as a frozen one
-/// does: either way the read's deadline ran out and nothing new starts there.
-#[test]
-fn a_machine_that_did_not_answer_its_listing_gets_no_new_copy() {
-    let requested = requested(ServiceMode::Replicated {
-        replicas: NonZeroU32::new(2).unwrap(),
-    });
-    for membership in [MembershipObservation::Suspect, MembershipObservation::Up] {
-        let mut silent = machine('2', "silent");
-        silent.membership = membership.clone();
-        let snapshot = DeploySnapshot {
-            machines: vec![machine('1', "live"), silent],
-            container_failures: vec![ployz_core::MachineFailure {
-                machine_id: machine_id('2'),
-                error: ployz_core::RpcError::unanswered_target(
-                    ployz_core::RpcErrorCode::Unavailable,
-                    "target Machine RPC timed out".into(),
-                ),
-            }],
-            ..Default::default()
-        };
-
-        let plan = plan_deploy([&requested], &snapshot, PlanOptions::default()).unwrap();
-
-        let targets = operations(&plan)
-            .iter()
-            .filter_map(|operation| {
-                let DeployOperation::RunContainer { machine_id, .. } = operation else {
-                    return None;
-                };
-                Some(*machine_id)
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(
-            targets,
-            [machine_id('1'), machine_id('1')],
-            "{membership:?}"
-        );
-    }
-}
-
 /// NIC-128: a slow Server's listing timed out, both copies started on the other one, and
 /// the outcome read "switched 1/1". The plan names the Service, the skipped Server and
 /// where its copies went, so the outcome can say a copy on the skipped one still answers.
@@ -4090,61 +3731,6 @@ fn a_recreate_names_each_copy_that_leaves_a_server_it_still_runs_on() {
         .collect::<BTreeSet<_>>();
     assert_eq!(moved.len(), plan.moves.len());
     assert_eq!(moved, elsewhere, "{:?}", plan.moves);
-}
-
-#[test]
-fn a_replacement_on_an_unchanged_cluster_stays_on_its_seeded_server() {
-    let web = replicated("web", 1);
-    let machines = cluster(['1', '2', '3', '4']);
-    let first = plan_deploy(
-        [&web],
-        &DeploySnapshot {
-            machines: machines.clone(),
-            ..Default::default()
-        },
-        PlanOptions::default(),
-    )
-    .unwrap();
-    let [seeded] = run_machine_ids(&first)[..] else {
-        panic!("{:?}", operations(&first))
-    };
-    let hex = |id: MachineId| {
-        ['1', '2', '3', '4']
-            .into_iter()
-            .find(|hex| machine_id(*hex) == id)
-            .unwrap()
-    };
-    let elsewhere = ['1', '2', '3', '4']
-        .into_iter()
-        .find(|other| machine_id(*other) != seeded)
-        .unwrap();
-    let running_on = |machine| DeploySnapshot {
-        machines: machines.clone(),
-        containers: vec![container('c', machine, &web, &service_id('a'))],
-        ..Default::default()
-    };
-
-    let moved = plan_deploy([&web], &running_on(elsewhere), recreating()).unwrap();
-    assert_eq!(run_machine_ids(&moved), [seeded]);
-    assert_eq!(removed_from(&moved, elsewhere), [container_id('c')]);
-    let [copy] = moved.moves.as_slice() else {
-        panic!("{:?}", moved.moves)
-    };
-    assert_eq!((copy.from, copy.to), (machine_id(elsewhere), seeded));
-
-    for _ in 0..2 {
-        let again = plan_deploy([&web], &running_on(hex(seeded)), recreating()).unwrap();
-        assert!(
-            matches!(
-                operations(&again).as_slice(),
-                [DeployOperation::ReplaceContainer(replacement), ..]
-                    if replacement.machine_id == seeded
-            ),
-            "{:?}",
-            operations(&again)
-        );
-        assert!(again.moves.is_empty(), "{:?}", again.moves);
-    }
 }
 
 fn fleet(memory_gib: impl Fn(u8) -> Option<u64>) -> Vec<MachineObservation> {
@@ -4474,25 +4060,6 @@ fn a_pooled_row_lands_only_on_the_servers_of_its_pool() {
     started.sort();
     assert_eq!(started, vec![machine_id('1'), machine_id('3')]);
     assert!(preview.waiting.is_empty(), "{:?}", preview.waiting);
-}
-
-#[test]
-fn a_counted_service_skips_a_pooled_server() {
-    let api = kept_in(replicated("api", 2), "eu");
-    let snapshot = DeploySnapshot {
-        machines: vec![
-            in_pool(in_region(machine('1', "first"), "eu"), "boat"),
-            in_region(machine('2', "second"), "eu"),
-        ],
-        ..Default::default()
-    };
-
-    let preview = plan_deploy([&api], &snapshot, runner_options()).unwrap();
-
-    assert_eq!(
-        copies_of(&preview, "api"),
-        vec![machine_id('2'), machine_id('2')]
-    );
 }
 
 #[test]

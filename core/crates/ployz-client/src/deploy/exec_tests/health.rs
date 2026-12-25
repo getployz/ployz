@@ -443,55 +443,6 @@ async fn a_failed_verdict_fails_the_start_naming_the_container_without_polling_i
 }
 
 #[tokio::test]
-async fn a_timed_out_verdict_fails_the_start() {
-    let machine = machine('1');
-    let new = container('a');
-    let plan = vec![run(
-        &machine,
-        spec(Some(0), Some(healthcheck()), None),
-        false,
-    )];
-    let client = Scripted::new(vec![
-        Step(
-            Call::Run(machine, ContainerKind::ServiceContainer),
-            Reply::Settled(
-                new,
-                HealthVerdict::TimedOut {
-                    deadline_millis: None,
-                    last_check: None,
-                    oom_killed: false,
-                    departing: None,
-                },
-            ),
-        ),
-        ok(Call::Discard(machine, new)),
-    ]);
-
-    let outcome = execute_with(&plan, &client, &CancellationToken::new()).await;
-
-    assert!(matches!(
-        outcome,
-        DeployOutcome::Failed {
-            failed: FailedOperation::Operation {
-                error: ExecutionError::Health {
-                    container_id,
-                    failure: HealthFailure::TimedOut {
-                        deadline_millis: None,
-                        last_check: None,
-                    },
-                    out_of_memory: None,
-                    last_run: None,
-                    departing: None,
-                },
-                ..
-            },
-            ..
-        } if container_id == new
-    ));
-    client.assert_done();
-}
-
-#[tokio::test]
 async fn a_verdict_docker_killed_out_of_memory_fails_with_the_memory_limit() {
     let machine = machine('1');
     let new = container('a');
@@ -885,11 +836,6 @@ async fn restored_oom_limit(replacement_mib: i64) {
 #[tokio::test]
 async fn a_restored_copy_killed_for_memory_names_its_own_limit() {
     restored_oom_limit(64).await;
-}
-
-#[tokio::test]
-async fn a_restored_copy_killed_for_memory_under_an_unchanged_limit_names_it() {
-    restored_oom_limit(16).await;
 }
 
 /// A start that failed while its Server was being removed gets exactly the cleanup

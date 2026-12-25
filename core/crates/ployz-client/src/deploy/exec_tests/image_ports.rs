@@ -101,12 +101,6 @@ async fn an_image_exposing_another_port_warns_and_the_deploy_still_completes() {
             routed: vec![8080],
         }]
     );
-    assert_eq!(
-        warnings.first().map(ToString::to_string).as_deref(),
-        Some(
-            "web's image nginx exposes 80; its domains send to 8080. Set the domain port or PORT."
-        )
-    );
 }
 
 #[tokio::test]

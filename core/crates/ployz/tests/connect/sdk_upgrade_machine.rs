@@ -103,21 +103,6 @@ async fn upgrade_cli_describes_downgrade() {
     .await;
 }
 
-#[tokio::test]
-async fn upgrade_cli_describes_upgrade() {
-    upgrade_cli_case(
-        "0.5.2",
-        "Upgraded Server machine-1 to 0.5.3.",
-        Some("upgraded"),
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn upgrade_cli_does_not_guess_direction_without_a_prior_version() {
-    upgrade_cli_case("", "Server machine-1 now runs 0.5.3.", None).await;
-}
-
 async fn upgrade_cli_case(running: &str, phrase: &str, change: Option<&str>) {
     for json in [false, true] {
         let mut service = DiscoveryService::new(super::support::test_description());

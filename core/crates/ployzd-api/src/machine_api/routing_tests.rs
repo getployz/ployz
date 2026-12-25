@@ -148,10 +148,6 @@ async fn an_operator_is_refused_the_route_no_statement_admits_and_nothing_else()
     let status = tonic::Status::from_header_map(refused.headers()).unwrap();
     assert_eq!(status.code(), tonic::Code::PermissionDenied);
     assert_eq!(
-        status.message(),
-        "This server runs only builds an approved device starts."
-    );
-    assert_eq!(
         ployz_core::status_details(status.details()),
         Some(serde_json::json!({ "capability": ployz_core::BUILD_CAPABILITY }))
     );

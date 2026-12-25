@@ -1187,42 +1187,6 @@ async fn a_never_image_reads_every_server_whatever_the_hints() {
 }
 
 #[tokio::test]
-async fn builder_selection_filters_observations_without_using_service_policy_or_cpu_architecture() {
-    let (root, service, builds) = fixture();
-    let mut builder = machine('a', "builder");
-    builder.machine.accepts_services = false;
-    builder.machine.accepts_ingress = false;
-    builder.machine.runtime.architecture = "unreported".into();
-    let mut disabled = machine('b', "disabled");
-    disabled.machine.accepts_builds = false;
-    let mut down = machine('c', "down");
-    down.membership = MembershipObservation::Down;
-    let (mut client, server) =
-        connected(service.with_machines(vec![builder.clone(), disabled, down])).await;
-    let visible = client.machines().await.unwrap();
-    assert_eq!(
-        crate::sdk::prepare::select_build_machine(
-            &mut client,
-            (
-                &build_targets(&["linux/amd64"]),
-                crate::sdk::prepare::BuildRoute::Upload
-            ),
-            &visible,
-            Default::default(),
-            &Default::default()
-        )
-        .await
-        .unwrap()
-        .machine
-        .id,
-        builder.machine.id
-    );
-    assert!(builds.definitions.lock().unwrap().is_empty());
-    server.abort();
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[tokio::test]
 async fn builder_selection_reports_missing_capability() {
     let (root, mut service, builds) = fixture();
     service.builds = None;

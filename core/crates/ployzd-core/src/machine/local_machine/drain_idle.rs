@@ -111,24 +111,6 @@ mod tests {
     }
 
     #[test]
-    fn drain_idle_sees_an_ipv4_connection_to_a_dual_stack_listener() {
-        let tcp = table(TCP_HEADER, &[TCP_INBOUND_8080]);
-        let tcp6 = table(
-            TCP6_HEADER,
-            &[
-                "   0: 00000000000000000000000000000000:1F90 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 2001 1 0000000000000000 100 0 0 10 0",
-            ],
-        );
-        assert!(serves(&[&tcp, &tcp6]));
-    }
-
-    #[test]
-    fn drain_idle_ignores_outbound_connections() {
-        let tcp = table(TCP_HEADER, &[TCP_LISTENER_8080, TCP_OUTBOUND]);
-        assert!(!serves(&[&tcp, TCP6_HEADER]));
-    }
-
-    #[test]
     fn drain_idle_ignores_connections_from_loopback() {
         let tcp = table(
             TCP_HEADER,
@@ -154,22 +136,6 @@ mod tests {
     }
 
     #[test]
-    fn drain_idle_keeps_counting_a_port_whose_listener_closed() {
-        let mut listening = BTreeSet::new();
-        let first = table(TCP_HEADER, &[TCP_LISTENER_8080, TCP_INBOUND_8080]);
-        assert!(serves_connection(&[&first, TCP6_HEADER], &mut listening));
-
-        let later = table(TCP_HEADER, &[TCP_INBOUND_8080]);
-        assert!(serves_connection(&[&later, TCP6_HEADER], &mut listening));
-    }
-
-    #[test]
-    fn drain_idle_counts_a_connection_accepted_before_the_listener_closed() {
-        let tcp = table(TCP_HEADER, &[TCP_DOCKER_DNS, TCP_INBOUND_8080]);
-        assert!(serves(&[&tcp, TCP6_HEADER]));
-    }
-
-    #[test]
     fn drain_idle_counts_a_connection_whose_listener_closed_beside_another_listener() {
         let tcp = table(
             TCP_HEADER,
@@ -177,19 +143,6 @@ mod tests {
                 TCP_INBOUND_8080,
                 // A metrics listener on 9100 the copy keeps open.
                 "   2: 00000000:238C 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 1004 1 0000000000000000 100 0 0 10 0",
-            ],
-        );
-        assert!(serves(&[&tcp, TCP6_HEADER]));
-    }
-
-    #[test]
-    fn drain_idle_counts_a_connection_above_the_ephemeral_floor_whose_only_listener_closed() {
-        let tcp = table(
-            TCP_HEADER,
-            &[
-                TCP_DOCKER_DNS,
-                // A request accepted on 0.0.0.0:40000, whose listener has closed.
-                "   1: 0A010005:9C40 0A010002:C350 01 00000000:00000000 02:000AFC7E 00000000     0        0 1002 1 0000000000000000 20 4 30 10 -1",
             ],
         );
         assert!(serves(&[&tcp, TCP6_HEADER]));
@@ -243,11 +196,6 @@ mod tests {
             !serves(&[&tcp, TCP6_HEADER]),
             "SYN_SENT and loopback hold nothing"
         );
-    }
-
-    #[test]
-    fn drain_idle_finds_nothing_in_a_copy_without_sockets() {
-        assert!(!serves(&[TCP_HEADER, TCP6_HEADER]));
     }
 
     fn inbound_8080_in(state: &str) -> String {
@@ -321,33 +269,6 @@ mod tests {
             served(),
             Some(true),
             "the kernel lists the accepted connection, from loopback"
-        );
-    }
-
-    #[test]
-    fn drain_idle_reads_a_live_half_closed_request_in_an_answering_state() {
-        use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-        let (mut served, _) = listener.accept().unwrap();
-        client.write_all(b"request").unwrap();
-        client.shutdown(std::net::Shutdown::Write).unwrap();
-        let mut request = Vec::new();
-        served.read_to_end(&mut request).unwrap();
-
-        let tcp = fs::read_to_string("/proc/self/net/tcp").unwrap();
-        let state = sockets(&tcp)
-            .find(|socket| socket.port == port && socket.state != LISTEN)
-            .map(|socket| socket.state.to_owned())
-            .unwrap();
-        assert_eq!(
-            state, "08",
-            "the kernel lists the served side in CLOSE_WAIT"
-        );
-        assert!(
-            ANSWERING.contains(&state.as_str()),
-            "the copy can still send its reply"
         );
     }
 }

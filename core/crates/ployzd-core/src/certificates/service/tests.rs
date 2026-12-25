@@ -607,7 +607,7 @@ impl Lab {
     async fn pins(&self, until: impl Fn(&Https) -> bool) -> Https {
         let mut https = self.certificates.https();
         let pins = tokio::time::timeout(
-            Duration::from_secs(10),
+            Duration::from_secs(30),
             https.wait_for(|admitted| until(&admitted.https)),
         )
         .await

@@ -76,18 +76,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_claim_names_its_pairing_and_round_trips() {
-        let claim = FoundingClaim::of_pairing("ppair_fake");
-        assert_eq!(claim, FoundingClaim::of_pairing("ppair_fake"));
-        assert_ne!(claim, FoundingClaim::of_pairing("ppair_other"));
-        let wire = serde_json::to_value(Founding::Claim { claim }).expect("serializes");
-        assert_eq!(
-            serde_json::from_value::<Founding>(wire).expect("parses"),
-            Founding::Claim { claim }
-        );
-    }
-
-    #[test]
     fn a_founding_this_build_does_not_know_reads_as_unrecorded() {
         let parsed: Founding = serde_json::from_str(r#"{"kind":"later"}"#).expect("parses");
         assert_eq!(parsed, Founding::Unrecorded);

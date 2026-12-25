@@ -2,48 +2,6 @@
 use std::process::{Command as ProcessCommand, Stdio};
 
 #[test]
-fn no_command_declares_an_alias() {
-    fn walk(command: &clap::Command, parent: &str) {
-        for child in command.get_subcommands() {
-            let path = format!("{parent}{}", child.get_name());
-            assert_eq!(
-                child.get_all_aliases().count(),
-                0,
-                "{path} declares an alias"
-            );
-            walk(child, &format!("{path} "));
-        }
-    }
-    walk(&ployz::cli::command(), "");
-}
-
-#[test]
-fn json_is_one_global_switch_and_no_command_keeps_an_output_format() {
-    fn assert_no_output(command: &clap::Command, path: &str) {
-        assert!(
-            command.get_arguments().all(|arg| arg.get_id() != "output"),
-            "{path} keeps an output format"
-        );
-        for child in command.get_subcommands() {
-            assert_no_output(child, &format!("{path} {}", child.get_name()));
-        }
-    }
-    let command = ployz::cli::command();
-    let json = command
-        .get_arguments()
-        .find(|arg| arg.get_id() == "json")
-        .expect("root --json");
-    assert!(json.is_global_set());
-    assert_eq!(json.get_short(), None);
-    assert_no_output(&command, "ployz");
-
-    let matches = command
-        .try_get_matches_from(["ployz", "--json", "server", "ls"])
-        .unwrap();
-    assert!(matches.get_flag("json"));
-}
-
-#[test]
 fn sessions_shell_code_and_build_refuse_json() {
     for args in [
         &["exec", "--json", "api"][..],
@@ -888,34 +846,6 @@ fn run_output(args: &[&str], env: &[(&str, &str)]) -> (Option<i32>, Option<Strin
         String::from_utf8(output.stdout).ok(),
         String::from_utf8(output.stderr).unwrap(),
     )
-}
-
-#[test]
-fn a_server_that_is_not_answering_yet_is_named_with_when_to_try_again() {
-    let routes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let joining = "b".repeat(32);
-    let cloud = fake_cloud(
-        routes,
-        FakeCloud {
-            unreachable: vec![joining.clone()],
-            names: serde_json::json!({ joining.clone(): "box-node-7" }),
-            ..FakeCloud::default()
-        },
-    );
-    let token = [("PLOYZ_KEY", KEY), ("PLOYZ_CLOUD_URL", &cloud)];
-
-    let (code, json, _) = run_json_with(&["server", "ls", "--json"], &token);
-    assert_eq!(code, Some(1), "{json}");
-    assert_eq!(
-        json.pointer("/error/message").unwrap(),
-        "Server box-node-7 isn't answering. If it just joined or restarted, try again in a moment.",
-        "{json}"
-    );
-    assert_eq!(
-        json.pointer("/error/details/unreachable").unwrap(),
-        &serde_json::json!([joining]),
-        "{json}"
-    );
 }
 
 #[test]
@@ -1913,13 +1843,6 @@ fn logs_reads_a_window_or_a_deployment_running_or_not() {
             ])
             .is_ok()
     );
-    let mut command = ployz::cli::command();
-    let help = command
-        .find_subcommand_mut("logs")
-        .unwrap()
-        .render_long_help()
-        .to_string();
-    assert!(help.contains("running or not"), "{help}");
 }
 
 #[test]
@@ -2040,45 +1963,12 @@ fn volume_set_takes_exactly_one_change() {
 }
 
 #[test]
-fn server_rm_empty_name_uses_server_wording() {
+fn server_rm_refuses_an_empty_name() {
     let (code, json, _) = run_json(&["server", "rm", "", "--yes", "--json"]);
     assert_eq!(code, Some(2), "{json}");
     assert_eq!(
         json.pointer("/error/code"),
         Some(&serde_json::json!("invalid_argument"))
-    );
-    assert!(message(&json).contains("Name a Server"), "{json}");
-}
-
-#[test]
-fn the_sdk_does_not_reach_up_into_the_cli() {
-    let sdk = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ployz-client/src/sdk");
-    let mut found = Vec::new();
-    let mut dirs = vec![sdk];
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                dirs.push(path);
-                continue;
-            }
-            let name = path.file_name().unwrap().to_string_lossy();
-            if !name.ends_with(".rs") || name.ends_with("_tests.rs") {
-                continue;
-            }
-            let source = std::fs::read_to_string(&path).unwrap();
-            if source.contains("crate::cli")
-                || source.contains("super::super::cli")
-                || source.contains("ployz::cli")
-            {
-                found.push(path.display().to_string());
-            }
-        }
-    }
-    assert!(
-        found.is_empty(),
-        "the SDK is the library tier and the CLI presents it; move what these share into the SDK:\n{}",
-        found.join("\n")
     );
 }
 

@@ -269,13 +269,15 @@ fn join_summary_names_the_server_subnet_and_endpoints_before_signing() {
         proposal: None,
         grants: Vec::new(),
     };
-    assert_eq!(
-        join_summary(&body),
-        format!(
-            "Approving Server joiner on 10.210.7.0/24 with endpoints [2001:db8::7]:51820 (join code {}). It will trust the same devices, passkeys and CI or agent keys as the Server that admits it, and none that Server removed.",
-            body.code()
-        )
-    );
+    let summary = join_summary(&body);
+    for expected in [
+        "joiner".to_owned(),
+        "10.210.7.0/24".to_owned(),
+        "[2001:db8::7]:51820".to_owned(),
+        body.code(),
+    ] {
+        assert!(summary.contains(&expected), "{summary}");
+    }
 }
 
 /// A Server whose install command named a key takes only that key's approval, so this

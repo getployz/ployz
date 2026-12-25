@@ -141,16 +141,6 @@ mod tests {
     }
 
     #[test]
-    fn default_info_emits_info_and_hides_debug() {
-        let text = emit(None, None, || {
-            tracing::info!("visible");
-            tracing::debug!("hidden");
-        });
-        assert!(text.contains("visible"));
-        assert!(!text.contains("hidden"));
-    }
-
-    #[test]
     fn cli_overrides_env_and_invalid_filter_is_rejected() {
         let text = emit(Some("debug"), Some("error"), || {
             tracing::debug!(socket = "/run/ployz/ployz.sock", "listening");

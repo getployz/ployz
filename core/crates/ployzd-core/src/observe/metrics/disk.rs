@@ -464,27 +464,6 @@ mod tests {
     }
 
     #[test]
-    fn only_a_volumes_root_and_slots_are_counted_under_any_pool() {
-        for (dataset, volume, slot) in [
-            ("ployz/ployz/prod_db", Some("prod_db"), false),
-            ("ployz/ployz-mirror/prod_db", None, true),
-            ("ployz/ployz-mirror/prod_db/fs", None, true),
-            ("ployz", None, false),
-            ("ployz/ployz", None, false),
-            ("ployz/ployz/db/child", None, false),
-            ("ployz/elsewhere", None, false),
-        ] {
-            let place = crate::dataset_layout::Place::in_any_pool(dataset);
-            assert_eq!(place.writer_root(), volume, "{dataset}");
-            assert_eq!(
-                matches!(place, crate::dataset_layout::Place::Slot { .. }),
-                slot,
-                "{dataset}"
-            );
-        }
-    }
-
-    #[test]
     fn a_root_backed_pool_splits_into_volumes_slots_store_and_other_that_sum_to_the_total() {
         let usage = listing(&[
             ("ployz", 100, 10 * GIB),

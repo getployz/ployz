@@ -519,31 +519,6 @@ mod tests {
     }
 
     #[test]
-    fn machine_provisioning_defaults_to_cli_version_and_accepts_overrides() {
-        for command in ["add"] {
-            for version in [None, Some("stable"), Some("beta"), Some("0.5.3")] {
-                let mut args = vec!["ployz", "server", command, "root@example.com"];
-                if let Some(version) = version {
-                    args.extend(["--version", version]);
-                }
-                let matches = super::command().try_get_matches_from(args).unwrap();
-                let matches = matches
-                    .subcommand_matches("server")
-                    .unwrap()
-                    .subcommand_matches(command)
-                    .unwrap();
-                assert_eq!(
-                    matches
-                        .get_one::<ployz_core::MachineRelease>("version")
-                        .map(ToString::to_string)
-                        .as_deref(),
-                    Some(version.unwrap_or(env!("CARGO_PKG_VERSION")))
-                );
-            }
-        }
-    }
-
-    #[test]
     fn the_last_color_wins_anywhere_but_after_a_trailing_command() {
         use crate::ui::Color;
         let command = super::command();

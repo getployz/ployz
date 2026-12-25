@@ -117,13 +117,13 @@ jobs:
           if-no-files-found: error
 
   check:
-    name: ${{ matrix.part == 'build' && 'Build' || format('Test {0}/3', matrix.part) }}
+    name: ${{ matrix.part == 'build' && 'Build' || matrix.part == 'types' && 'Types and lint' || format('Test {0}/5', matrix.part) }}
     needs: sdk
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(inputs.image-only && '["build"]' || '["build", "1", "2", "3"]') }}
+        part: ${{ fromJSON(inputs.image-only && '["build"]' || '["build", "types", "1", "2", "3", "4", "5"]') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -143,21 +143,21 @@ jobs:
         id: sdk
         run: test -f ../core/crates/ployz-sdk/ployz-sdk.node
       - name: Typecheck the SDK package
-        if: ${{ !cancelled() && steps.sdk.outcome == 'success' && matrix.part == 'build' }}
+        if: ${{ !cancelled() && steps.sdk.outcome == 'success' && matrix.part == 'types' }}
         run: bash ../core/scripts/check-sdk-types.sh
       - name: Typecheck
-        if: ${{ !cancelled() && steps.sdk.outcome == 'success' && matrix.part == 'build' }}
+        if: ${{ !cancelled() && steps.sdk.outcome == 'success' && matrix.part == 'types' }}
         run: pnpm pr:check typecheck
       - name: Lint
-        if: ${{ !cancelled() && steps.sdk.outcome == 'success' && matrix.part == 'build' }}
+        if: ${{ !cancelled() && steps.sdk.outcome == 'success' && matrix.part == 'types' }}
         run: pnpm pr:check lint
       - name: Unit and PostgreSQL tests
-        if: ${{ !cancelled() && steps.sdk.outcome == 'success' && matrix.part != 'build' }}
+        if: ${{ !cancelled() && steps.sdk.outcome == 'success' && matrix.part != 'build' && matrix.part != 'types' }}
         env:
           PLOYZ_TEST_ENV_FILE: .env.test
-        run: pnpm test --shard=${{ matrix.part }}/3 --reporter=default --reporter=github-actions --reporter=junit --outputFile.junit=test-results/junit.xml
+        run: pnpm test --shard=${{ matrix.part }}/5 --reporter=default --reporter=github-actions --reporter=junit --outputFile.junit=test-results/junit.xml
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always() && matrix.part != 'build'
+        if: always() && matrix.part != 'build' && matrix.part != 'types'
         with:
           name: cloud-test-results-${{ matrix.part }}
           path: dashboard/test-results

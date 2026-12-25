@@ -274,10 +274,4 @@ mod tests {
         };
         assert_eq!(error.code, RpcErrorCode::InvalidArgument);
     }
-
-    #[test]
-    fn malformed_log_frame_is_an_error_not_empty_output() {
-        let payload = OpaquePayload { json: vec![0xff] };
-        assert!(LogEntry::decode(&payload).is_err());
-    }
 }

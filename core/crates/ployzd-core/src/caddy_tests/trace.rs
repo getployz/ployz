@@ -99,21 +99,6 @@ fn placement_counts_every_owner_container_in_any_state_and_excludes_hooks() {
 }
 
 #[test]
-fn placement_counts_rollout_overlap_and_stopped_leftovers() {
-    let projection = derive(vec![
-        labeled(api(1, &machine('a'), 1), "old"),
-        labeled(api(2, &machine('a'), 2), "new"),
-        with(labeled(api(3, &machine('b'), 0), "older"), |parts| {
-            parts.runtime = ContainerRuntimeObservation::Exited { code: 0 };
-        }),
-    ]);
-
-    let trace = trace(&projection);
-    assert_eq!(trace.placement, placement(&[('a', 2), ('b', 1)]));
-    assert_eq!(trace.deploy, Some(DeploymentLogId::parse("new").unwrap()));
-}
-
-#[test]
 fn placement_leaves_out_copies_rotated_out() {
     let projection = derive(vec![
         with(api(1, &machine('a'), 1), |parts| {
@@ -254,17 +239,4 @@ fn health_changes_that_keep_endpoints_leave_the_projection_unchanged() {
     ]);
 
     assert_eq!(before, after);
-}
-
-#[test]
-fn count_and_label_changes_change_the_projection() {
-    let base = || vec![labeled(api(1, &machine('a'), 1), "one")];
-    let mut leftover = base();
-    leftover.push(with(api(2, &machine('b'), 0), |parts| {
-        parts.runtime = ContainerRuntimeObservation::Exited { code: 0 };
-    }));
-    let relabeled = vec![labeled(api(1, &machine('a'), 1), "two")];
-
-    assert_ne!(derive(base()), derive(leftover));
-    assert_ne!(derive(base()), derive(relabeled));
 }

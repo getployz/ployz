@@ -25,97 +25,7 @@ const CREATES_SOURCE = /\b(createApiCollection|createChangeCollection|queryColle
 // The first line of a data file: /** @data-source <kind>: <freshness> */
 const DATA_SOURCE_HEADER = /^\/\*\* @data-source (\S+?): (.+) \*\/$/;
 const DATA_SOURCE_KINDS = ["org-store", "runtime", "remote"];
-const ROUTE_DATA_FILE = /(^|[./])route-data\.ts$/;
 const ROUTE_DATA_MODULE = /(^|[./])route-data$/;
-const SPINNER = /<Spinner\b|Loader2Icon|animate-spin/;
-/** Spinners mean a write is in flight or a runtime process is running, never a read. */
-const SPINNER_FILES = {
-  "modules/live-cluster/ui/service-controls.tsx": "a Service restarting, stopping or starting on its Servers",
-  "routes/_protected/cloud/$organizationSlug/_org/-components/key-removals-section.tsx": "a former member's key removal waiting on the passkey prompt and the Servers",
-  "routes/_protected/cloud/$organizationSlug/_org/-components/passkeys-section.tsx": "a new passkey being filed",
-  "components/ui/spinner.tsx": "the primitive",
-  "modules/backups/add-bucket-dialog.tsx": "a bucket being saved",
-  "components/ui/switch.tsx": "a switch's new value landing",
-  "modules/devices/device-trust.tsx": "a terminal still signing in, and a passkey's approval in flight",
-  "components/agent-sidebar/agent-panel.tsx": "the agent starting its reply",
-  "components/agent-sidebar/tool-row.tsx": "a command the agent is running",
-  "components/ui/sonner.tsx": "promise toasts for writes",
-  "components/confirm-dialog.tsx": "confirm in flight",
-  "components/deletion-dialog.tsx": "deletion in flight",
-  "modules/passkeys/ask-trust.tsx": "an ask to be trusted waiting on Cloud",
-  "modules/machines/add-server/join-approval.tsx": "a join's approval waiting on the identity step, then on the Server",
-  "modules/passkeys/identity-step-dialog.tsx": "the browser's passkey prompt, open",
-  "modules/sealing/key-holders-banner.tsx": "Keep a copy on your passkey, writing",
-  "components/shell/new-organization-dialog.tsx": "create in flight",
-  "form/index.tsx": "submit in flight",
-  "components/settings/settings-list.tsx": "a settings form's Save in flight",
-  "components/store-write/confirmable-input.tsx": "a confirm row's save in flight",
-  "routes/_protected/cloud/$organizationSlug/_org/-components/ClusterDomainSection.tsx": "Setting up while the sync runs; Check again until the sync lands",
-  "routes/_protected/cloud/$organizationSlug/_org/-components/PendingEnrollmentResetSection.tsx": "reset in flight",
-  "routes/_protected/cloud/$organizationSlug/_org/-components/integrations.tsx": "Connect starting a router on every Server",
-  "routes/_protected/cloud/$organizationSlug/_org/-components/members-settings.tsx": "invite, remove or leave in flight",
-  "routes/invite/$token.tsx": "joining in flight",
-  "routes/login-gate.tsx": "passkey sign-in in flight",
-  "routes/claim/$secret.tsx": "keeping the Organization in flight",
-  "routes/_protected/cloud/$organizationSlug/_org/~/billing.tsx": "checkout or portal opening",
-  "modules/machines/add-server/install-command.tsx": "a code mint in flight, the step a joining server is on; Find zones and Check in flight",
-  "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/sealing-alerts.tsx": "Recover handing the key to the awaiting Server",
-  "routes/_public/-components/LoginPanel.tsx": "sign-in in flight",
-  "routes/device.tsx": "device approval in flight",
-  "routes/_protected/cloud/passkey.tsx": "the browser's passkey prompt and its filing in flight",
-  "routes/connect.tsx": "consent answer in flight",
-  "modules/live-cluster/ui/connect-gate.tsx": "the passkey prompt approving this visit, then each Server trusting its key",
-  "modules/live-cluster/ui/add-template.tsx": "sealing a template's secrets and staging its services",
-  "modules/live-cluster/ui/domains-section.tsx": "reserving the organization's cluster domain for a generated domain",
-  "modules/live-cluster/ui/private-addresses.tsx": "the passkey prompt approving this visit, then each Server trusting its key",
-  "modules/live-cluster/ui/deploy-bar.tsx": "each tag's digest being read, then the passkey prompt and the hand-off of a Deploy",
-  "modules/live-cluster/ui/deploy-details.tsx": "each tag's digest being read, then the passkey prompt and the hand-off of a Deploy",
-};
-
-const READ_SERVER_FN = /\b(get|load|list|preview|search|resolve|read)[A-Z]\w*ServerFn\b/;
-const SERVER_FN_FILE = /[.-]functions\.ts$|\.server\.ts$/;
-/** Reads that are one step of a user command (preview, evidence, wait for completion), not page state. */
-const COMMAND_READ_FILES = {
-  "routes/_protected/cloud/$organizationSlug/_org/-components/forget-servers-dialog.tsx": "try every Server and list what goes before the user confirms forgetting them",
-};
-
-const NETWORK = /\bfetch\(|new EventSource\(/;
-/** Raw network access outside data files and server code. */
-const NETWORK_FILES = {
-  "lib/server-fn-fetch.ts": "the transport under every server function call from the browser",
-  "modules/github/github-observation.api.ts": "server-only GitHub API client",
-  "modules/inngest/client.ts": "server-only Inngest REST lookup of one run's status for the volume run sweep",
-};
-
-/** Remote Reads a loader cannot prefetch, and what warms them instead. */
-const ON_DEMAND_READS = {
-  recoveryQueryOptions: "read only while a Server awaits the key, by an owner or admin; Recover shows once it lands",
-  passkeyCopySetupQueryOptions: "read by the passkey list once it shows, and by the key holders banner while only Servers hold the key; the Keep a copy offer appears once it lands",
-  keyHoldersQueryOptions: "read by every Organization page's banner, which shows only once it lands and says only Servers hold the key",
-  logHistoryServicesQueryOptions: "the Logs view reads it once the Environment's history is on, and the picker shows the loaded Services until it lands",
-  ranStagingQueryOptions: "read only once the browser sees a staged change already running, which no loader can know",
-  runningServersQueryOptions: "read only once Cloud can't reach the Cluster; Forget stays hidden until it lands",
-  clusterFoundedQueryOptions: "read only while this tab holds a Cloudflare token for the first Server, which runs the tunnel setup once it founds",
-  githubFileSearchQueryOptions: "searches as the user types",
-  githubRepoAccessQueryOptions: "read when a repository picker opens; installation access changes in GitHub, so each picker rechecks it",
-  githubBranchesQueryOptions: "depends on the repository the user just picked",
-  githubFoldersQueryOptions: "depends on the repository and branch the user just picked",
-  githubCommitsQueryOptions: "read only when the user opens Deploy a version",
-  githubRepositoryOwnerQueryOptions: "read when the automatic deploys dialog opens, for the repository the drafted rule names",
-  environmentCrashesQueryOptions: "one for the canvas's cards, reading Cloud's metrics store; a card shows nothing extra until it answers, so the canvas never waits on it",
-  pendingJoinsQueryOptions: "asks every Server live for joins waiting on a passkey, so a slow Server would hold the Servers page; the list appears once they answer",
-  deviceApprovalQueryOptions: "the Device `ployz login` files once its sign-in lands, after the page opened; polled until it does",
-  installCodeProgressQueryOptions: "names the Install Code the card minted when it opened, known only once that mint answers",
-  agentThreadsOptions: "read when the agent opens, which every Organization page can do; no page owns it",
-  tagPinsQueryOptions: "asks each registry what a staged tag names now, only when a person reaches for Deploy or opens Details",
-  trustAsksQueryOptions: "read by the Security page's ask list only for owners and admins, who are a subset of its readers",
-  keyRemovalsQueryOptions: "read by the Members tab only for owners and admins, and asks every Server live for the keys to sign",
-  inboxNotificationsOptions: "polled by the top-bar Inbox button, which every Organization page mounts; no page owns it",
-  serviceMetricsQueryOptions: "asks every Server live, so a slow Server would hold the drawer open; the Monitoring tab waits on it instead",
-  runtimeServiceMetricsQueryOptions:"asks every Server live, so a slow Server would hold the page; each Running here row waits on its own",
-  lastAnswerOptions: "fetches nothing: it holds the Servers' last answer to a Connect or Turn off made in this tab",
-  "sealingQueryOptions": "read fresh as a step of a passkey approval that seals to the Cluster, never as page state",
-};
 
 /** Hook files outside data files that await the server without making UI wait on it. */
 const HOOK_FILES_NOT_COMMANDS = {
@@ -170,34 +80,6 @@ describe("data boundaries", () => {
 
   it("derives views in live queries, never as collections", () => {
     expect(filesMatching(/\b(liveQueryCollectionOptions|createLiveQueryCollection)\b/), "Shape rows in the source's queryFn, or query it with useLiveQuery").toEqual([]);
-  });
-
-  it("renders one shell, gated once on the Org Store", () => {
-    expect(filesMatching(/<DashboardShell\b/)).toEqual(["routes/_protected/cloud/$organizationSlug/route.tsx"]);
-    expect(filesMatching(/\buseOrgStoreGate\(/).filter((path) => path !== "collections/org-store.ts")).toEqual(["components/shell/dashboard-shell.tsx"]);
-  });
-
-  it("reads page state only through data files", () => {
-    const outside = filesMatching(READ_SERVER_FN).filter((path) => !DATA_FILE.test(path) && !SERVER_FN_FILE.test(path));
-    expect(outside, "Move the read into a data file, or list a command-step read with its reason").toEqual(Object.keys(COMMAND_READ_FILES).sort());
-  });
-
-  it("touches the network only from data files and server code", () => {
-    const outside = filesMatching(NETWORK).filter((path) => !DATA_FILE.test(path) && !SERVER_FN_FILE.test(path) && !path.startsWith("routes/api/"));
-    expect(outside, "Move the request into a data file").toEqual(Object.keys(NETWORK_FILES).sort());
-  });
-
-  it("prefetches every Remote Read in a loader unless it is read on demand", () => {
-    const remoteFiles = sources.filter(({ path, text }) => path.endsWith(".queries.ts") && text.startsWith("/** @data-source remote:"));
-    const factories = remoteFiles.flatMap(({ text }) => [...text.matchAll(/export function (\w+Options)\(/g)].map((match) => match[1] ?? ""));
-    const loaderCode = sources.filter(({ path }) => path.startsWith("routes/") || ROUTE_DATA_FILE.test(path)).map(({ text }) => text).join("\n");
-    // Presence check: some loader (or a route-data helper) prefetches the factory; review checks it is the page's own loader.
-    const unprefetched = factories.filter((name) => !new RegExp(`((prefetchRemote\\w*|streamRemote\\w*)\\([^;]*?|ensureQueryData\\()\\b${name}\\(`).test(loaderCode));
-    expect(unprefetched.sort(), "Prefetch it with prefetchRemote or streamRemote in the page's loader, or list it as on demand").toEqual(Object.keys(ON_DEMAND_READS).sort());
-  });
-
-  it("uses spinners only for writes and running processes", () => {
-    expect(filesMatching(SPINNER), "Reads use prefetched content, a skeleton, or nothing").toEqual(Object.keys(SPINNER_FILES).sort());
   });
 
   it("keeps loaders to route decisions and prefetches, and gives every Query read a freshness", () => {

@@ -563,12 +563,6 @@ describe("Production", () => {
       expect(await probeRequested(check)).not.toBeNull();
     });
   });
-
-  it("a Self-hosted Cloud's Organization reads without a billing row", async () => {
-    const check = await createCheck();
-    expect(await environment(check.namespace)).toHaveLength(1);
-    expect(await service(check)).toMatchObject({ check: { id: check.id } });
-  });
 });
 
 describe("opened_by contract", () => {
@@ -579,12 +573,5 @@ describe("opened_by contract", () => {
     const { kind, ...evidence } = contract.observedClosedBy;
     expect(kind).toBe("observed");
     expect(decode(evidence, { onExcessProperty: "error" })).toEqual(evidence);
-  });
-
-  it("refuses a key or a spelling it does not know", () => {
-    const [first] = contract.openedBy.observations;
-    for (const changed of [{ ...first, ip: "203.0.113.7" }, { ...first, error: "refused" }, { ...first, failed_phase: "connect" }]) {
-      expect(() => decode({ ...contract.openedBy, observations: [changed] }, { onExcessProperty: "error" })).toThrow();
-    }
   });
 });

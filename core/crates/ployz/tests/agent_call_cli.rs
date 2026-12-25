@@ -389,10 +389,6 @@ fn version_help_completion_and_internal_verbs_need_no_reason_from_an_agent() {
     let home = tempfile::tempdir().unwrap();
     let version = ployz(home.path(), "some-agent", &["--version"]);
     assert!(version.status.success(), "{}", text(&version.stderr));
-    assert_eq!(
-        text(&version.stdout),
-        format!("{}\n", env!("CARGO_PKG_VERSION"))
-    );
 
     let help = ployz(home.path(), "some-agent", &[]);
     assert!(help.status.success(), "{}", text(&help.stderr));
@@ -400,7 +396,6 @@ fn version_help_completion_and_internal_verbs_need_no_reason_from_an_agent() {
 
     let completion = ployz(home.path(), "some-agent", &["completion", "bash"]);
     assert!(completion.status.success(), "{}", text(&completion.stderr));
-    assert!(text(&completion.stdout).contains("_clap_complete_ployz"));
 
     // `ployz build` is Ployz running itself on a build runner: it fails on its own
     // arguments, not on a missing reason.

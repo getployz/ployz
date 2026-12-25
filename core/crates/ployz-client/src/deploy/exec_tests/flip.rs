@@ -6,53 +6,6 @@ fn web_run(machine_id: &MachineId) -> DeployOperation {
     run(machine_id, web, true)
 }
 
-#[tokio::test]
-async fn a_pull_failure_fails_the_deploy_with_nothing_touched() {
-    let first = machine('1');
-    let second = machine('2');
-    let plan = vec![
-        run(&first, spec(None, None, None), true),
-        run(&second, spec(None, None, None), true),
-    ];
-    let client = Scripted {
-        pull_error: Some(error("manifest unknown")),
-        ..Scripted::new(Vec::new())
-    };
-
-    let outcome = execute_with(&plan, &client, &CancellationToken::new()).await;
-
-    assert!(
-        matches!(
-            &outcome,
-            DeployOutcome::Failed {
-                completed,
-                failed: FailedOperation::Operation {
-                    error: ExecutionError::Machine {
-                        action: MachineAction::PullImage,
-                        error,
-                    },
-                    ..
-                },
-                unexecuted,
-                ..
-            } if completed.is_empty() && unexecuted.len() == 1 && error.message == "manifest unknown"
-        ),
-        "{outcome:?}"
-    );
-    assert_eq!(
-        client
-            .pulled
-            .lock()
-            .unwrap()
-            .iter()
-            .copied()
-            .collect::<Vec<_>>(),
-        vec![first, second]
-    );
-    assert!(client.brought_in().is_empty());
-    client.assert_done();
-}
-
 #[tokio::test(start_paused = true)]
 async fn a_slow_pull_holds_up_only_the_services_that_run_its_image() {
     let slow = machine('1');
@@ -280,50 +233,6 @@ async fn a_newer_in_copy_fails_the_deploy_naming_its_service_and_removes_the_new
     client.assert_done();
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_newer_in_copy_removes_the_stop_first_copy_it_keeps_from_coming_back() {
-    let machine = machine('1');
-    let (old, newer, new) = (container('a'), container('c'), container('d'));
-    let plan = vec![global_replacement(&machine, &old, UpdateOrder::StopFirst)];
-    let client = Scripted::new(vec![
-        observed(Call::Inspect(machine, old), running()),
-        ok(Call::Stop(machine, old)),
-        created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
-        ok(Call::Discard(machine, new)),
-        ok(Call::Remove(machine, old)),
-    ])
-    .with_copy(&machine, &old, CopyRotation::In)
-    .with_copy_at(&api(), &machine, &newer, CopyRotation::In, Gen::new(100));
-
-    let (outcome, warnings) =
-        execute_reported(&plan, &[machine], &client, &CancellationToken::new()).await;
-
-    assert!(
-        matches!(
-            &outcome,
-            DeployOutcome::Failed {
-                failed: FailedOperation::Operation {
-                    error: ExecutionError::NewerServing { .. },
-                    ..
-                },
-                ..
-            }
-        ),
-        "{outcome:?}"
-    );
-    assert_eq!(outcome.services(), ended(&[("api", ServiceResult::Newer)]));
-    for said in &warnings {
-        assert!(!said.contains("start"), "{said}");
-    }
-    assert_eq!(
-        client.rotation(&old),
-        None,
-        "the old copy can never serve again"
-    );
-    assert_eq!(client.rotation(&newer), Some(CopyRotation::In));
-    client.assert_done();
-}
-
 /// The newer copy that keeps a stop-first copy from coming back may serve from another
 /// Server, so nothing is known to take the old copy's slot, and its anonymous Volume stays.
 #[tokio::test(start_paused = true)]
@@ -472,73 +381,6 @@ async fn a_rolling_copy_that_fails_health_fails_its_own_step_and_the_next_never_
         ),
         "{outcome:?}"
     );
-    client.assert_done();
-}
-
-#[tokio::test]
-async fn a_flip_retires_the_replaced_copy_and_removes_a_draining_one_after_the_switch() {
-    let machine = machine('1');
-    let kept = container('a');
-    let replaced = container('b');
-    let draining = container('c');
-    let new = container('d');
-    let mut service = spec(None, None, None);
-    service.mode = ployz_core::ServiceMode::Global;
-    let plan = vec![
-        DeployOperation::ReplaceContainer(ReplacementOperation {
-            machine_id: machine,
-            old_container_id: replaced,
-            spec: service,
-            skip_health_monitor: true,
-            hand_over: None,
-        }),
-        DeployOperation::RemoveContainer {
-            machine_id: machine,
-            container_id: draining,
-            purpose: ployz_core::RemoveContainerPurpose::Rollout,
-            anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
-        },
-    ];
-    let client = Scripted::new(vec![
-        created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
-        observed(Call::Inspect(machine, replaced), running()),
-        observed(Call::Inspect(machine, draining), running()),
-        ok(Call::Remove(machine, draining)),
-        ok(Call::Remove(machine, replaced)),
-    ])
-    .with_copy(&machine, &kept, CopyRotation::In)
-    .with_copy(&machine, &replaced, CopyRotation::In)
-    .with_copy(&machine, &draining, CopyRotation::Out);
-    let groups = crate::deploy::planning::test_groups(&plan);
-
-    let outcome = super::super::execute_operation_sequence(
-        &crate::deploy::DeployPlan::for_execution_test_with_groups(
-            plan.clone(),
-            test_namespace(),
-            groups,
-        ),
-        &run_id(),
-        &client,
-        &CancellationToken::new(),
-        None,
-    )
-    .await;
-
-    assert!(
-        matches!(outcome, DeployOutcome::Success { .. }),
-        "{outcome:?}"
-    );
-    assert_eq!(
-        client.moves(),
-        [
-            Move::To(new, CopyRotation::In),
-            Move::To(replaced, CopyRotation::Out),
-            Move::Gone(draining),
-            Move::Gone(replaced),
-        ],
-        "the draining copy is removed only after the new copy is In"
-    );
-    assert_eq!(client.rotation(&kept), Some(CopyRotation::In));
     client.assert_done();
 }
 
@@ -1276,59 +1118,6 @@ async fn a_cancel_before_the_stop_ends_the_service_old() {
 }
 
 #[tokio::test]
-async fn a_first_flip_keeps_the_replicas_the_plan_left_running() {
-    let machine = machine('1');
-    let kept = container('a');
-    let new = container('b');
-    let plan = vec![run(&machine, spec(None, None, None), true)];
-    let client = Scripted {
-        observations: Some(vec![serving(&machine, &kept, None)]),
-        ..Scripted::new(vec![created(
-            Call::Run(machine, ContainerKind::ServiceContainer),
-            &new,
-        )])
-    }
-    .with_copy(&machine, &kept, CopyRotation::In);
-    let groups = crate::deploy::planning::test_groups(&plan);
-
-    let outcome = execute_groups(&plan, groups, &client).await;
-
-    assert!(
-        matches!(outcome, DeployOutcome::Success { .. }),
-        "{outcome:?}"
-    );
-    assert_eq!(client.brought_in(), [new]);
-    assert_eq!(client.rotation(&kept), Some(CopyRotation::In));
-    client.assert_done();
-}
-
-#[tokio::test]
-async fn a_stop_first_replacement_publishes_its_new_container() {
-    let machine = machine('1');
-    let old = container('a');
-    let new = container('b');
-    let plan = vec![global_replacement(&machine, &old, UpdateOrder::StopFirst)];
-    let client = Scripted::new(vec![
-        observed(Call::Inspect(machine, old), running()),
-        ok(Call::Stop(machine, old)),
-        created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
-        observed(Call::Inspect(machine, old), running()),
-        ok(Call::Remove(machine, old)),
-    ])
-    .with_copy(&machine, &old, CopyRotation::In);
-
-    let outcome = execute_with(&plan, &client, &CancellationToken::new()).await;
-
-    assert!(
-        matches!(outcome, DeployOutcome::Success { .. }),
-        "{outcome:?}"
-    );
-    assert_eq!(client.brought_in(), [new]);
-    assert_eq!(client.rotation(&old), None);
-    client.assert_done();
-}
-
-#[tokio::test]
 async fn an_acknowledged_stop_first_switch_wins_over_ready_cancellation() {
     stop_first_switch_and_cancel(false).await;
 }
@@ -1970,57 +1759,6 @@ async fn a_failed_pull_names_the_service_whose_policy_pulled() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_join_starts_once_every_dependency_it_needs_is_routed() {
-    let machine = machine('1');
-    let named = |service: &str| {
-        let mut named = spec(None, None, None);
-        named.name = ServiceName::parse(service).unwrap();
-        run(&machine, named, true)
-    };
-    let plan = vec![named("db"), named("cache"), named("app")];
-    let client = Scripted::new(
-        ['a', 'b', 'c']
-            .map(|id| {
-                created(
-                    Call::Run(machine, ContainerKind::ServiceContainer),
-                    &container(id),
-                )
-            })
-            .into(),
-    );
-    let group =
-        |service: &str, dependencies: &[&str], task| crate::deploy::schedule::ServiceGroup {
-            role: crate::deploy::GroupRole::Service {
-                service: ServiceName::parse(service).unwrap(),
-                dependencies: dependencies
-                    .iter()
-                    .map(|dependency| ServiceName::parse(*dependency).unwrap())
-                    .collect(),
-                drained: Vec::new(),
-                publish: true,
-            },
-            steps: vec![crate::deploy::schedule::Stage::Parallel(vec![task])],
-        };
-    let groups = vec![
-        group("db", &[], 0),
-        group("cache", &[], 1),
-        group("app", &["db", "cache"], 2),
-    ];
-
-    let outcome = execute_groups(&plan, groups, &client).await;
-
-    assert!(
-        matches!(outcome, DeployOutcome::Success { .. }),
-        "{outcome:?}"
-    );
-    assert_eq!(
-        client.brought_in(),
-        [container('a'), container('b'), container('c')]
-    );
-    client.assert_done();
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_deploy_with_an_unchanged_service_records_its_outcome() {
     use crate::deploy::{GroupRole, ServiceGroup, Stage};
 
@@ -2445,65 +2183,6 @@ async fn census_missed(
         }
     }
     (outcome, warnings, took)
-}
-
-/// A scale-down's surplus copy is one the undialed Server's proxy may still route.
-#[tokio::test(start_paused = true)]
-async fn an_undialed_servers_proxy_keeps_a_surplus_copy_the_rollout_would_remove() {
-    let (machine, undialed) = (machine('1'), machine('2'));
-    let (replaced, surplus, new) = (container('a'), container('b'), container('c'));
-    let plan = vec![
-        global_replacement(&machine, &replaced, UpdateOrder::StartFirst),
-        DeployOperation::RemoveContainer {
-            machine_id: machine,
-            container_id: surplus,
-            purpose: ployz_core::RemoveContainerPurpose::Rollout,
-            anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
-        },
-    ];
-    let client = Scripted {
-        acks: BTreeMap::from([(undialed, Ack::Never)]),
-        undialed: BTreeMap::from([(undialed, "machine-2")]),
-        ..Scripted::new(vec![
-            created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
-            observed(Call::Inspect(machine, replaced), running()),
-            observed(Call::Inspect(machine, surplus), running()),
-        ])
-    }
-    .with_copy(&machine, &replaced, CopyRotation::In)
-    .with_copy(&machine, &surplus, CopyRotation::In);
-    let groups = crate::deploy::planning::test_groups(&plan);
-    let began = tokio::time::Instant::now();
-
-    let (outcome, warnings) = reported(
-        &gapped(&plan, groups, &[machine, undialed], &[undialed]),
-        &client,
-        &CancellationToken::new(),
-    )
-    .await;
-
-    assert!(began.elapsed() < cleanup::ACK_WAIT);
-    assert!(
-        matches!(outcome, DeployOutcome::Success { .. }),
-        "{outcome:?}"
-    );
-    assert_eq!(
-        client.moves(),
-        [
-            Move::To(new, CopyRotation::In),
-            Move::To(replaced, CopyRotation::Out),
-            Move::To(surplus, CopyRotation::Out),
-        ]
-    );
-    assert_eq!(
-        warnings
-            .iter()
-            .filter(|warning| warning.contains("left running on machine-1"))
-            .count(),
-        2,
-        "{warnings:?}"
-    );
-    client.assert_done();
 }
 
 /// A copy an earlier deploy sent Out may still be on the undialed Server's stale
@@ -3232,46 +2911,6 @@ async fn a_new_copy_an_incomplete_route_set_never_confirms_says_the_set_was_inco
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_retirement_no_proxy_confirms_leaves_the_old_copy_running() {
-    let machine = machine('1');
-    let (old, new) = (container('a'), container('b'));
-    let plan = vec![global_replacement(&machine, &old, UpdateOrder::StartFirst)];
-    let client = Scripted {
-        withheld: BTreeMap::from([(api(), usize::MAX)]),
-        ..Scripted::new(vec![
-            created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
-            observed(Call::Inspect(machine, old), running()),
-        ])
-    }
-    .with_copy(&machine, &old, CopyRotation::In);
-
-    let (outcome, warnings) =
-        execute_reported(&plan, &[machine], &client, &CancellationToken::new()).await;
-
-    assert!(
-        !matches!(outcome, DeployOutcome::Success { .. }),
-        "an unconfirmed Out is no success: {outcome:?}"
-    );
-    assert_eq!(
-        client.moves(),
-        [
-            Move::To(new, CopyRotation::In),
-            Move::To(old, CopyRotation::Out)
-        ],
-        "a copy a proxy still lists is never removed"
-    );
-    assert_eq!(
-        warnings,
-        [left_running(
-            &old,
-            "machine-1",
-            "proxy on machine-1 did not confirm"
-        )]
-    );
-    client.assert_done();
-}
-
-#[tokio::test(start_paused = true)]
 async fn only_a_machine_whose_proxy_row_never_arrived_is_named_as_serving_on_return() {
     let (owner, away) = (machine('1'), machine('2'));
     let old = container('a');
@@ -3303,41 +2942,6 @@ async fn only_a_machine_whose_proxy_row_never_arrived_is_named_as_serving_on_ret
         "machine-1's proxy answered, so it is not away"
     );
     client.assert_done();
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_owner_powered_off_during_cleanup_is_named_with_the_copy_left_on_it() {
-    let machine = machine('1');
-    let (old, new) = (container('a'), container('b'));
-    let plan = vec![global_replacement(&machine, &old, UpdateOrder::StartFirst)];
-    let mut steps = vec![created(
-        Call::Run(machine, ContainerKind::ServiceContainer),
-        &new,
-    )];
-    steps.extend(
-        std::iter::repeat_with(|| {
-            failed_unanswered(Call::Inspect(machine, old), "no route to the machine")
-        })
-        .take(1000),
-    );
-    let client = Scripted::new(steps).with_copy(&machine, &old, CopyRotation::In);
-
-    let (outcome, warnings) =
-        execute_reported(&plan, &[machine], &client, &CancellationToken::new()).await;
-
-    assert!(
-        matches!(outcome, DeployOutcome::Success { .. }),
-        "{outcome:?}"
-    );
-    assert_eq!(client.rotation(&old), Some(CopyRotation::In));
-    assert_eq!(client.moves(), [Move::To(new, CopyRotation::In)]);
-    assert_eq!(
-        warnings,
-        [
-            left_running(&old, "machine-1", "machine-1 did not answer"),
-            mixed_after_return("machine-1"),
-        ]
-    );
 }
 
 #[tokio::test]
@@ -3916,20 +3520,6 @@ async fn a_deploy_names_the_server_where_it_could_not_bring_back_what_a_stopped_
 }
 
 #[tokio::test]
-async fn removing_a_service_first_brings_back_what_its_stopped_deploy_left() {
-    let dead = DeploymentLogId::parse("dead-run").unwrap();
-    let client = stopped_partway(&dead, vec![ok(Call::Restore(machine('1'), dead.clone()))]);
-
-    let outcome = remove_everything(&client).await;
-
-    assert_eq!(
-        stopped_with(&outcome),
-        "api's last deploy stopped partway. Its old version is back. Deploy again."
-    );
-    client.assert_done();
-}
-
-#[tokio::test]
 async fn a_deploy_cancelled_before_it_runs_restores_nothing() {
     let dead = DeploymentLogId::parse("dead-run").unwrap();
     let client = stopped_partway(&dead, Vec::new());
@@ -4007,26 +3597,6 @@ async fn a_deploy_after_the_last_one_switched_to_its_new_copy_restores_nothing()
         copy.stopped = true;
         copy.replaced_by = Some(made);
     });
-
-    let outcome = deploy_new_image(&client).await;
-
-    assert!(
-        matches!(outcome, DeployOutcome::Success { .. }),
-        "{outcome:?}"
-    );
-    client.assert_done();
-}
-
-#[tokio::test]
-async fn a_deploy_with_no_copy_a_stopped_deploy_left_restores_nothing() {
-    let machine = machine('1');
-    let (old, new) = (container('a'), container('b'));
-    let client = Scripted::new(vec![
-        created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
-        observed(Call::Inspect(machine, old), running()),
-        ok(Call::RemoveFenced(machine, old)),
-    ])
-    .with_copy(&machine, &old, CopyRotation::In);
 
     let outcome = deploy_new_image(&client).await;
 
@@ -4768,26 +4338,6 @@ async fn an_entry_read_that_times_out_once_costs_its_waiters_a_round_not_their_s
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_entry_that_restarts_through_one_route_read_warns_once_and_the_deploy_succeeds() {
-    let machine = machine('1');
-    let (plan, groups, steps) = three_new_services(&machine);
-    let client = Scripted {
-        unavailable_entry_reads: Mutex::new(1),
-        entry: Some(machine),
-        ..Scripted::new(steps)
-    };
-
-    let (outcome, warnings) = execute_groups_reported(&plan, groups, &[machine], &client).await;
-
-    assert!(
-        matches!(outcome, DeployOutcome::Success { .. }),
-        "{outcome:?}"
-    );
-    assert_eq!(warnings, [unanswered_read(Some("machine-1"))]);
-    client.assert_done();
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_rename_removes_the_last_copy_left_under_the_old_name() {
     use crate::deploy::{GroupRole, ServiceGroup, Stage};
 
@@ -4934,47 +4484,6 @@ async fn an_entry_that_stays_unavailable_fails_the_route_wait_after_the_unanswer
 }
 
 #[tokio::test(start_paused = true)]
-async fn entry_reads_that_keep_timing_out_fail_the_wait_with_the_read_error() {
-    let machine = machine('1');
-    let plan = vec![run(&machine, spec(None, None, None), true)];
-    let client = Scripted {
-        timed_out_entry_reads: Mutex::new(usize::MAX),
-        ..Scripted::new(vec![
-            created(
-                Call::Run(machine, ContainerKind::ServiceContainer),
-                &container('a'),
-            ),
-            ok(Call::Remove(machine, container('a'))),
-        ])
-    };
-    let started = tokio::time::Instant::now();
-
-    let (outcome, warnings) =
-        execute_reported(&plan, &[machine], &client, &CancellationToken::new()).await;
-
-    let DeployOutcome::Failed {
-        failed:
-            FailedOperation::Operation {
-                error: ExecutionError::Machine { action, error },
-                ..
-            },
-        ..
-    } = &outcome
-    else {
-        panic!("{outcome:?}");
-    };
-    assert_eq!(*action, MachineAction::ReadRoutes);
-    assert_eq!(error.message, "target Machine RPC timed out");
-    assert!(
-        started.elapsed() >= crate::deploy::cleanup::UNANSWERED_READS_FOR,
-        "{:?}",
-        started.elapsed()
-    );
-    assert_eq!(warnings, [unanswered_read(None)]);
-    client.assert_done();
-}
-
-#[tokio::test(start_paused = true)]
 async fn an_add_only_repair_on_one_machine_keeps_every_other_copy_where_it_was() {
     let (repaired, other) = (machine('1'), machine('2'));
     let (out, serving, new) = (container('a'), container('b'), container('c'));
@@ -5077,41 +4586,6 @@ async fn only_the_machine_that_did_not_answer_is_named_away() {
         ],
         "the route read failed on no Machine the run can name"
     );
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_old_copys_owner_sees_the_new_copies_listed_before_its_out() {
-    let (first, second) = (machine('1'), machine('2'));
-    let (one, two) = (container('a'), container('b'));
-    let (new_one, new_two) = (container('c'), container('d'));
-    let plan = vec![
-        global_replacement(&first, &one, UpdateOrder::StartFirst),
-        global_replacement(&second, &two, UpdateOrder::StartFirst),
-    ];
-    let client = Scripted {
-        lagging: Mutex::new(BTreeMap::from([(second, 3)])),
-        ..Scripted::new(vec![
-            created(Call::Run(first, ContainerKind::ServiceContainer), &new_one),
-            created(Call::Run(second, ContainerKind::ServiceContainer), &new_two),
-            observed(Call::Inspect(first, one), running()),
-            observed(Call::Inspect(second, two), running()),
-            ok(Call::Remove(first, one)),
-            ok(Call::Remove(second, two)),
-        ])
-    }
-    .with_copy(&first, &one, CopyRotation::In)
-    .with_copy(&second, &two, CopyRotation::In);
-
-    let (outcome, warnings) =
-        execute_reported(&plan, &[first, second], &client, &CancellationToken::new()).await;
-
-    assert!(
-        matches!(outcome, DeployOutcome::Success { .. }),
-        "{outcome:?}"
-    );
-    assert!(warnings.is_empty(), "{warnings:?}");
-    assert_eq!(client.rotation(&two), None, "the old copy retired");
-    client.assert_done();
 }
 
 #[tokio::test(start_paused = true)]

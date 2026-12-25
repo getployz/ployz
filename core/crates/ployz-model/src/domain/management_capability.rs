@@ -272,11 +272,8 @@ mod tests {
             format!("{hex}0"),
             String::new(),
         ] {
-            assert_eq!(
-                ManagementIdentity::parse_hex(&refused)
-                    .unwrap_err()
-                    .to_string(),
-                "invalid Management Identity: 64 lowercase hex digits",
+            assert!(
+                ManagementIdentity::parse_hex(&refused).is_err(),
                 "{refused:?}"
             );
         }

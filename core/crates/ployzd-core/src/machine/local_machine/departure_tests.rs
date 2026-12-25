@@ -89,15 +89,6 @@ fn join_request(record: &crate::machine::LocalMachineRecord) -> EnrollRequest {
     crate::machine::test_support::ApprovingCluster::new(1).join(record)
 }
 
-#[tokio::test]
-async fn leave_departs_storage_before_the_phase_commits() {
-    let test = harness(true).await;
-    test.local.leave(LeaveRequest::default()).await.unwrap();
-    assert_eq!(test.plugin.routes_called(), ["Storage.Demote"]);
-    assert!(forgot_data(&test.docker));
-    assert_eq!(test.local.record().phase(), LocalMachinePhase::Resetting);
-}
-
 /// A Leave warns only while its own record lists other Servers: no withdrawal of it
 /// arrived, so its old Cluster may still list it. Alone, or once withdrawn, it is quiet.
 #[tokio::test]

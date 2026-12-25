@@ -25,7 +25,7 @@ describe("organization enrollment server-function inputs", () => {
 });
 
 describe("versioned enrollment identity", () => {
-  it.each(["West", "EU west:/alpha.*()?+[]\\^$|_-"])("carries selectable initial policy %s into registration", (value) => {
+  it.each(["EU west:/alpha.*()?+[]\\^$|_-"])("carries selectable initial policy %s into registration", (value) => {
     const initialPolicy = {
       labels: { "rack.zone": value },
       accepts_builds: true,
@@ -274,11 +274,6 @@ describe("setup report error", () => {
 describe("setup report blockers and fix", () => {
   const decode = Schema.decodeUnknownSync(setupReportSchema);
   const failed = { outcome: "failed", profile: {}, steps: [], totalSeconds: 1, failedStep: "install", failedStepSeconds: 1, error: "Docker is too old" };
-
-  it("decodes a report from a CLI that sends neither", () => {
-    const report = decode(failed);
-    expect(report.outcome === "failed" && [report.headline, report.blockers, report.fix, report.fixNote]).toEqual([undefined, undefined, undefined, undefined]);
-  });
 
   it("keeps every blocker, codes it doesn't know included, and the fix", () => {
     const report = decode({

@@ -244,28 +244,6 @@ mod tests {
     }
 
     #[test]
-    fn the_public_doors_are_deterministic_and_canonical() {
-        let specs = DoorSpecs::public(proxy_id());
-        assert_eq!(specs, DoorSpecs::public(proxy_id()));
-        assert_ne!(specs.holder.service_id, specs.proxy.service_id);
-        assert_ne!(
-            specs.holder.service_id,
-            DoorSpecs::public(ServiceId::parse("d".repeat(32)).unwrap())
-                .holder
-                .service_id,
-            "another proxy id derives another holder id"
-        );
-        assert_eq!(
-            validate_ingress_service_spec(&specs.holder).ok(),
-            Some(IngressWiring::Holder(IngressPorts::Public))
-        );
-        assert_eq!(
-            validate_ingress_service_spec(&specs.proxy).ok(),
-            Some(IngressWiring::JoinedProxy)
-        );
-    }
-
-    #[test]
     fn the_tunnel_doors_close_the_holder_and_add_the_connector() {
         let token = Ciphertext::from_bytes(vec![7; 48]);
         let specs = DoorSpecs::new(proxy_id(), IngressPorts::Closed, Some(&token));

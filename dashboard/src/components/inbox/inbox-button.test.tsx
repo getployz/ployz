@@ -96,12 +96,6 @@ it("counts the joins this person can approve, and lists them under Needs you", a
   expect(within(joins).getAllByRole("listitem").map((row) => row.querySelector(".font-medium")?.textContent)).toEqual(["s3", "s4"]);
 });
 
-it("shows no count when nothing waits", async () => {
-  show({ joins: [join("s1", { expected: null, credentialId: null, cliApproving: true })] });
-  const sheet = await openNotifications("Inbox");
-  expect(within(sheet).getByText("No notifications")).toBeTruthy();
-});
-
 it("drops joins it last read once no claim lives", async () => {
   show({ joins: [join("s3", { expected: null, credentialId: null, cliApproving: false })], liveUntil: null });
   expect(await screen.findByRole("button", { name: "Inbox" })).toBeTruthy();

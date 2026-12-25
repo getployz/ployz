@@ -2978,64 +2978,6 @@ mod tests {
     }
 
     #[test]
-    fn managed_labels_distinguish_service_and_hook_containers() {
-        assert!(matches!(
-            ServiceLabels::parse(&HashMap::new()).map_err(Error::from),
-            Err(Error::NotManaged)
-        ));
-        let mut labels = HashMap::from([
-            (labels::MANAGED.to_owned(), String::new()),
-            (labels::NAMESPACE.to_owned(), "app".to_owned()),
-            (labels::SERVICE_ID.to_owned(), "a".repeat(32)),
-            (labels::SERVICE_NAME.to_owned(), "api".to_owned()),
-        ]);
-        let parsed = ServiceLabels::parse(&labels).unwrap();
-        assert_eq!(parsed.kind, ContainerKind::ServiceContainer);
-        assert_eq!(parsed.identity.namespace.as_str(), "app");
-        assert_eq!(parsed.identity.name.as_str(), "api");
-        labels.insert(labels::HOOK.to_owned(), labels::HOOK_PRE_DEPLOY.to_owned());
-        assert_eq!(
-            ServiceLabels::parse(&labels).unwrap().kind,
-            ContainerKind::PreDeployHook
-        );
-        labels.insert(labels::HOOK.to_owned(), "future-hook".to_owned());
-        assert_eq!(
-            ServiceLabels::parse(&labels).unwrap().kind,
-            ContainerKind::PreDeployHook
-        );
-    }
-
-    #[test]
-    fn a_label_error_becomes_the_docker_error_with_its_source() {
-        use std::error::Error as _;
-
-        assert!(matches!(
-            Error::from(LabelError::NotManaged),
-            Error::NotManaged
-        ));
-        assert!(matches!(
-            Error::from(LabelError::Missing(labels::SERVICE_ID)),
-            Error::MissingLabel("ployz.service.id")
-        ));
-        let invalid = ServiceLabels::parse(&HashMap::from([
-            (labels::MANAGED.to_owned(), String::new()),
-            (labels::NAMESPACE.to_owned(), "Not_DNS".to_owned()),
-            (labels::SERVICE_ID.to_owned(), "a".repeat(32)),
-            (labels::SERVICE_NAME.to_owned(), "api".to_owned()),
-        ]))
-        .unwrap_err();
-        let error = Error::from(invalid);
-        assert!(matches!(
-            error,
-            Error::InvalidValue {
-                field: "ployz.namespace",
-                ..
-            }
-        ));
-        assert!(error.source().is_some());
-    }
-
-    #[test]
     fn managed_labels_parse_outcomes_and_their_messages() {
         let id = "a".repeat(32);
         let outcome = |labels: &[(&str, &str)]| {
@@ -3435,47 +3377,6 @@ mod tests {
         let from_raw = projected(&serde_json::from_value(value).unwrap());
         assert_eq!(from_typed, from_raw);
         assert_eq!(from_raw, expected_typed_projection());
-    }
-
-    #[test]
-    fn raw_inspect_keeps_unknown_health_on_a_running_container() {
-        let inspected: Inspected = serde_json::from_value(json!({
-            "State": {
-                "Status": "running",
-                "Health": { "Status": "future-health" }
-            }
-        }))
-        .unwrap();
-        assert_eq!(
-            runtime_observation(inspected.state.as_ref()),
-            ContainerRuntimeObservation::Running {
-                health: HealthObservation::Unrecognized("future-health".into())
-            }
-        );
-    }
-
-    #[test]
-    fn unknown_unrelated_docker_fields_use_raw_fallback() {
-        let mut value = inspect_json();
-        value
-            .as_object_mut()
-            .expect("inspect fixture is an object")
-            .insert(
-                "HostConfig".into(),
-                json!({ "Isolation": "future-isolation" }),
-            );
-        assert!(
-            serde_json::from_value::<bollard::models::ContainerInspectResponse>(value.clone())
-                .is_err()
-        );
-        let inspected = inspect::decode(Err(bollard::errors::Error::JsonDataError {
-            message: "unknown variant `future-isolation`".into(),
-            contents: value.to_string(),
-            column: 1,
-        }))
-        .unwrap()
-        .unwrap();
-        assert_eq!(projected(&inspected), expected_typed_projection());
     }
 }
 

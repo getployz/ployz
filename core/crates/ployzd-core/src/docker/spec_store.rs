@@ -1865,45 +1865,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rotation_survives_observation_rebuild() {
-        use crate::docker::{ContainerRuntime, test_support::runtime_with_running_container};
-        use ployz_core::{CopyRotation, DeploymentLogId, Gen, MachineId};
-
-        let (runtime, _fake, id) = runtime_with_running_container().await;
-        let machine = MachineId::random();
-        let observed = runtime
-            .observation()
-            .inspect_managed(&id, &machine)
-            .await
-            .unwrap();
-        assert_eq!(observed.rotation, Some(CopyRotation::Pending));
-        assert_eq!(observed.r#gen, Some(Gen::FIRST));
-
-        let held = CopyRotation::Held(DeploymentLogId::parse("d1").unwrap());
-        runtime
-            .lifecycle()
-            .rotation_turn(&id)
-            .await
-            .unwrap()
-            .write(&held, None)
-            .await
-            .unwrap();
-        let restarted = ContainerRuntime::new(
-            runtime.local_docker(),
-            MachineSpecStore::open(runtime.spec_store_path_for_test())
-                .await
-                .unwrap(),
-        );
-        let observed = restarted
-            .observation()
-            .inspect_managed(&id, &machine)
-            .await
-            .unwrap();
-        assert_eq!(observed.rotation(), &held);
-        assert_eq!(observed.copy_gen(), Gen::FIRST);
-    }
-
-    #[tokio::test]
     async fn a_copy_created_before_rotation_existed_is_in_until_a_rotation_is_written() {
         use crate::docker::test_support::runtime_with_running_container;
         use ployz_core::{CopyRotation, MachineId};

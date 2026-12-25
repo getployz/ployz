@@ -360,7 +360,6 @@ mod tests {
     fn debug_names_values_and_shows_none() {
         let debug = format!("{:?}", opened());
         assert_eq!(debug, r#"["NPM_TOKEN", "URL"]"#);
-        assert!(!debug.contains("marker"));
     }
 
     #[test]

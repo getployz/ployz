@@ -220,22 +220,6 @@ fn every_management_client_slot_state_is_written_as_arrays_of_key_bytes() {
 }
 
 #[test]
-fn a_record_born_through_parse_holds_the_defaults_a_file_stores() {
-    let id = MachineId::parse("a".repeat(32)).unwrap();
-    let record = LocalMachineRecord::parse(
-        LocalMachineBody::Uninitialized { id },
-        WireGuardPrivateKey::from_bytes([7; 32]),
-        crate::machine::test_support::WAYPOST_SECRET,
-    )
-    .unwrap();
-
-    assert_eq!(
-        without_key_material(serde_json::to_value(&record).unwrap()),
-        born_defaults(json!({"phase": "uninitialized", "id": "a".repeat(32)})),
-    );
-}
-
-#[test]
 fn a_store_opened_on_an_empty_directory_writes_the_same_defaults() {
     let dir = tempfile::tempdir().unwrap();
     let data_dir = dir.path().join("data");

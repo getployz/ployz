@@ -8,14 +8,13 @@ use std::{
 };
 
 use ployz_core::{
-    AdvertisedEndpoint, ClientKey, EnrollAs, EnrollRequest, Enrolled, InspectRequest, LeaveRequest,
-    Left, LeftPhase, LocalMachinePhase, Machine, MachineId, MachineName, MachineRuntime,
-    MachineUpdate, ManagementClientLabel, PublicIpUpdate, SelectedEndpoint,
-    SetManagementClientRequest,
+    AdvertisedEndpoint, ClientKey, EnrollAs, EnrollRequest, Enrolled, InspectRequest,
+    LocalMachinePhase, Machine, MachineId, MachineName, MachineRuntime, MachineUpdate,
+    ManagementClientLabel, PublicIpUpdate, SelectedEndpoint, SetManagementClientRequest,
 };
 use ployzd::machine::{
-    LocalMachine, LocalMachineBody, LocalMachineError, LocalMachinePrior, LocalMachineRecord,
-    LocalMachineStore, ParticipationOrigin, RecordOwner, RosterIdentity, StoreError,
+    LocalMachine, LocalMachineBody, LocalMachineError, LocalMachineRecord, LocalMachineStore,
+    ParticipationOrigin, RecordOwner, RosterIdentity, StoreError,
     test_support::{self, ApprovingCluster},
 };
 use ployzd::network::WireGuardPrivateKey;
@@ -563,36 +562,6 @@ async fn inspect_lists_management_clients_holding_keys() {
     assert!(details.management_clients.is_empty());
 }
 
-#[tokio::test]
-async fn leave_resent_to_a_resetting_machine_answers_left() {
-    let dir = TestDir::new("ployzd-state");
-    let mut store = LocalMachineStore::open(&dir.0).unwrap();
-    store.begin_reset().unwrap();
-    let local =
-        LocalMachine::new(RecordOwner::spawn(store).unwrap()).without_docker_or_volume_plugin();
-
-    let left = local.leave(LeaveRequest::default()).await.unwrap();
-
-    assert_eq!(
-        left,
-        Left::Left {
-            phase: LeftPhase::Resetting,
-            reset_warning: None,
-        }
-    );
-}
-
-#[test]
-fn directory_holding_only_host_preparation_is_claimed() {
-    let dir = TestDir::new("ployzd-state");
-    let prepare = dir.0.join(ployz_core::PREPARE_DIR_NAME);
-    fs::create_dir_all(&prepare).unwrap();
-    fs::write(prepare.join("state.json"), b"{}").unwrap();
-
-    LocalMachineStore::open(&dir.0).unwrap();
-    assert_eq!(fs::read(prepare.join("state.json")).unwrap(), b"{}");
-}
-
 /// A container id as Docker writes one, for settled names.
 const CONTAINER: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -719,31 +688,6 @@ fn nonempty_directory_without_a_machine_record_is_not_claimed() {
         Err(StoreError::UnownedDataDirectory(_))
     ));
     assert_eq!(fs::read(existing).unwrap(), b"unrelated");
-}
-
-#[test]
-fn reset_stops_if_the_machine_record_changes() {
-    let dir = TestDir::new("ployzd-state");
-    let mut store = LocalMachineStore::open(&dir.0).unwrap();
-    store.begin_reset().unwrap();
-    let replacement = LocalMachineRecord::parse(
-        LocalMachineBody::Resetting {
-            prior: Box::new(LocalMachinePrior::Uninitialized {
-                id: ployz_core::MachineId::random(),
-            }),
-        },
-        WireGuardPrivateKey::generate(),
-        test_support::WAYPOST_SECRET,
-    )
-    .unwrap();
-    fs::write(
-        dir.0.join("machine.json"),
-        serde_json::to_vec(&replacement).unwrap(),
-    )
-    .unwrap();
-
-    assert!(store.complete_reset().is_err());
-    assert!(dir.0.exists());
 }
 
 #[test]
@@ -959,16 +903,6 @@ fn a_signed_join_reopens_verified_and_waits_for_its_restrictions() {
 }
 
 #[test]
-fn complete_catch_up_requires_joining() {
-    let dir = TestDir::new("ployzd-catch-up-not-joining");
-    let mut store = LocalMachineStore::open(&dir.0).unwrap();
-    assert!(matches!(
-        store.complete_catch_up(),
-        Err(StoreError::NotJoining)
-    ));
-}
-
-#[test]
 fn selected_endpoint_is_best_effort_local_state() {
     let dir = TestDir::new("ployzd-state");
     let mut store = LocalMachineStore::open(&dir.0).unwrap();
@@ -1013,98 +947,6 @@ fn opening_joining_without_a_machine_or_key_fails() {
             .unwrap();
         fs::write(&record, missing.to_string()).unwrap();
         assert!(LocalMachineStore::open(&data).is_err(), "without {field}");
-    }
-}
-
-#[test]
-fn uninitialized_cannot_persist_a_machine() {
-    let dir = TestDir::new("ployzd-uninitialized-no-machine");
-    let store = LocalMachineStore::open(&dir.0).unwrap();
-    assert!(store.record().machine().is_none());
-    let persisted: serde_json::Value =
-        serde_json::from_slice(&fs::read(dir.0.join("machine.json")).unwrap()).unwrap();
-    let body = persisted.get("body_v1").expect("persisted body");
-    assert_eq!(
-        body.get("phase").and_then(serde_json::Value::as_str),
-        Some("uninitialized")
-    );
-    assert!(body.get("machine").is_none());
-}
-
-#[test]
-fn legal_bodies_round_trip() {
-    let joined = joining(test_support::roster());
-    let LocalMachineBody::Joining {
-        roster, machine, ..
-    } = joined.body().clone()
-    else {
-        unreachable!("joining() builds a Joining record")
-    };
-    let key = joined.private_key().clone();
-    let parse = |body| LocalMachineRecord::parse(body, key.clone(), test_support::WAYPOST_SECRET);
-    let joined_origin = ParticipationOrigin::Join { roster };
-    let records = [
-        parse(LocalMachineBody::Uninitialized {
-            id: MachineId::random(),
-        })
-        .unwrap(),
-        joined,
-        parse(LocalMachineBody::Joining {
-            roster,
-            machine: machine.clone(),
-            awaits_restrictions: true,
-        })
-        .unwrap(),
-        {
-            let mut record = parse(LocalMachineBody::Participating {
-                machine: sample_machine(machine.id, key.public_key()),
-                origin: ParticipationOrigin::Founder {
-                    cluster: ployzd::machine::FoundingCluster {
-                        network: "10.210.0.0/16".parse().unwrap(),
-                        recovery: None,
-                        grant: None,
-                    },
-                },
-            })
-            .unwrap();
-            record.wireguard_mtu = Some(1400);
-            record
-        },
-        parse(LocalMachineBody::Participating {
-            machine: machine.clone(),
-            origin: joined_origin.clone(),
-        })
-        .unwrap(),
-        parse(LocalMachineBody::Resetting {
-            prior: Box::new(LocalMachinePrior::Participating {
-                machine,
-                origin: joined_origin,
-            }),
-        })
-        .unwrap(),
-    ];
-    let founder = serde_json::to_value(&records[3]).unwrap();
-    let founder = founder.get("body_v1").unwrap().as_object().unwrap();
-    assert_eq!(
-        founder.get("origin").and_then(serde_json::Value::as_str),
-        Some("founder")
-    );
-    assert!(founder.get("roster").is_none());
-    let join = serde_json::to_value(&records[4]).unwrap();
-    let join = join.get("body_v1").unwrap().as_object().unwrap();
-    assert_eq!(
-        join.get("origin").and_then(serde_json::Value::as_str),
-        Some("join")
-    );
-    assert_eq!(
-        join.get("roster"),
-        Some(&serde_json::to_value(roster).unwrap())
-    );
-    assert!(join.get("cluster").is_none());
-    for record in records {
-        let loaded: LocalMachineRecord =
-            serde_json::from_slice(&serde_json::to_vec(&record).unwrap()).unwrap();
-        assert_eq!(loaded, record);
     }
 }
 

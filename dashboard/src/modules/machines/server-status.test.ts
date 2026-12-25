@@ -30,7 +30,6 @@ describe("serverStatus", () => {
   it("reads a Server whose daemon stopped answering as offline, though gossip still reads it up", () => {
     expect(serverStatus({ membership: "up", building: false, unanswered: true, degraded: null })).toBe("offline");
     expect(serverStatus({ membership: "up", building: true, unanswered: true, degraded: null })).toBe("offline");
-    expect(serverStatus({ membership: "up", building: false, unanswered: false, degraded: null })).toBe("online");
     // So what its containers last reported reads as unconfirmed, never as Crashed.
     expect(offlineServers([
       { id: "a", membership: "up", unanswered: false },

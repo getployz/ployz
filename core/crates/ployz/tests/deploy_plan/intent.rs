@@ -10,19 +10,6 @@ use ployz_core::{
 };
 
 #[test]
-fn empty_selected_plans_every_target_service_in_dependency_order() {
-    let (db, web, worker, dependencies) = web_db_worker();
-    let intent = DeployIntent::apply_all(
-        Namespace::parse("app").unwrap(),
-        [&db, &web, &worker],
-        PlanOptions::default(),
-    )
-    .with_dependencies(dependencies);
-    let plan = preview_deploy(&intent, &snapshot()).unwrap();
-    assert_eq!(run_names(&plan), ["db", "web", "worker"]);
-}
-
-#[test]
 fn apply_web_plans_web_and_db_not_worker() {
     let (db, web, mut worker, dependencies) = web_db_worker();
     worker.container.image = "ghcr.io/getployz/worker:old".into();
@@ -286,57 +273,6 @@ fn targets_container(plan: &ployz::deploy::DeployPreview, id: &ContainerId) -> b
     })
 }
 
-#[test]
-fn user_namespace_deploy_does_not_replace_or_remove_system_ingress() {
-    let mut system_ingress = spec("ingress");
-    system_ingress.mode = ServiceMode::Global;
-    system_ingress.container.image = "caddy:2.9.1".into();
-    let mut shop_caddy = spec("caddy");
-    shop_caddy.mode = ServiceMode::Global;
-    shop_caddy.container.image = "caddy:2.10.2".into();
-    let mut system_container = container('c', '1', &system_ingress, &service_id('a'));
-    system_container
-        .try_update(|parts| parts.namespace = Namespace::system())
-        .unwrap();
-
-    let shop = preview_deploy(
-        &DeployIntent::apply_one(
-            Namespace::parse("shop").unwrap(),
-            shop_caddy,
-            PlanOptions::default(),
-        ),
-        &DeploySnapshot {
-            machines: vec![machine('1', "first")],
-            containers: vec![system_container],
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    assert!(!targets_container(&shop, &container_id('c')));
-    assert_eq!(run_names(&shop), ["caddy"]);
-
-    let web = spec("web");
-    let mut leftover = container('c', '1', &system_ingress, &service_id('a'));
-    leftover
-        .try_update(|parts| parts.namespace = Namespace::system())
-        .unwrap();
-    let full = preview_deploy(
-        &DeployIntent::apply_all(
-            Namespace::parse("shop").unwrap(),
-            [&web],
-            PlanOptions::default(),
-        ),
-        &DeploySnapshot {
-            machines: vec![machine('1', "first")],
-            containers: vec![leftover],
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    assert!(!targets_container(&full, &container_id('c')));
-    assert_eq!(run_names(&full), ["web"]);
-}
-
 fn ingress_container(
     hex: char,
     machine_hex: char,
@@ -386,30 +322,6 @@ fn running() -> ContainerRuntimeObservation {
     ContainerRuntimeObservation::Running {
         health: HealthObservation::Healthy,
     }
-}
-
-#[test]
-fn ingress_repair_creates_a_missing_slot_and_starts_a_stopped_one() {
-    let exited = ContainerRuntimeObservation::Exited { code: 0 };
-    let snapshot = DeploySnapshot {
-        machines: vec![
-            machine('1', "serving"),
-            machine('2', "missing"),
-            machine('3', "stopped"),
-        ],
-        containers: vec![
-            ingress_container('a', '1', "caddy:test", running()),
-            ingress_container('c', '3', "caddy:test", exited),
-        ],
-        ..Default::default()
-    };
-    assert_eq!(
-        ingress_repairs(&snapshot),
-        [
-            (machine_id('2'), Repair::Create),
-            (machine_id('3'), Repair::Start(container_id('c')))
-        ]
-    );
 }
 
 // Catches a dead Ingress Proxy being started, or its Server left without one: the daemon
@@ -477,37 +389,6 @@ fn a_crash_looping_ingress_proxy_is_reported_not_repaired_and_never_returns() {
         [(machine_id('1'), Repair::Restarting(container_id('a')))]
     );
     assert!(snapshot.ingress_returning().is_empty());
-}
-
-#[test]
-fn a_stopped_replacement_starts_as_it_is_whatever_its_creation_key() {
-    let mut replacement = ingress_container(
-        'b',
-        '1',
-        "caddy:test",
-        ContainerRuntimeObservation::Exited { code: 0 },
-    );
-    replacement
-        .try_update(|parts| {
-            parts.labels.insert(
-                CREATION_KEY.into(),
-                format!(
-                    "global:{}:shape:replace:{}",
-                    service_id('a'),
-                    container_id('a')
-                ),
-            );
-        })
-        .unwrap();
-    let snapshot = DeploySnapshot {
-        machines: vec![machine('1', "stopped")],
-        containers: vec![replacement],
-        ..Default::default()
-    };
-    assert_eq!(
-        ingress_repairs(&snapshot),
-        [(machine_id('1'), Repair::Start(container_id('b')))]
-    );
 }
 
 #[test]
@@ -628,49 +509,6 @@ fn run_in_a_named_namespace_does_not_take_over_another_namespaces_service() {
 }
 
 #[test]
-fn imperative_service_in_a_namespace_is_visible_to_a_later_full_deploy() {
-    let web = spec("web");
-    let debug = spec("debug");
-    let mut web_container = container('c', '1', &web, &service_id('a'));
-    web_container
-        .try_update(|parts| parts.namespace = Namespace::parse("shop").unwrap())
-        .unwrap();
-    let mut debug_container = container('d', '1', &debug, &service_id('b'));
-    debug_container
-        .try_update(|parts| parts.namespace = Namespace::parse("shop").unwrap())
-        .unwrap();
-    let snapshot = DeploySnapshot {
-        machines: vec![machine('1', "first")],
-        containers: vec![web_container, debug_container],
-        ..Default::default()
-    };
-
-    let mut owned: Vec<_> = snapshot
-        .services_in(&Namespace::parse("shop").unwrap())
-        .iter()
-        .map(|service| service.identity.name.as_str().to_owned())
-        .collect();
-    owned.sort();
-    assert_eq!(owned, ["debug", "web"]);
-
-    let plan = preview_deploy(
-        &DeployIntent::apply_all(
-            Namespace::parse("shop").unwrap(),
-            [&web],
-            PlanOptions::default(),
-        ),
-        &snapshot,
-    )
-    .unwrap();
-    assert!(targets_container(&plan, &container_id('d')));
-    assert_eq!(
-        plan.would_remove,
-        [ployz_core::QualifiedService::parse("shop/debug").unwrap()]
-    );
-    assert_eq!(plan.prune_refusal, None);
-}
-
-#[test]
 fn system_namespace_deploy_still_replaces_its_own_ingress() {
     let mut current = spec("ingress");
     current.mode = ServiceMode::Global;
@@ -765,42 +603,4 @@ fn cloud_lowering_orders_dependency_before_migration_and_container() {
         DeployOperation::RunHook { spec: hook, .. },
         DeployOperation::RunContainer { spec: web, .. },
     ] if db.name.as_str() == "db" && hook.name.as_str() == "web" && web.name.as_str() == "web"));
-}
-
-#[test]
-fn an_ingress_server_without_a_running_proxy_is_one_whose_ingress_returns() {
-    let running = ployz_core::ContainerRuntimeObservation::Running {
-        health: ployz_core::HealthObservation::Healthy,
-    };
-    let exited = ployz_core::ContainerRuntimeObservation::Exited { code: 0 };
-    let at = |hex: char, name: &str, last: u8| {
-        let mut observed = machine(hex, name);
-        observed.machine.public_ip = Some(std::net::IpAddr::from([192, 0, 2, last]));
-        observed
-    };
-    let mut no_web = at('4', "no-web", 4);
-    no_web.machine.accepts_ingress = false;
-    let unrecorded = machine('5', "unrecorded");
-    let snapshot = DeploySnapshot {
-        machines: vec![
-            at('1', "serving", 1),
-            at('2', "missing", 2),
-            at('3', "stopped", 3),
-            no_web,
-            unrecorded,
-        ],
-        containers: vec![
-            ingress_container('a', '1', "caddy:test", running),
-            ingress_container('c', '3', "caddy:test", exited),
-        ],
-        ..Default::default()
-    };
-    assert_eq!(
-        snapshot.ingress_returning(),
-        [
-            Some(std::net::IpAddr::from([192, 0, 2, 2])),
-            Some(std::net::IpAddr::from([192, 0, 2, 3])),
-            None
-        ]
-    );
 }

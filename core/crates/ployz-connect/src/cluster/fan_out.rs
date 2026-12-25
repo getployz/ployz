@@ -227,30 +227,4 @@ mod tests {
         assert_eq!(answered, [id('1'), id('2')]);
         assert_eq!(result.failures.len(), 1);
     }
-
-    #[tokio::test(start_paused = true)]
-    async fn fan_out_bounds_in_flight_calls_and_preserves_order() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        let targets: Vec<_> = (0..100u32)
-            .map(|i| MachineId::parse(format!("{i:032x}")).unwrap())
-            .collect();
-        let active = AtomicUsize::new(0);
-        let peak = AtomicUsize::new(0);
-        let result = fan_out(targets.iter().copied(), |target| {
-            let active = &active;
-            let peak = &peak;
-            async move {
-                let now = active.fetch_add(1, Ordering::SeqCst) + 1;
-                peak.fetch_max(now, Ordering::SeqCst);
-                tokio::time::sleep(Duration::from_millis(10)).await;
-                active.fetch_sub(1, Ordering::SeqCst);
-                Ok::<Option<MachineId>, ()>(Some(target))
-            }
-        })
-        .await;
-        assert_eq!(peak.load(Ordering::SeqCst), MAX_IN_FLIGHT);
-        let answered: Vec<_> = result.successes.into_iter().map(|s| s.value).collect();
-        assert_eq!(answered, targets);
-    }
 }

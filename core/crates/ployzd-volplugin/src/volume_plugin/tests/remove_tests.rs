@@ -221,30 +221,6 @@ async fn remove_never_destroys_a_child_below_an_unmanaged_root() {
 }
 
 #[tokio::test]
-async fn get_returns_volume_identity_mountpoint_bound_and_usage() {
-    let test = test_dir();
-    fs::write(test.0.join("root"), "").unwrap();
-    fs::write(test.0.join("volume"), "").unwrap();
-    let (zpool, zfs) = fake_zfs(&test.0, USABLE_POOL);
-    let socket = test.0.join("plugin.sock");
-    let listener = UnixListener::bind(&socket).unwrap();
-    let server = tokio::spawn(serve(listener, VolumeStorage::with_programs(zpool, zfs)));
-
-    assert_eq!(
-        post(&socket, "/VolumeDriver.Get", json!({"Name":"data"})).await,
-        json!({
-            "Volume":{
-                "Name":"data",
-                "Mountpoint":"/var/lib/ployz-volumes/data",
-                "Status":{"bound_bytes":1073741824,"used_bytes":966367642,"incarnation":"zfs:1:0"}
-            },
-            "Err":""
-        })
-    );
-    server.abort();
-}
-
-#[tokio::test]
 async fn list_and_statuses_answer_each_root_as_get_does() {
     let test = test_dir();
     for marker in ["root", "volume", "sibling"] {

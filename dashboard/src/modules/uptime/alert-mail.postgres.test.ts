@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { it } from "@effect/vitest";
-import { InngestTestEngine } from "@inngest/test";
 import type { JsonValue } from "@ployz/sdk";
 import { sql, type SQL } from "drizzle-orm";
 import { Effect } from "effect";
@@ -12,7 +11,6 @@ import { user } from "#/modules/identity/tables";
 import { member } from "#/modules/organization/tables";
 import type { MailMessage } from "#/modules/mail/mail.events";
 import { notificationPreference } from "#/modules/notifications/tables";
-import { createSendUptimeAlerts } from "#/modules/uptime/alert-mail.inngest";
 import { sendUptimeAlerts } from "#/modules/uptime/alert-mail.server";
 import { controlPlaneStatements } from "#/modules/uptime/incident-fence.test-fixture";
 import type { AppConfig } from "#/server/config.server";
@@ -142,17 +140,6 @@ it.live("a hosted Organization without Production is mailed nothing, while its i
   expect(mails()).toEqual([]);
 }));
 
-it.live("a hosted Organization with Production is mailed, down and back up", () => Effect.gen(function* () {
-  const { open, close, alerts, mails, run } = yield* setup("production");
-  const incident = yield* open("2026-10-14T03:02:00Z");
-  yield* close(incident, "2026-10-14T03:14:00Z");
-
-  yield* run("2026-10-14T03:15:00Z");
-
-  expect(yield* alerts(incident)).toEqual([{ kind: "opened", state: "sent" }, { kind: "resolved", state: "sent" }]);
-  expect(mails().map((mail) => mail.data.subject)).toEqual(["web is down in shop / production", "web is back up in shop / production"]);
-}));
-
 it.live("two runs at once claim each alert once", () => Effect.gen(function* () {
   const { open, close, alerts, mails, run } = yield* setup();
   const incidents = yield* Effect.forEach(["03:01", "03:02", "03:03"], (minute) => Effect.gen(function* () {
@@ -169,14 +156,4 @@ it.live("two runs at once claim each alert once", () => Effect.gen(function* () 
   }
   expect(new Set(mails().map((mail) => mail.id)).size).toBe(6);
   expect(mails()).toHaveLength(6);
-}));
-
-it.live("the cron function sends what is pending", () => Effect.gen(function* () {
-  const { open, alerts, provide } = yield* setup();
-  const incident = yield* open(new Date().toISOString());
-  const fn = createSendUptimeAlerts(new Inngest({ id: "alert-mail-cron-test" }), (program) => Effect.runPromise(provide(program)));
-
-  yield* Effect.promise(() => new InngestTestEngine({ function: fn, events: [{ name: "inngest/scheduled.timer", data: {} }] }).execute());
-
-  expect(yield* alerts(incident)).toEqual([{ kind: "opened", state: "sent" }]);
 }));

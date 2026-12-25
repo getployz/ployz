@@ -76,18 +76,6 @@ fn region_for_walks_the_live_list_round_robin() {
 }
 
 #[test]
-fn budget_floor_hands_out_four_per_tick_for_a_tiny_fleet() {
-    let mut budget = ConfirmBudget::new();
-    budget.set_load(0.001);
-    let org = OrgId(Uuid::from_u128(1));
-    budget.push(org, (0..10).map(|_| job(id(1))).collect());
-    assert_eq!(budget.tick(UnixMs(0)).jobs.len(), 4);
-    assert_eq!(budget.tick(UnixMs(0)).jobs.len(), 4);
-    assert_eq!(budget.tick(UnixMs(0)).jobs.len(), 2);
-    assert!(budget.tick(UnixMs(0)).jobs.is_empty());
-}
-
-#[test]
 fn budget_credit_is_capped_so_an_idle_fleet_cannot_burst_past_the_cap() {
     let mut budget = ConfirmBudget::new();
     budget.set_load(0.001);

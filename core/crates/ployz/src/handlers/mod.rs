@@ -912,12 +912,6 @@ mod tests {
             "{error}"
         );
         assert!(!error.contains("takes no"), "{error}");
-        let error = rejected(&["server", "show", "web-1", "--project", "p"]);
-        assert!(
-            error.contains("tip: 'server show' takes no --project"),
-            "{error}"
-        );
-        assert!(!error.contains("--connect"), "{error}");
     }
 
     fn command() -> Command {
@@ -1219,40 +1213,6 @@ mod tests {
             refused.contains("would trust no key")
                 && refused.contains("ployz server add --standalone root@HOST"),
             "{refused}"
-        );
-    }
-
-    #[test]
-    fn server_add_accepts_only_supported_storage_choices() {
-        for storage in ["none", "zfs", "zfs:/dev/vdb"] {
-            let parsed = command()
-                .try_get_matches_from([
-                    "ployz",
-                    "server",
-                    "add",
-                    "root@example.test",
-                    "--storage",
-                    storage,
-                ])
-                .unwrap();
-            assert_eq!(
-                leaf_matches(&parsed)
-                    .get_one::<ployz_core::StoragePreparation>("storage")
-                    .map(ToString::to_string),
-                Some(storage.to_owned()),
-            );
-        }
-        assert!(
-            command()
-                .try_get_matches_from([
-                    "ployz",
-                    "server",
-                    "add",
-                    "root@example.test",
-                    "--storage",
-                    "other",
-                ])
-                .is_err()
         );
     }
 

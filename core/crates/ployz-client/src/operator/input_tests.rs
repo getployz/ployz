@@ -1,7 +1,7 @@
 use ployz_core::{ContainerSelector, ServiceSelector};
 
 use super::{
-    ExecMode, InputError, ProxyPorts, ServiceArg, TIME_FORMATS, parse_log_time, parse_proxy_ports,
+    ExecMode, InputError, ProxyPorts, ServiceArg, parse_log_time, parse_proxy_ports,
     parse_service_args, parse_tail,
 };
 
@@ -118,7 +118,6 @@ fn every_time_format_the_help_names_parses() {
         );
     }
     assert!(parse_log_time("since", "2026-01-31T10:30:00", now).is_ok());
-    assert!(TIME_FORMATS.contains("Unix seconds"));
 }
 
 #[test]

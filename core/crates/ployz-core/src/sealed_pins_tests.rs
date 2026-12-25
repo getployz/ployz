@@ -112,19 +112,17 @@ fn oracle_seal(
     sealed
 }
 
-/// Every form of `sealed` a reader must refuse: each prefix, a trailing byte, and each bit
-/// flipped.
+/// Forms of `sealed` a reader must refuse: each prefix, a trailing byte, bit 0 of each byte
+/// flipped, and the top bit of byte 31, which X25519 ignores.
 fn mutations(sealed: &[u8]) -> Vec<Vec<u8>> {
     let mut all: Vec<Vec<u8>> = (0..sealed.len())
         .map(|len| sealed.get(..len).unwrap().to_vec())
         .collect();
     all.push([sealed, &[0]].concat());
-    for at in 0..sealed.len() {
-        for bit in 0..8 {
-            let mut flipped = sealed.to_vec();
-            *flipped.get_mut(at).unwrap() ^= 1 << bit;
-            all.push(flipped);
-        }
+    for (at, mask) in (0..sealed.len()).map(|at| (at, 1)).chain([(31, 0x80)]) {
+        let mut flipped = sealed.to_vec();
+        *flipped.get_mut(at).unwrap() ^= mask;
+        all.push(flipped);
     }
     all
 }

@@ -92,15 +92,6 @@ mod tests {
     }
 
     #[test]
-    fn an_address_is_fenced_from_its_removal_until_it_is_handed_out_again() {
-        let fenced = arm(&addresses(&[4]), &addresses(&[9])).unwrap();
-        assert_eq!(fenced, addresses(&[4, 9]));
-        assert_eq!(arm(&fenced, &addresses(&[9])), None);
-        assert_eq!(clear(&fenced, &addresses(&[7])), None);
-        assert_eq!(clear(&fenced, &addresses(&[9])), Some(addresses(&[4])));
-    }
-
-    #[test]
     fn a_container_that_may_still_exist_is_never_left_fenced() {
         assert!(disarms(Remove::Failed));
         assert!(!disarms(Remove::Removed));

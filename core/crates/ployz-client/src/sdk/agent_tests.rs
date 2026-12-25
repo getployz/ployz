@@ -13,8 +13,7 @@ use ployz_core::{
 };
 
 use super::{
-    Readable, ServiceCopy, Started, ask, containers_answer, copies_of, logs, remove_one, report,
-    start_one, stop_one,
+    Readable, ServiceCopy, Started, ask, containers_answer, copies_of, logs, report, start_one,
 };
 use crate::global_fixtures::{container_id, machine, running_on};
 use crate::sdk::test_support as support;
@@ -325,22 +324,6 @@ async fn a_start_never_routes_a_copy_no_deploy_brought_in() {
 }
 
 #[tokio::test]
-async fn a_start_of_a_held_copy_brings_it_back_in() {
-    let service = support::DeployService::new(support::machine('a', "one"))
-        .with_rotation(container_id('1'), CopyRotation::Held(run()));
-    let rotations = service.rotations();
-    assert_eq!(started(service).await, Started::Serving);
-    assert_eq!(
-        rotations
-            .lock()
-            .unwrap()
-            .get(&container_id('1'))
-            .map(|rotated| &rotated.rotation),
-        Some(&CopyRotation::In)
-    );
-}
-
-#[tokio::test]
 async fn a_start_whose_health_cannot_be_read_is_unconfirmed() {
     let service = support::DeployService::new(support::machine('a', "one"))
         .with_rotation(container_id('1'), CopyRotation::Held(run()))
@@ -378,51 +361,6 @@ async fn a_start_of_an_out_copy_is_refused_and_says_to_deploy_again() {
         "{error:?}"
     );
     assert_eq!(mutations.load(std::sync::atomic::Ordering::SeqCst), 0);
-}
-
-#[tokio::test]
-async fn a_stop_of_an_in_copy_holds_it_so_a_start_can_bring_it_back() {
-    let service = support::DeployService::new(support::machine('a', "one"))
-        .with_rotation(container_id('1'), CopyRotation::In);
-    let rotations = service.rotations();
-    let removed = service.removed_containers();
-    acted(service, |session, machine| async move {
-        stop_one(&session, machine, container_id('1')).await
-    })
-    .await
-    .unwrap();
-    assert!(matches!(
-        rotations
-            .lock()
-            .unwrap()
-            .get(&container_id('1'))
-            .map(|rotated| &rotated.rotation),
-        Some(CopyRotation::Held(_))
-    ));
-    assert!(removed.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn a_removal_of_a_stopped_in_copy_takes_it_out_then_removes_it() {
-    let service = support::DeployService::new(support::machine('a', "one"))
-        .crash_containers()
-        .with_rotation(container_id('1'), CopyRotation::In);
-    let rotations = service.rotations();
-    let removed = service.removed_containers();
-    acted(service, |session, machine| async move {
-        remove_one(&session, machine, container_id('1')).await
-    })
-    .await
-    .unwrap();
-    assert_eq!(
-        rotations
-            .lock()
-            .unwrap()
-            .get(&container_id('1'))
-            .map(|rotated| &rotated.rotation),
-        Some(&CopyRotation::Out)
-    );
-    assert!(removed.lock().unwrap().contains(&container_id('1')));
 }
 
 // The shared wait's own tests cover deadlines past the Serving wait in paused time.

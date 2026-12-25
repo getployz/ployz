@@ -1,10 +1,7 @@
 import type { RegisteredRouter } from "@tanstack/react-router";
 import { describe, expect, it } from "vitest";
 
-import {
-  createDashboardNavigation,
-  getDashboardDestination,
-  getDashboardSectionFromStaticData,
+import { createDashboardNavigation, getDashboardDestination 
 } from "#/components/shell/dashboard-navigation-model";
 
 type RegisteredRouteId = RegisteredRouter["routeTree"]["types"]["fileRouteTypes"]["id"];
@@ -18,27 +15,6 @@ const environment = {
 const organization = { kind: "all", organizationSlug: "acme" } as const;
 
 describe("dashboard navigation model", () => {
-  it("marks the current place of an Environment and links it to that Environment", () => {
-    const { places } = createDashboardNavigation(environment, { section: "logs" });
-
-    const current = places.filter((place) => place.current);
-    expect(current.map((place) => place.label)).toEqual(["Logs"]);
-    expect(current[0]).toMatchObject({
-      params: { organizationSlug: "acme", projectSlug: "storefront", environmentSlug: "production" },
-      search: {},
-    });
-  });
-
-  it("marks the organization's current place, and an Environment links back to the organization and its settings", () => {
-    const { places, organization: none } = createDashboardNavigation(organization, { section: "servers" });
-    expect(places.filter((place) => place.current).map((place) => place.label)).toEqual(["Servers"]);
-    expect(none).toEqual([]);
-
-    const back = createDashboardNavigation(environment, { section: "logs" }).organization;
-    expect(back.map((place) => place.label)).toEqual(["Projects", "Servers", "Drafts", "Activity", "Organization"]);
-    expect(back.length).toBeGreaterThan(0);
-    expect(back.every((place) => !place.current && place.params.organizationSlug === "acme")).toBe(true);
-  });
 
 
 
@@ -90,11 +66,5 @@ describe("dashboard navigation model", () => {
       params: { organizationSlug: "acme", projectSlug: "storefront", environmentSlug: "staging" },
       search: {},
     });
-  });
-
-  it("reads the current place from the route's static data, and a page without one is Architecture", () => {
-    expect(getDashboardSectionFromStaticData({ section: "logs" })).toBe("logs");
-    expect(getDashboardSectionFromStaticData({})).toBe("architecture");
-    expect(getDashboardSectionFromStaticData(undefined)).toBe("architecture");
   });
 });

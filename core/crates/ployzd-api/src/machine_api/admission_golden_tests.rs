@@ -265,9 +265,10 @@ fn describe(result: Result<RpcResponse, Status>) -> String {
 fn normalize(text: &str) -> String {
     use std::sync::LazyLock;
     static VARIABLE: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(
-            r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,}|[A-Za-z0-9+/]{43}=|127\.0\.0\.1:[0-9]+|/tmp/ployzd-[^\s\x22]*",
-        )
+        regex::Regex::new(&format!(
+            r"[0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}}|[0-9a-f]{{16,}}|[A-Za-z0-9+/]{{43}}=|127\.0\.0\.1:[0-9]+|{temp}/ployzd-[^\s\x22]*",
+            temp = regex::escape(&std::env::temp_dir().to_string_lossy()),
+        ))
         .unwrap()
     });
     // The Docker daemon words its own failure by version and image store, not Ployz.

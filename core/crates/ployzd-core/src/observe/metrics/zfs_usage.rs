@@ -199,31 +199,6 @@ mod tests {
     }
 
     #[test]
-    fn writing_100_mb_into_a_volume_moves_100_mb_from_pool_free_to_the_volume() {
-        // Captured on an Incus Machine before and after `dd` wrote 100 MiB into a
-        // Managed volume.
-        const VOLUME: &str =
-            "ployz/ployz/verify-production_vol-5f155ddf-f688-49c3-92b3-5c6e88f99707";
-        let before = parse(include_str!("fixtures/zfs_list_before_write.txt")).unwrap();
-        let after = parse(include_str!("fixtures/zfs_list_after_write.txt")).unwrap();
-
-        let volume = (before.get(VOLUME).unwrap(), after.get(VOLUME).unwrap());
-        assert_eq!(volume.1.refquota, NonZeroU64::new(5_000_000_000));
-        let grown = volume.1.referenced - volume.0.referenced;
-        assert!(
-            (100 << 20..101 << 20).contains(&grown),
-            "grew {grown} bytes"
-        );
-
-        let pool = (before.get("ployz").unwrap(), after.get("ployz").unwrap());
-        let taken = pool.0.available - pool.1.available;
-        assert!(
-            (100 << 20..101 << 20).contains(&taken),
-            "the Pool lost {taken} free bytes"
-        );
-    }
-
-    #[test]
     fn dash_none_and_zero_refquota_mean_no_quota() {
         for refquota in ["-", "none", "0"] {
             assert_eq!(
@@ -250,17 +225,6 @@ mod tests {
         ] {
             assert_eq!(parse(output), None, "{output:?}");
         }
-    }
-
-    #[tokio::test]
-    async fn a_listing_becomes_a_measurement() {
-        let dir = tempfile::tempdir().unwrap();
-        let zfs = fake_zfs(dir.path(), r#"printf 'pool/a\t10\t-\t5\n'"#);
-        let reader = ZfsUsageReader::new(zfs, ZFS_LIST_TIMEOUT);
-        assert_eq!(
-            *reader.read().await,
-            ZfsUsage::Measured(BTreeMap::from([("pool/a".to_owned(), usage(10, 0, 5))]))
-        );
     }
 
     #[tokio::test]

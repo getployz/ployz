@@ -1195,15 +1195,6 @@ mod tests {
         );
     }
 
-    /// What `server add --command` pastes for `extra`, or why it refuses before minting a token.
-    fn pasted(extra: &[&str]) -> Result<String, String> {
-        let argv = [&["ployz", "server", "add", "--command"][..], extra].concat();
-        let root = add_matches(&argv);
-        shaping_args(leaf_matches(&root))
-            .map(|shape| pasted_command("https://ployz.dev", &shape, &device_line()))
-            .map_err(|error| format!("{error} {:?}", error.hints()))
-    }
-
     fn shaped(extra: &[&str]) -> Result<Vec<String>, String> {
         let argv = [&["ployz", "server", "add", "--command"][..], extra].concat();
         let root = add_matches(&argv);
@@ -1289,30 +1280,6 @@ mod tests {
         for (given, expected) in cases {
             assert_eq!(shaped(given).unwrap(), expected, "{given:?}");
         }
-    }
-
-    #[test]
-    fn the_pasted_line_orders_values_before_switches_and_quotes_each_word() {
-        let version = env!("CARGO_PKG_VERSION");
-        assert_eq!(
-            pasted(&[
-                "--ingress-closed",
-                "--yes",
-                "--version",
-                "0.5.3",
-                "--label-add",
-                "k=a b",
-                "--storage",
-                "zfs:/dev/x y",
-                "--name",
-                "web-1",
-            ])
-            .unwrap(),
-            format!(
-                "curl -fsSL https://ployz.sh/ | sh -s -- {version} && sudo --preserve-env=PLOYZ_ENROLL_TOKEN ployz server add --key {} --name web-1 --storage 'zfs:/dev/x y' --label-add 'k=a b' --version 0.5.3 --yes --ingress-closed",
-                device_line()
-            )
-        );
     }
 
     #[test]

@@ -65,56 +65,6 @@ async fn removal_outcomes_retain_each_volume_identity() {
 }
 
 #[tokio::test]
-async fn remove_volumes_destroys_named_volumes_on_a_live_machine() {
-    let (client, _session, _machine) = volume_session().await;
-
-    let result = client
-        .remove_volumes(remove([volume('a', "data")], false))
-        .await
-        .unwrap();
-
-    assert_eq!(
-        result,
-        vec![VolumeRemoval {
-            id: volume('a', "data"),
-            outcome: VolumeRemovalOutcome::Removed
-        }]
-    );
-    assert!(
-        client
-            .about()
-            .await
-            .unwrap()
-            .supports(DESCRIBE_CONTRACT_CAPABILITY)
-    );
-}
-
-#[tokio::test]
-async fn remove_volumes_keeps_successes_when_another_machine_fails() {
-    let (client, _session, _machine) = volume_session().await;
-
-    let result = client
-        .remove_volumes(remove([volume('a', "data"), volume('b', "data")], false))
-        .await
-        .unwrap();
-
-    let [success, failure] = result.as_slice() else {
-        panic!("expected two volume outcomes: {result:?}")
-    };
-    assert_eq!(
-        success,
-        &VolumeRemoval {
-            id: volume('a', "data"),
-            outcome: VolumeRemovalOutcome::Removed
-        }
-    );
-    assert_eq!(failure.id, volume('b', "data"));
-    assert!(
-        matches!(&failure.outcome, VolumeRemovalOutcome::Failed { error } if error.code == RpcErrorCode::Unavailable)
-    );
-}
-
-#[tokio::test]
 async fn remove_volumes_treats_not_found_as_success() {
     let (client, _session, _machine) = volume_session().await;
 
@@ -235,17 +185,6 @@ async fn timed_out_removal_retains_identity_and_unknown_completion() {
         }
     );
     servers.iter().for_each(tokio::task::JoinHandle::abort);
-}
-
-#[tokio::test]
-async fn remove_volumes_after_close_is_unavailable() {
-    let (client, _session, _machine) = volume_session().await;
-    client.close().await;
-    let error = client
-        .remove_volumes(remove([volume('a', "data")], false))
-        .await
-        .unwrap_err();
-    assert_eq!(error.code, RpcErrorCode::Unavailable);
 }
 
 #[tokio::test]

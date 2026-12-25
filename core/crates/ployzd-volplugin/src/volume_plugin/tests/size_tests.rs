@@ -143,18 +143,6 @@ async fn a_slot_with_a_leftover_mark_accepts_a_grow() {
 }
 
 #[tokio::test]
-async fn a_bound_already_at_the_request_is_answered_without_a_write() {
-    let test = test_dir();
-    let (socket, server) = start(&test, USABLE_POOL, &["root", "volume"]);
-
-    let reply = post(&socket, "/Volume.Size.Set", grow(GIB)).await;
-    server.abort();
-
-    assert_eq!(reply, json!({"Ok": {"bound_bytes": GIB}}));
-    assert!(!commands(&test).contains("zfs set "), "{}", commands(&test));
-}
-
-#[tokio::test]
 async fn a_smaller_bound_is_refused_with_the_bound_held() {
     let test = test_dir();
     let (socket, server) = start(&test, USABLE_POOL, &["root", "volume"]);

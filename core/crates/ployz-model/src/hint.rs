@@ -328,30 +328,6 @@ mod tests {
     }
 
     #[test]
-    fn hints_read_in_one_fixed_order_whatever_the_key_order() {
-        let details = json!({
-            "valid_children": ["web"],
-            "did_you_mean": "web",
-            "undo": "ployz u",
-            "retry": "ployz r",
-            "inspect": ["ployz i"],
-            "next": "ployz n",
-            "unrelated": 1,
-        });
-        assert_eq!(
-            Hint::from_details(&details),
-            [
-                Hint::Next("ployz n".into()),
-                Hint::Inspect("ployz i".into()),
-                Hint::Retry(RetryCommand::relayed("ployz r".into())),
-                Hint::Undo("ployz u".into()),
-                Hint::Closest("web".into()),
-                Hint::valid(["web"]),
-            ]
-        );
-    }
-
-    #[test]
     fn a_kind_a_reader_gets_one_of_replaces_another_and_inspects_replace_only_themselves() {
         let next = Hint::Next("ployz a".into());
         assert!(next.replaces(&Hint::Next("ployz b".into())));

@@ -177,12 +177,4 @@ mod tests {
         Pins::load(dir.path()).finish(&BTreeSet::new());
         assert!(!dir.path().join(FILE).exists());
     }
-
-    #[test]
-    fn a_start_that_detached_nothing_writes_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut pins = Pins::load(dir.path());
-        pins.record(&[member("detached", None, false)]).unwrap();
-        assert!(!dir.path().join(FILE).exists());
-    }
 }

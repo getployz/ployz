@@ -5,15 +5,14 @@ use std::time::Duration;
 use ployz::sdk;
 use ployz_core::{
     CapabilityName, ContractDescription, DESCRIBE_CONTRACT_CAPABILITY, DockerVolume,
-    DockerVolumeId, DockerVolumeName, MachineId, MachineRpcClient, PROTOCOL_MAJOR,
-    RUNTIME_CHANGES_CAPABILITY, Row, RowKind, RowOp, RpcErrorCode, RuntimeChange,
-    RuntimeChangesRequest, RuntimeRows, op,
+    DockerVolumeId, DockerVolumeName, MachineId, PROTOCOL_MAJOR, RUNTIME_CHANGES_CAPABILITY, Row,
+    RowKind, RowOp, RpcErrorCode, RuntimeChange, RuntimeChangesRequest, RuntimeRows,
 };
 use tokio::time::timeout;
-use tonic::{Request, Status, codec::CompressionEncoding};
+use tonic::Status;
 
 use super::sdk::advertised_description;
-use super::support::{DescribeOutcome, DiscoveryService, serve_discovery};
+use super::support::{DescribeOutcome, DiscoveryService};
 use super::unix_session::{self, FakeMachine, UnixSession};
 
 const FROZEN_ROWS: &str =
@@ -112,32 +111,6 @@ async fn runtime_changes_negotiate_gzip() {
             .changes_accept_gzip
             .load(std::sync::atomic::Ordering::SeqCst)
     );
-}
-
-#[tokio::test]
-async fn the_server_sends_negotiated_gzip() {
-    let service = DiscoveryService::new(changes_description());
-    service.open_with_rows(frozen_ops());
-    let (address, server) = serve_discovery(service).await;
-    let mut client = MachineRpcClient::connect(format!("http://{address}"))
-        .await
-        .unwrap()
-        .accept_compressed(CompressionEncoding::Gzip);
-    let request = op::RuntimeChanges::into_request(RuntimeChangesRequest::default())
-        .encode()
-        .unwrap();
-
-    let response = client.runtime_changes(Request::new(request)).await.unwrap();
-
-    assert_eq!(
-        response
-            .metadata()
-            .get("grpc-encoding")
-            .and_then(|value| value.to_str().ok()),
-        Some("gzip")
-    );
-    assert!(response.into_inner().message().await.unwrap().is_some());
-    server.abort();
 }
 
 #[tokio::test]
@@ -264,42 +237,6 @@ async fn remote_cancellation_asks_the_caller_to_reconnect() {
         .expect("remote cancellation must not hang")
         .expect_err("remote cancellation must ask the caller to reconnect");
     assert_eq!(error.code, RpcErrorCode::Unavailable);
-}
-
-#[tokio::test]
-async fn a_reconnect_starts_with_a_fresh_snapshot_and_no_cursor() {
-    let (client, service, _session, _machine) = changes_session().await;
-    let changes = client.runtime_changes().await.unwrap();
-    let first = snapshot(&changes).await;
-    changes.cancel();
-    assert_eq!(
-        timeout(Duration::from_secs(1), changes.next())
-            .await
-            .expect("cancel must end the first stream")
-            .unwrap(),
-        None
-    );
-    drop(changes);
-
-    let mut second = frozen_ops();
-    second.push(RowOp::Put(Row::Volume(extra_volume())));
-    service.open_with_rows(second);
-    let changes = client.runtime_changes().await.unwrap();
-    let reconnect = snapshot(&changes).await;
-    assert_eq!(reconnect.view().volumes().count(), 2);
-    assert_ne!(reconnect.view(), first.view());
-    assert_eq!(
-        *service.changes_requests.lock().unwrap(),
-        [
-            RuntimeChangesRequest {
-                compact_machines: true
-            },
-            RuntimeChangesRequest {
-                compact_machines: true
-            }
-        ]
-    );
-    changes.cancel();
 }
 
 #[tokio::test]

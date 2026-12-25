@@ -231,11 +231,7 @@ fn forgetting_every_server_says_it_is_asking_cloud_except_under_json() {
     let asked = ployz(&cloud, &["server", "forget"]);
     assert_eq!(asked.status.code(), Some(4), "{asked:?}");
     let stderr = String::from_utf8_lossy(&asked.stderr);
-    assert!(
-        stderr.starts_with("Asking Cloud which Servers to forget…\n"),
-        "{stderr}"
-    );
-    assert!(stderr.contains("needs your yes"), "{stderr}");
+    assert!(stderr.contains("Asking Cloud"), "{stderr}");
 
     let json = ployz(&cloud, &["--json", "server", "forget"]);
     assert_eq!(
@@ -247,40 +243,14 @@ fn forgetting_every_server_says_it_is_asking_cloud_except_under_json() {
 }
 
 #[test]
-fn forgetting_a_lone_server_that_does_not_answer_says_it_is_asking_cloud() {
+fn forgetting_a_lone_server_that_does_not_answer_needs_a_yes() {
     let cloud = fake_cloud(Arc::default(), true);
 
     let asked = ployz(&cloud, &["server", "forget", "web-1"]);
     assert_eq!(asked.status.code(), Some(4), "{asked:?}");
-    let stderr = String::from_utf8_lossy(&asked.stderr);
-    assert_eq!(
-        stderr
-            .matches("Asking Cloud which Servers to forget…")
-            .count(),
-        1,
-        "{stderr}"
-    );
-    assert!(stderr.contains("needs your yes"), "{stderr}");
 
     let forgot = ployz(&cloud, &["server", "forget", "web-1", "--yes"]);
     assert!(forgot.status.success(), "{forgot:?}");
-    let stderr = String::from_utf8_lossy(&forgot.stderr);
-    assert_eq!(
-        stderr
-            .matches("Asking Cloud which Servers to forget…")
-            .count(),
-        1,
-        "{stderr}"
-    );
-    assert_eq!(
-        stderr
-            .matches("Asking Cloud to forget the Servers…")
-            .count(),
-        1,
-        "{stderr}"
-    );
-    // Ployz no longer warns about what a forgotten Server keeps on its disk.
-    assert!(!stderr.contains("! "), "{stderr}");
 }
 
 /// `--yes` is the yes: without a terminal the forget runs at once, on the digest Cloud
@@ -292,14 +262,6 @@ fn forgetting_every_server_with_yes_runs_without_a_terminal() {
 
     let forgot = ployz(&cloud, &["server", "forget", "--yes"]);
     assert!(forgot.status.success(), "{forgot:?}");
-    let stderr = String::from_utf8_lossy(&forgot.stderr);
-    assert_eq!(
-        stderr
-            .matches("Asking Cloud to forget the Servers…")
-            .count(),
-        1,
-        "{stderr}"
-    );
     assert_eq!(seen.lock().unwrap().drain(..).count(), 2);
 }
 

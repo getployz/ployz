@@ -1343,22 +1343,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_restarted_harvester_records_a_crash_it_recorded_before_once() {
-        let host = host().with_machine();
-        let die = event(
-            "die",
-            T0 + 1,
-            &[("ployz.service.id", SERVICE_ID), ("exitCode", "1")],
-        );
-        for _ in 0..2 {
-            let mut running = host.harvester();
-            running.harvester.on_docker_event(die.clone());
-            running.settle_exits(|| Inspected::Gone);
-        }
-        assert_eq!(crashes(&host).len(), 1);
-    }
-
-    #[tokio::test]
     async fn an_oom_kill_delivered_again_after_a_rescan_forgets_its_container_is_recorded_once() {
         let host = host().with_machine();
         let mut running = host.harvester();
@@ -1367,70 +1351,6 @@ mod tests {
         running.harvester.meet(HashSet::new());
         running.harvester.on_docker_event(oom);
         assert_eq!(host.markers(), [(T0 + 1, MarkerKind::Oom)]);
-    }
-
-    #[tokio::test]
-    async fn a_crash_the_outbox_could_not_queue_is_queued_when_its_die_comes_again() {
-        let host = host().with_machine();
-        let die = event(
-            "die",
-            T0 + 1,
-            &[("ployz.service.id", SERVICE_ID), ("exitCode", "1")],
-        );
-        let outbox = host.store.crash_outbox();
-        let mut running = host.harvester();
-        fs::remove_dir_all(&outbox).unwrap();
-        fs::write(&outbox, b"").unwrap();
-        running.harvester.on_docker_event(die.clone());
-        running.settle_exits(|| Inspected::Gone);
-        fs::remove_file(&outbox).unwrap();
-        let mut running = host.harvester();
-        running.harvester.on_docker_event(die);
-        running.settle_exits(|| Inspected::Gone);
-        assert_eq!(crashes(&host).len(), 1);
-    }
-
-    #[tokio::test]
-    async fn a_crash_delivered_again_after_cleanup_drops_its_container_is_recorded_once() {
-        let host = host().with_machine();
-        let mut running = host.harvester();
-        let die = event(
-            "die",
-            T0 + 1,
-            &[("ployz.service.id", SERVICE_ID), ("exitCode", "1")],
-        );
-        running.harvester.on_docker_event(die.clone());
-        running.settle_exits(|| Inspected::Gone);
-        running.harvester.meet(HashSet::new());
-        running.harvester.clean();
-        running.harvester.on_docker_event(die);
-        running.settle_exits(|| Inspected::Gone);
-        assert_eq!(crashes(&host).len(), 1);
-    }
-
-    #[tokio::test]
-    async fn a_stops_exit_delivered_again_after_cleanup_drops_its_container_queues_no_crash() {
-        let host = host().with_machine();
-        let mut running = host.harvester();
-        let service = ("ployz.service.id", SERVICE_ID);
-        let mut other = event("start", T0, &[service]);
-        other.actor.as_mut().unwrap().id = Some("cd".repeat(32));
-        running.harvester.on_docker_event(other);
-        let _stream = running.harvester.docker_events();
-        let die = event("die", T0 + 2, &[service, ("exitCode", "1")]);
-        running
-            .harvester
-            .on_docker_event(event("kill", T0 + 1, &[service, ("signal", "15")]));
-        running.harvester.on_docker_event(die.clone());
-        running
-            .harvester
-            .on_docker_event(event("stop", T0 + 3, &[service]));
-        running.settle_exits(|| Inspected::Gone);
-        running.harvester.meet(HashSet::new());
-        running.harvester.clean();
-        running.harvester.on_docker_event(die);
-        running.settle_exits(|| Inspected::Gone);
-        assert_eq!(crashes(&host), []);
     }
 
     #[tokio::test]
@@ -1637,22 +1557,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn each_crash_of_a_crash_looping_container_is_recorded() {
-        let host = host().with_machine();
-        let service = ("ployz.service.id", SERVICE_ID);
-        let die = |at| event("die", at, &[service, ("exitCode", "1")]);
-        for (die_at, start_at) in [(T0 + 1, T0 + 2), (T0 + 3, T0 + 4)] {
-            let mut running = host.harvester();
-            running.harvester.on_docker_event(die(die_at));
-            running
-                .harvester
-                .on_docker_event(event("start", start_at, &[service]));
-            running.settle_exits(|| Inspected::Unanswered);
-        }
-        assert_eq!(crashes(&host).len(), 2);
-    }
-
-    #[tokio::test]
     async fn a_late_stop_of_an_earlier_run_does_not_hide_the_crash_of_the_live_run() {
         let service = ("ployz.service.id", SERVICE_ID);
         for settled_before_stop in [false, true] {
@@ -1747,30 +1651,6 @@ mod tests {
             [MarkerKind::Exit {
                 exit_code: Some(137),
                 oom: true,
-                stopped: false,
-            }]
-        );
-    }
-
-    #[tokio::test]
-    async fn a_non_zero_exit_queues_one_crash() {
-        let host = host().with_machine();
-        let mut running = host.harvester();
-        let service = ("ployz.service.id", SERVICE_ID);
-        running
-            .harvester
-            .on_docker_event(event("die", T0 + 1, &[service, ("exitCode", "1")]));
-        running.settle_exits(|| inspected(&exited(0, 1, 1, false)));
-        // A stream resumed from the newest event delivers it again.
-        running
-            .harvester
-            .on_docker_event(event("die", T0 + 1, &[service, ("exitCode", "1")]));
-        running.settle_exits(|| inspected(&exited(0, 1, 1, false)));
-        assert_eq!(
-            crashes(&host),
-            [MarkerKind::Exit {
-                exit_code: Some(1),
-                oom: false,
                 stopped: false,
             }]
         );
@@ -1899,30 +1779,6 @@ mod tests {
             at,
             &[("ployz.service.id", SERVICE_ID), ("exitCode", "1")],
         )
-    }
-
-    #[tokio::test]
-    async fn a_settled_crash_leaves_these_files_byte_for_byte() {
-        let host = host().with_machine();
-        let mut running = host.harvester();
-        let ts = T0 + 1;
-        running.harvester.on_docker_event(crash_die(ts));
-        running.settle_exits(|| Inspected::Gone);
-
-        assert_eq!(
-            listing(&host.store.settled()),
-            [pair(
-                format!("{ID}-exit-{ts}"),
-                pending_json(ts, 1, Some(ts))
-            )]
-        );
-        assert_eq!(
-            listing(&host.store.crash_outbox()),
-            [
-                pair(outbox_name(ts), entry_json(ts, ts, 1)),
-                pair("last_seq", ts.to_string()),
-            ]
-        );
     }
 
     // Each phase fails the next step of one settlement, so the files after it

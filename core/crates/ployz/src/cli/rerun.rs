@@ -89,12 +89,6 @@ impl Rerun {
         rerun
     }
 
-    /// `words` alone, as a command line with nothing of its own to carry.
-    #[cfg(test)]
-    pub(crate) fn plain(words: &[&str]) -> Self {
-        Self::parsed(super::command(), words)
-    }
-
     fn parsed(tree: Command, words: &[&str]) -> Self {
         let argv = std::iter::once("ployz").chain(words.iter().copied());
         match tree.clone().try_get_matches_from(argv) {

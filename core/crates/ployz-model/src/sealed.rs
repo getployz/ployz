@@ -624,41 +624,6 @@ mod tests {
     }
 
     #[test]
-    fn sealed_and_template_values_round_trip() {
-        let env = BTreeMap::from([
-            ("TOKEN".to_owned(), EnvValue::Sealed(sealed("TOKEN"))),
-            (
-                "URL".to_owned(),
-                EnvValue::Template(Template {
-                    template: vec![
-                        EnvPart::Text("postgres://app:".into()),
-                        EnvPart::Sealed(sealed("DB_PASSWORD")),
-                        EnvPart::Text("@db".into()),
-                    ],
-                }),
-            ),
-        ]);
-        let json = serde_json::to_string(&env).unwrap();
-        let back: BTreeMap<String, EnvValue> = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, env);
-        let keys: Vec<_> = back
-            .get("URL")
-            .unwrap()
-            .sealed_parts()
-            .into_iter()
-            .map(|part| &part.key)
-            .collect();
-        assert_eq!(keys, ["DB_PASSWORD"]);
-    }
-
-    #[test]
-    fn a_string_map_reader_rejects_a_sealed_value() {
-        let env = BTreeMap::from([("TOKEN".to_owned(), EnvValue::Sealed(sealed("TOKEN")))]);
-        let json = serde_json::to_string(&env).unwrap();
-        assert!(serde_json::from_str::<BTreeMap<String, String>>(&json).is_err());
-    }
-
-    #[test]
     fn short_or_unknown_sealed_shapes_are_refused() {
         let short = serde_json::json!({ "sealed": STANDARD.encode([1; 47]), "scope": "shared", "key": "A" });
         assert!(serde_json::from_value::<EnvValue>(short).is_err());

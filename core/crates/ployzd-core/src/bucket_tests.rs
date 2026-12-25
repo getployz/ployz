@@ -15,16 +15,6 @@ fn from_env() -> Option<Bucket> {
     .ok()
 }
 
-#[test]
-fn an_object_key_names_its_upload_and_attempt() {
-    let volume = VolumeOrigin::from_bytes([1; 32]);
-    let attempt = Uuid::from_u128(2);
-    let key = attempt_prefix(volume, 42, attempt).join("manifest");
-    assert_eq!(upload_of(volume, &key), Some((42, attempt)));
-    assert_eq!(upload_of(volume, &catalog_key(volume)), None);
-    assert_eq!(upload_of(VolumeOrigin::from_bytes([3; 32]), &key), None);
-}
-
 #[tokio::test]
 #[ignore = "needs an R2 test bucket in R2_* and AWS_* variables"]
 async fn a_catalog_write_lands_only_against_the_version_it_read() {

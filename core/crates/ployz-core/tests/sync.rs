@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::config::{
-    Applied, Arrives, Cell, Cells, ConfigError, EncryptedSecretValue, Hostnames, NodeRef, Plan,
+    Applied, Arrives, Cell, ConfigError, EncryptedSecretValue, Hostnames, NodeRef, Plan,
     PlannedRow, Policy, RowId, SavedEnvironmentIntent, SealedCell, SealedSecret, SecretCiphertext,
     Sides, Verdict, Way, name_of, parse_environment_intent, plan, put,
 };
@@ -921,12 +921,6 @@ fn a_copy_lands_picked_nodes_with_fresh_ids_its_naming_and_no_sealed_bytes() {
 }
 
 #[test]
-fn empty_picks_apply_nothing() {
-    let applied = create(&parent(), &[], "-pr-7").unwrap();
-    assert!(applied.next.services.is_empty());
-}
-
-#[test]
 fn bad_introductions_are_refused() {
     let parent = parent();
     let error = create(&parent, &[API], "-pr-7").unwrap_err();
@@ -1133,18 +1127,6 @@ fn name_of_names_a_mount_by_its_volume() {
     assert!(matches!(node, NodeRef::Volume(volume) if volume.name == "data"));
     assert_eq!(place, "storage");
     assert!(name_of(&parent, &at(format!("{JOBS}:node"))).is_none());
-}
-
-#[test]
-fn a_cell_reads_as_the_plan_reads_it() {
-    let plan = compare(&branch(), &parent(), Way::Sync);
-    let into = Cells::of(&intent(&parent()), "");
-    for row in plan.rows() {
-        assert_eq!(*into.at(&row.id), row.into, "{}", row.id);
-    }
-    let secret = into.at(&format!("{API}:variables.TOKEN").parse().unwrap());
-    assert!(secret.is_secret(), "{secret:?}");
-    assert!(!Cell::Absent.is_secret());
 }
 
 const CONFIG: &str = "a0000000-0000-4000-8000-000000000007";

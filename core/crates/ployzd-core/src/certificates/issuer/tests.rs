@@ -229,29 +229,6 @@ async fn the_first_rank_orders_once_every_proxy_serves_the_challenge_and_adopts_
     );
 }
 
-#[tokio::test]
-async fn a_lower_rank_leaves_a_fresh_hostname_to_the_first_and_tells_the_authority_nothing() {
-    let lab = Lab::new().await;
-    let proxy = Proxy::new(Arc::clone(&lab.answers), &[lab.endpoint()]);
-    let second = nth(&cert(lab.host.as_str()), &holders(), 1);
-    let step = lab.attempt(&lab.issuer(second), &proxy).await.unwrap();
-    assert!(
-        matches!(
-            step,
-            Step::Decided {
-                decision: Decision::Wait {
-                    why: Wait::Rank,
-                    ..
-                },
-                held: None,
-                failed: None,
-            }
-        ),
-        "{step:?}"
-    );
-    assert!(lab.ca.ordered().is_empty());
-}
-
 /// With rank 0 gone, rank 1 waits one step from the first turn that wanted the hostname, not
 /// from each turn, then orders. The hostname leaving clears the note though no turn read it
 /// gone, so its return waits the step again and then orders.

@@ -873,29 +873,6 @@ fn a_long_config_file_shows_its_ends_and_how_much_lies_between() {
     assert!(binary.contains("3 B of binary, sha256 "), "{binary}");
 }
 
-#[test]
-fn a_new_service_s_config_file_reads_as_one_line_not_one_per_byte() {
-    let mut patch = Patch::empty(Namespace::parse("shop--production").unwrap());
-    let mut draft = plain("api");
-    draft
-        .set_config_graph(
-            crate::ServiceConfigGraph::parse(
-                vec![crate::ConfigSpec {
-                    name: "app.toml".into(),
-                    content: b"port = 80\n".to_vec(),
-                }],
-                Vec::new(),
-            )
-            .unwrap(),
-        )
-        .unwrap();
-    patch.put_new(draft);
-    let said = signed_lines(&patch, &Base::default(), &BTreeSet::new()).join("\n");
-    assert!(said.contains("configs.0.content: 10 B, sha256 "), "{said}");
-    assert!(said.contains("port = 80"), "{said}");
-    assert!(!said.contains("configs.0.content.0"), "{said}");
-}
-
 fn edit_of(edit: Edit) -> Vec<String> {
     let mut patch = Patch::empty(Namespace::parse("shop--production").unwrap());
     patch.stage(

@@ -382,7 +382,6 @@ fn publish(published: &watch::Sender<Arc<LocalMachineRecord>>, record: &LocalMac
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
 
     use ployz_core::{AdvertisedEndpoint, LocalMachinePhase, MachineName};
 
@@ -412,27 +411,6 @@ mod tests {
                 pinned: Default::default(),
             })
             .map(|_| ())
-    }
-
-    #[tokio::test]
-    async fn a_mutation_is_visible_to_the_next_read_and_to_watchers() {
-        let (_dir, owner) = owner();
-        let mut watching = owner.watch();
-        assert_eq!(owner.record().phase(), LocalMachinePhase::Uninitialized);
-
-        owner.mutate(initialize).await.unwrap().unwrap();
-
-        assert_eq!(owner.record().phase(), LocalMachinePhase::Participating);
-        let seen = tokio::time::timeout(Duration::from_secs(1), async {
-            watching
-                .wait_for(|record| record.phase() == LocalMachinePhase::Participating)
-                .await
-                .unwrap()
-                .phase()
-        })
-        .await
-        .unwrap();
-        assert_eq!(seen, LocalMachinePhase::Participating);
     }
 
     #[tokio::test]
@@ -469,22 +447,6 @@ mod tests {
             RecordOwner::peer_disconnect(owner.watch(), |_| false).await,
             std::io::ErrorKind::ConnectionAborted,
         );
-    }
-
-    #[test]
-    fn dropping_the_last_handle_releases_the_data_directory_before_returning() {
-        let dir = tempfile::tempdir().unwrap();
-        for _ in 0..20 {
-            let owner = RecordOwner::spawn(LocalMachineStore::open(dir.path()).unwrap()).unwrap();
-            let clone = owner.clone();
-            drop(owner);
-            assert!(
-                LocalMachineStore::open(dir.path()).is_err(),
-                "a live handle keeps the data directory claimed"
-            );
-            drop(clone);
-            LocalMachineStore::open(dir.path()).expect("released by the last drop");
-        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]

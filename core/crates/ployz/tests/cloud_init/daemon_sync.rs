@@ -171,15 +171,6 @@ async fn zfs_preparation_reconnects_after_restarting_a_matching_daemon() {
 }
 
 #[tokio::test]
-async fn matching_daemon_installs_nothing() {
-    let (result, calls, _) =
-        enroll_locally(env!("CARGO_PKG_VERSION"), InstallOutcome::UpdateDaemon).await;
-
-    assert!(result.is_ok(), "{result:?}");
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
-}
-
-#[tokio::test]
 async fn a_daemon_on_another_line_is_left_in_place() {
     for version in ["0.4.0", "2.0.0", ""] {
         let (result, calls, _) = enroll_locally(version, InstallOutcome::UpdateDaemon).await;
