@@ -34,7 +34,9 @@ toward or away from servers isn't in this release.
 
 1. [Add a server](../servers/add-a-server.md#add-one-server-that-joins-right-away). It joins your other servers and takes web
    traffic, like the rest.
-2. Run `ployz deploy` to spread your replicas onto it. Replicas only move when you deploy.
+2. Run `ployz deploy`, even with nothing staged. Your global services start a replica on it, and
+   services with replicas to spare move some there. The rest keep running untouched. Replicas only
+   move when you deploy.
 
 A replica the deploy restarts, for a new image, starts wherever a new replica of that service
 would go, which may be another server. The deploy names each move, and the old replica stops once
@@ -87,12 +89,13 @@ delays them about 3 seconds.
 
 To bring services back:
 
-1. Run `ployz deploy` in a terminal. It lists the services only the offline server ran, shows
-   their image, domains, variables and secret names, and asks before it starts them on another
-   server. They come back with their secrets and config files, because your servers keep a copy of
-   each other's service settings. A change made less than 20 seconds before the server went down
-   may be missing. If the server is only cut off from you, both copies run until it's back and you
-   deploy again.
+1. Run `ployz deploy` in a terminal, even with nothing staged, or `ployz deploy web worker` for
+   only some services. A service with a replica on another server gets its lost ones back there.
+
+   For services only the offline server ran, it shows their image, domains, variables and secret
+   names, and asks before it starts them on another server. They keep their secrets and config
+   files. A change made in the last 20 seconds may be missing. If the server is only cut off from
+   you, both copies run until it's back and you deploy again.
 
    These don't start on another server:
    - A service with a volume or a host folder, because its data is on the offline server.
@@ -100,9 +103,8 @@ To bring services back:
    - A service someone had stopped, until you name it: `ployz deploy worker`.
    - A preview, until the next push to its pull request.
 
-   With `--yes`, in CI or from a coding agent, the deploy names these services and leaves them
-   out. **Deploy** in the dashboard and automatic deploys leave them out too. To let go of one
-   instead, run `ployz service rm web`: it deletes the copies for good.
+   With `--yes`, in CI, from a coding agent or from the dashboard, a deploy leaves these services
+   out. To let go of one, run `ployz service rm web`: it deletes its settings for good.
 
    A new service starts on your other servers, unless the offline server last ran one with its
    name or domain: then the deploy names the server and starts nothing until it's back.

@@ -661,6 +661,17 @@ impl ContainerRuntime {
         crate::docker_image::require_usable(&self.docker.client, self.sealing(), login).await
     }
 
+    /// The digest `image`, a tag, has on its registry, as [`crate::docker_image::resolve`]
+    /// asks for it.
+    pub(crate) async fn resolve_tag(
+        &self,
+        image: &str,
+        login: &ployz_core::SealedLogin,
+    ) -> Option<ployz_core::ImageDigest> {
+        let wait = crate::docker_image::RESOLVE_WAIT;
+        crate::docker_image::resolve(&self.docker.client, self.sealing(), image, login, wait).await
+    }
+
     /// Pull a registry rule's image by its digest, with `credential`, as
     /// [`crate::docker_image::pull_pinned`] does, and answer the ID it placed.
     ///

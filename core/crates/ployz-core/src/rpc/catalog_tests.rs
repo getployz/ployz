@@ -679,6 +679,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
+        "ResolveImage",
+        "resolve_image",
+        "ployz.image.resolve.v1",
+        "Cluster",
+        "Operator",
+        "Unary",
+    ),
+    (
         "MetricsLive",
         "metrics_live",
         "ployz.metrics.live.v1",

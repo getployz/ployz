@@ -29,7 +29,7 @@ pub mod global_catch_up;
 pub mod global_fixtures;
 pub mod global_slot;
 pub mod image;
-pub use image::{PinError, pin_public};
+pub use image::{PinError, pin_image, pin_public};
 pub mod ingress;
 pub mod lost;
 pub mod namespace;

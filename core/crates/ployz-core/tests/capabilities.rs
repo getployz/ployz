@@ -354,6 +354,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "refused legibly: `ployz registry ls` names the Server whose daemon lacks it",
     ),
     (
+        "ployz.image.resolve.v1",
+        "refused legibly: a private tag's error says to upgrade the Server or name the image by digest; a public tag never asks",
+    ),
+    (
         "ployz.private-access.v1",
         "gated: `ployz private-access on` and `off` check each Machine's contract first and name a Server whose daemon lacks it as needing an upgrade, so that Machine runs no router",
     ),

@@ -373,7 +373,8 @@ impl RpcError {
     }
 
     /// Whether the registry refused a pull for want of access, whatever status Docker gave.
-    fn registry_refused(&self) -> bool {
+    #[must_use]
+    pub fn registry_refused(&self) -> bool {
         self.lines()
             .any(|line| REGISTRY_REFUSALS.iter().any(|sign| line.contains(sign)))
     }
@@ -390,7 +391,8 @@ impl RpcError {
 }
 
 /// What Docker prints when a registry refuses a pull for want of access.
-const REGISTRY_REFUSALS: [&str; 3] = [
+const REGISTRY_REFUSALS: [&str; 4] = [
+    "pull access denied",
     "error from registry: denied",
     "denied: requested access",
     "unauthorized: ",
@@ -455,13 +457,6 @@ impl CapabilityRefusal {
 
 impl fmt::Display for CapabilityRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.capability == crate::SET_REGISTRY_LOGIN_CAPABILITY {
-            let target = &self.target;
-            return write!(
-                f,
-                "Server {target} needs a newer Ployz. It can't read registry logins."
-            );
-        }
         write!(
             f,
             "Server {} needs a newer Ployz. It cannot serve {}.",

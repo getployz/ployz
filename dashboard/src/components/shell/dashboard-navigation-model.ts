@@ -21,6 +21,7 @@ export const ORGANIZATION_SETTINGS_SECTIONS = [
   { id: "tokens", label: "Tokens" },
   { id: "github", label: "GitHub" },
   { id: "backups", label: "Backups" },
+  { id: "registry-logins", label: "Registry logins" },
   { id: "trash", label: "Trash" },
   { id: "agents", label: "Agents" },
 ] as const;

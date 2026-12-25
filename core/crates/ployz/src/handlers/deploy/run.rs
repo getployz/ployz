@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use clap::ArgMatches;
 use ployz_client::deploy::lease::Held;
-use ployz_client::patch::{Deployed, Unread};
+use ployz_client::patch::{Beside, Deployed, Unread, held_back, misplaced};
 use ployz_core::authority::Signer;
 use ployz_core::authority::deploy::content_addressed;
 use ployz_core::patch::{Base, Change, Edit, Patch, ServiceChange, overlay};
@@ -119,14 +119,20 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
         let staged = takes(&asked, &held);
         let (patch, from_staging) = shipped(&authoring, &staged, &held, &asked).await?;
         let namespace = authoring.namespace.clone();
-        let tidied = tidied(&authoring, &asked);
-        let returning = super::lost::agreed(&authoring, &asked, &patch)?;
-        let beside = ployz_client::patch::Beside {
+        let mut tidied = tidied(&authoring, &asked);
+        let placed = placed(&mut authoring, &asked, &patch, &tidied).await;
+        tidied.retain(|id, _| !placed.contains(id));
+        name_held_back(&mut authoring, &asked, &patch).await;
+        let beside = Beside {
             tidied: tidied.keys().copied().collect(),
-            returning,
-            ..Default::default()
+            placed,
+            returning: super::lost::agreed(&authoring, &asked, &patch)?,
         };
-        if patch.is_empty() && tidied.is_empty() && beside.returning.is_empty() {
+        if patch.is_empty()
+            && tidied.is_empty()
+            && beside.placed.is_empty()
+            && beside.returning.is_empty()
+        {
             let said = match asked.tags_only {
                 true => format!("Every tag in {namespace} already runs its newest image."),
                 false => format!(
@@ -195,12 +201,14 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
         let signer = signer(&config, &cleared)?;
         let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
         let cancellation = super::super::cancellation_on_ctrl_c();
+        let no_first_copies = ployz_client::patch::FirstCopies::new();
         let deploying = ployz_client::patch::deploy(
             &mut authoring.client,
             &patch,
             &signer,
             &cancellation,
             Some(sender),
+            &no_first_copies,
             &beside,
         );
         let telling = async {
@@ -262,6 +270,74 @@ fn tidied(authoring: &Authoring, asked: &Asked) -> BTreeMap<ServiceId, ServiceNa
         .filter(|(id, name, _)| replaced.contains(id) && asked.names(id, name))
         .map(|(id, name, _)| (id, name.clone()))
         .collect()
+}
+
+/// The Services this run may touch and `patch` leaves alone whose copies belong elsewhere now,
+/// as after a Server joined. One that can't be placed keeps its copies, and holds back neither
+/// the others nor what is staged.
+async fn placed(
+    authoring: &mut Authoring,
+    asked: &Asked,
+    patch: &Patch,
+    tidied: &BTreeMap<ServiceId, ServiceName>,
+) -> BTreeSet<ServiceId> {
+    if asked.tags_only {
+        return BTreeSet::new();
+    }
+    let among: BTreeMap<ServiceId, ServiceName> = (authoring.base().placeable())
+        .filter(|(id, name)| asked.names(id, name) && !patch.services().contains_key(id))
+        .map(|(id, name)| (id, name.clone()))
+        .collect();
+    if among.is_empty() {
+        return BTreeSet::new();
+    }
+    let tidied = tidied.keys().copied().collect();
+    let namespace = &authoring.namespace;
+    let client = &mut authoring.client;
+    let all = among.keys().copied().collect();
+    if let Ok(placed) = misplaced(client, namespace, all, &tidied).await {
+        return placed;
+    }
+    let mut placed = BTreeSet::new();
+    for (id, name) in among {
+        match misplaced(client, namespace, BTreeSet::from([id]), &tidied).await {
+            Ok(one) => placed.extend(one),
+            Err(error) => ui::warn_cause(
+                format!("{name} keeps the copies it has: a deploy can't place it now"),
+                &error,
+            ),
+        }
+    }
+    placed
+}
+
+/// Name each Service this run may touch and `patch` leaves alone that would get a copy on
+/// another Server, but is left as it runs because one of its copies isn't well.
+async fn name_held_back(authoring: &mut Authoring, asked: &Asked, patch: &Patch) {
+    if asked.tags_only {
+        return;
+    }
+    let unwell: Vec<(ServiceId, ServiceName)> = (authoring.base().unwell())
+        .filter(|(id, name)| asked.names(id, name) && !patch.services().contains_key(id))
+        .map(|(id, name)| (id, name.clone()))
+        .collect();
+    for (id, name) in unwell {
+        let namespace = &authoring.namespace;
+        let runs_on = authoring.live.runs_on(namespace, id);
+        let Ok(gains) = held_back(&mut authoring.client, namespace, id, &runs_on).await else {
+            continue;
+        };
+        let servers: Vec<_> = (authoring.live.machines.iter())
+            .filter(|machine| gains.contains(&machine.machine.id))
+            .map(|machine| &machine.machine.name)
+            .collect();
+        if !servers.is_empty() {
+            ui::warn(format!(
+                "{name} gets no replica on {} while another isn't healthy. Check it with ployz logs {name}, then deploy again.",
+                super::super::joined(&servers)
+            ));
+        }
+    }
 }
 
 /// The Services this run may touch that serve more than one version, as after a Deploy that
@@ -482,7 +558,7 @@ async fn shipped(
         .collect();
     // One registry round trip each, so they go at once.
     let pinned = futures_util::future::join_all(
-        (refreshing.iter()).map(|(.., tag)| ployz_client::pin_public(tag)),
+        (refreshing.iter()).map(|(.., tag)| ployz_client::pin_image(&authoring.client, tag)),
     )
     .await;
     for ((id, name, running, tag), pinned) in refreshing.into_iter().zip(pinned) {

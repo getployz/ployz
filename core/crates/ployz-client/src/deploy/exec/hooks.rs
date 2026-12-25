@@ -1,6 +1,7 @@
 use super::start::{Attempt, FailedStart, Row, SlotRun, start};
 use super::{inspect, remove_by_id};
 use crate::deploy::machine_calls::MachineOperations;
+use futures_util::future::join_all;
 use ployz_core::{
     AnswerWhen, ContainerId, ContainerLocator, ContainerRuntimeObservation, ContainerWant,
     DeploymentLogId, Drain, ExecutionError, Gen, HEALTH_POLL_INTERVAL, HookFailure, MachineId,
@@ -11,6 +12,10 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 const DEFAULT_HOOK_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+
+/// How long clearing old hooks on other Servers may hold a new one up. They have exited, so
+/// one on a Server that is off waits for the next Deploy.
+const CLEAR_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy)]
 pub(super) enum HookInterruption {
@@ -27,8 +32,22 @@ pub(super) async fn run_hook<C: MachineOperations>(
     cancellation: &CancellationToken,
 ) -> Result<(), ExecutionError> {
     row.running(OperationPhase::RemovingContainer);
-    for (old_machine_id, old_container_id) in old_hook_containers {
+    let (here, elsewhere): (Vec<_>, Vec<_>) = (old_hook_containers.iter())
+        .map(|(old_machine_id, old_container_id)| (old_machine_id, old_container_id))
+        .partition(|(old_machine_id, _)| *old_machine_id == machine_id);
+    for (old_machine_id, old_container_id) in here {
         remove_by_id(client, old_machine_id, old_container_id, Drain::NONE).await?;
+    }
+    let clearing = elsewhere.iter().map(|(old_machine_id, old_container_id)| {
+        remove_by_id(client, old_machine_id, old_container_id, Drain::NONE)
+    });
+    match tokio::time::timeout(CLEAR_WAIT, join_all(clearing)).await {
+        Ok(cleared) => {
+            for error in cleared.into_iter().filter_map(Result::err) {
+                tracing::warn!(%error, "left an old hook to the next Deploy");
+            }
+        }
+        Err(_) => tracing::warn!(wait = ?CLEAR_WAIT, "left an old hook to the next Deploy"),
     }
 
     let attempt = Attempt {

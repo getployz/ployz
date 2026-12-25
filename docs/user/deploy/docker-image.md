@@ -27,8 +27,8 @@ Write the image the way `docker pull` takes it. Without a tag, Ployz uses `lates
 | Any other registry | `quay.io/acme/web:1.4.0`, `registry.gitlab.com/acme/web:1.4.0` |
 | A pinned digest | `ghcr.io/acme/web@sha256:…` |
 
-Your servers run each image by digest. For a tag on a public registry, such as `nginx:1.27`, a
-deploy asks the registry for the tag's digest and pins it, and the review shows it.
+Your servers run each image by digest. For a tag, such as `nginx:1.27`, a deploy asks the registry
+for its digest and pins it, and the review shows it.
 
 **Mixed servers.** If your servers mix x86 and ARM, the image needs both a `linux/amd64` and a
 `linux/arm64` variant.
@@ -60,23 +60,21 @@ pulls by digest and leaves your tags alone.
 
 ## Use a private image
 
-Save a login for the registry once, with a read-only token. Every server pulls with it, including
-servers you add later:
+Save a login for the registry once, with a read-only token. Every server pulls with it, new
+ones too:
 
-```sh
-# CLI-only for now
-ployz registry login ghcr.io --username octo
-```
+1. In **Organization**, open **Registry logins** and click **Add login**.
+2. Enter the **Registry**, like `ghcr.io`, **Username** and **Token**, then click **Save**.
 
-Then name the image by digest, like `ghcr.io/acme/web@sha256:…`. A deploy can't look up a private
-tag yet.
+Then deploy a tag, like `ghcr.io/acme/web:1.4`. From the CLI,
+`ployz registry login ghcr.io --username octo` saves it; `ployz registry logout ghcr.io`
+removes it.
 
-The token is sealed on your computer, so Ployz Cloud can't read it. Run the command again to
-replace it. `ployz registry logout ghcr.io` stops using it; running services stay up. Servers keep
-old logins, sealed, so revoke the token too, also after removing a server you don't trust.
+The token is sealed on your computer, so Ployz Cloud can't read it. Save it again to replace it.
+**Remove** stops using it; running services stay up. Servers keep old logins, sealed, so revoke
+the token too, also after removing a server you don't trust.
 
-- **A registry that runs on Ployz** can't have a login. Ployz asks where an unknown one runs;
-  scripts pass `--not-on-ployz`.
+- **A registry that runs on Ployz** can't have a login.
 - **Amazon ECR** isn't supported.
 
 ## Override the start command

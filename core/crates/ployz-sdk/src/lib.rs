@@ -324,6 +324,38 @@ impl Client {
             .map_err(rpc_to_napi)
     }
 
+    /// The registries the Cluster keeps a login for, by host.
+    ///
+    /// # Errors
+    /// Returns `unsupported` when the entry Machine can't keep one, and transport errors.
+    #[napi]
+    pub async fn registry_logins(&self) -> Result<Vec<String>> {
+        self.inner.registry_logins().await.map_err(rpc_to_napi)
+    }
+
+    /// Stop using the login kept for `host`.
+    ///
+    /// # Errors
+    /// Returns `unsupported` when the entry Machine can't keep one, its refusal, and
+    /// transport errors.
+    #[napi]
+    pub async fn remove_registry_login(&self, host: String) -> Result<()> {
+        self.inner
+            .remove_registry_login(host)
+            .await
+            .map_err(rpc_to_napi)
+    }
+
+    /// The digest of the tag `image`, asked by the entry Machine with the login the Cluster
+    /// keeps: `no_login` when it keeps none, `unread` when the login gave no digest.
+    ///
+    /// # Errors
+    /// Returns `unsupported` when the Machine can't look one up, and transport errors.
+    #[napi(ts_return_type = "Promise<{ digest: string } | 'no_login' | 'unread'>")]
+    pub async fn resolve_image(&self, image: String) -> Result<serde_json::Value> {
+        to_json(&self.inner.resolve_image(image).await.map_err(rpc_to_napi)?)
+    }
+
     /// The joins waiting on the entry Machine for a person to approve them, with the key
     /// each joiner said it waits for.
     ///
@@ -1626,7 +1658,8 @@ pub fn machine_upgrade_attempt_id(uuid: String) -> Result<String> {
 /// each registry anonymously, all at once: `tag@sha256:…`, which a person signs.
 ///
 /// # Errors
-/// Rejects with the first tag that can't be pinned, naming it.
+/// Rejects with the first tag that can't be pinned, naming it: `unauthenticated` when its
+/// registry wants a login.
 #[napi(ts_return_type = "Promise<Array<{ tag: string; image: string }>>")]
 pub async fn pin_images(tags: Vec<String>) -> Result<serde_json::Value> {
     let mut lookups = tokio::task::JoinSet::new();
@@ -1640,9 +1673,17 @@ pub async fn pin_images(tags: Vec<String>) -> Result<serde_json::Value> {
     while let Some(joined) = lookups.join_next().await {
         let (tag, image) = joined.map_err(|error| Error::from_reason(error.to_string()))?;
         let image = image.map_err(|error| match error {
+            ployz_client::PinError::NeedsCredentials { .. } => rpc_to_napi(RpcError::new(
+                ployz_core::RpcErrorCode::Unauthenticated,
+                error.to_string(),
+            )),
             ployz_client::PinError::NotATag { .. }
-            | ployz_client::PinError::NeedsCredentials { .. } => invalid_argument(error),
-            ployz_client::PinError::TimedOut { .. } | ployz_client::PinError::Unread { .. } => {
+            | ployz_client::PinError::NoLogin { .. }
+            | ployz_client::PinError::LoginRefused { .. }
+            | ployz_client::PinError::OlderServer { .. } => invalid_argument(error),
+            ployz_client::PinError::TimedOut { .. }
+            | ployz_client::PinError::Unread { .. }
+            | ployz_client::PinError::Unasked { .. } => {
                 rpc_to_napi(RpcError::unavailable(error.to_string()))
             }
         })?;

@@ -594,6 +594,7 @@ define_responses! {
     ClusterDoorsDeclared(ClusterDoorsDeclared) => "cluster_doors_declared";
     RegistryLoginSet(RegistryLoginSet) => "registry_login_set";
     RegistryLogins(RegistryLogins) => "registry_logins";
+    ImageResolved(ImageResolved) => "image_resolved";
     MachineUpdated(MachineUpdated) => "machine_updated";
     MachineUpgradeAttempt(MachineUpgradeAttempt) => "machine_upgrade_attempt";
     SealingKeyHeld(SealingKeyHeld) => "sealing_key_held";

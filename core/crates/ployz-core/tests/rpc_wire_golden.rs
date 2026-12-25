@@ -6,17 +6,18 @@ use ployz_core::{
     ContainerNow, ContainerRefusal, ContainerRefusalReason, ContainerWant, ContractDescription,
     CreateVolumeRequest, DescribeContractRequest, DeviceKey, DeviceSet, DiskSpace, DoorChange,
     EnsureImageIngestRequest, EnvironmentValues, ExposedPort, ForgetRequest, Forgotten,
-    HealthVerdict, ImageIngestReason, ImagePulled, ImageRemovalOutcome, ImageSummary,
-    ImagesRemoved, IngressDoors, IngressDoorsSet, IngressStage, InspectContainerRequest,
-    InspectStorageRequest, JoinApproved, LeaveRequest, Left, LimitsRefusal, ListContainersRequest,
-    ListImagesRequest, ListMachinesRequest, ListRegistryLoginsRequest, ListVolumesRequest,
-    LiveLogTarget, LiveRoutesRead, LocalMachineRemoved, LogsOptions, MachineImages, MachineList,
-    PeerImagePull, PendingJoins, PendingJoinsRequest, PlacementRefusal, PrepareVolumesRequest,
-    PreparedVolumes, PrivateAccessProblem, PrivateAccessSet, PruneImagesRequest,
-    PublishCertificateMaterialRequest, PullImageRequest, PushTargetSet, ReadClusterNameRequest,
-    ReadLiveRoutesRequest, ReadRoutedAddressesRequest, ReadRoutedCopiesRequest, RegistryLoginSet,
-    RegistryLogins, RemoveVolumeRequest, RoutedAddresses, RoutedCopies, RpcError, RpcErrorCode,
-    RuntimeChangesRequest, SetDeviceRequest, SetManagementClientRequest,
+    HealthVerdict, ImageIngestReason, ImagePulled, ImageRemovalOutcome, ImageResolved,
+    ImageSummary, ImagesRemoved, IngressDoors, IngressDoorsSet, IngressStage,
+    InspectContainerRequest, InspectStorageRequest, JoinApproved, LeaveRequest, Left,
+    LimitsRefusal, ListContainersRequest, ListImagesRequest, ListMachinesRequest,
+    ListRegistryLoginsRequest, ListVolumesRequest, LiveLogTarget, LiveRoutesRead,
+    LocalMachineRemoved, LogsOptions, MachineImages, MachineList, PeerImagePull, PendingJoins,
+    PendingJoinsRequest, PlacementRefusal, PrepareVolumesRequest, PreparedVolumes,
+    PrivateAccessProblem, PrivateAccessSet, PruneImagesRequest, PublishCertificateMaterialRequest,
+    PullImageRequest, PushTargetSet, ReadClusterNameRequest, ReadLiveRoutesRequest,
+    ReadRoutedAddressesRequest, ReadRoutedCopiesRequest, RegistryLoginSet, RegistryLogins,
+    RemoveVolumeRequest, ResolveImageRequest, RoutedAddresses, RoutedCopies, RpcError,
+    RpcErrorCode, RuntimeChangesRequest, SetDeviceRequest, SetManagementClientRequest,
     SetManagementClientResponse, SetPrivateAccessRequest, SetPushTargetRequest,
     SetRegistryLoginRequest, TailLogsRequest, VolumeInventory, VolumeObservationFailure,
     VolumeRemoved,
@@ -78,6 +79,10 @@ fn membership_and_machine_dtos_keep_their_wire_text() {
         RegistryLoginSet => json!({ "host": "ghcr.io", "changed": true });
         ListRegistryLoginsRequest => json!({});
         RegistryLogins => json!({ "hosts": ["docker.io", "ghcr.io"] });
+        ResolveImageRequest => json!({ "image": "ghcr.io/acme/web:1.4" });
+        ImageResolved => json!({ "digest": format!("sha256:{}", "a".repeat(64)) });
+        ImageResolved => json!("no_login");
+        ImageResolved => json!("unread");
         SetPushTargetRequest => json!({ "url": "https://cloud.example/observe" });
         PushTargetSet => json!({ "url": null });
         SetManagementClientRequest => json!({ "kind": "set", "label": "cloud" });

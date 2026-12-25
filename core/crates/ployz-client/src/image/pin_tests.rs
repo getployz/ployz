@@ -5,6 +5,8 @@ use tokio::{
     net::TcpListener,
 };
 
+use ployz_core::RpcRequestBody;
+
 use super::*;
 
 const INDEX: &str = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
@@ -215,4 +217,111 @@ async fn a_reference_that_is_not_a_tag_is_not_looked_up() {
         assert!(matches!(error, PinError::NotATag { .. }), "{reference}");
     }
     assert!(seen.lock().unwrap().is_empty());
+}
+
+/// A registry that asks everyone who has no login for one.
+async fn private_registry() -> (String, Arc<Mutex<Vec<Seen>>>) {
+    registry(|seen, _| match seen.path.as_str() {
+        "/v2/" => Some(response("200 OK", &[], "")),
+        _ => Some(response("401 Unauthorized", &[], "")),
+    })
+    .await
+}
+
+/// A client of one Server that answers a tag's lookup with `answer`, or that has no such
+/// route when there is none, and the tags it was asked for.
+async fn server(answer: Option<ImageResolved>) -> (Cluster, Arc<Mutex<Vec<String>>>) {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let log = asked.clone();
+    let client = crate::connect::test_support::fleet_client(
+        crate::context::Connection::tcp("127.0.0.1:1".parse().unwrap()),
+        &[crate::global_fixtures::machine('a', "one").id],
+        move |_, rpc: tonic::Request<ployz_core::OpaquePayload>| {
+            let (answer, log) = (answer.clone(), log.clone());
+            async move {
+                let body = rpc.into_inner().decode_request().unwrap().body;
+                let RpcRequestBody::ResolveImage(request) = body else {
+                    panic!("a tag's lookup sends nothing else: {body:?}");
+                };
+                log.lock().unwrap().push(request.image);
+                let Some(answer) = answer else {
+                    return Err(tonic::Status::unimplemented("an older daemon"));
+                };
+                let response = ployz_core::RpcResponse::from(answer);
+                Ok(tonic::Response::new(response.encode().unwrap()))
+            }
+        },
+    )
+    .await;
+    (client, asked)
+}
+
+async fn pin_through(
+    client: &Cluster,
+    host: &str,
+    reference: &str,
+) -> Result<PinnedImage, PinError> {
+    let protocol = ClientProtocol::HttpsExcept(vec![host.to_owned()]);
+    pin_with(client, reference, protocol).await
+}
+
+#[tokio::test]
+async fn a_private_tag_pins_to_the_digest_a_server_reads_with_the_kept_login() {
+    let (host, _) = private_registry().await;
+    let digest = ployz_core::ImageDigest::parse(INDEX).unwrap();
+    let (client, asked) = server(Some(ImageResolved::Digest(digest))).await;
+    let tag = format!("{host}/acme/web:1.4");
+    let pinned = pin_through(&client, &host, &tag).await.unwrap();
+    assert_eq!(pinned.as_str(), format!("{tag}@{INDEX}"));
+    assert!(content_addressed(pinned.as_str()));
+    assert_eq!(*asked.lock().unwrap(), [tag]);
+}
+
+#[tokio::test]
+async fn a_private_tag_no_server_can_read_says_what_to_do() {
+    let (host, _) = private_registry().await;
+    let tag = format!("{host}/acme/web:1.4");
+    let login = format!("ployz registry login {host} --username NAME");
+    for (answer, says) in [
+        (Some(ImageResolved::NoLogin), ["Save one with", &login]),
+        (
+            Some(ImageResolved::Unread),
+            ["with the saved login", &login],
+        ),
+        (None, ["ployz server upgrade", "by digest"]),
+    ] {
+        let (client, _) = server(answer).await;
+        let error = pin_through(&client, &host, &tag).await.unwrap_err();
+        for part in says {
+            assert!(error.to_string().contains(part), "{error}");
+        }
+    }
+}
+
+// A public tag must keep its time and work through a Server that is down, and a registry
+// that is down must not turn into a word about logins.
+#[tokio::test]
+async fn only_a_registry_that_wants_a_login_sends_the_question_to_a_server() {
+    let (client, asked) = server(Some(ImageResolved::NoLogin)).await;
+    let (host, _) = registry(|seen, _| match seen.path.as_str() {
+        "/v2/acme/web/manifests/1.0" => Some(response(
+            "200 OK",
+            &[
+                ("Docker-Content-Digest", INDEX),
+                ("Content-Type", "application/vnd.oci.image.index.v1+json"),
+            ],
+            "",
+        )),
+        "/v2/" => Some(response("200 OK", &[], "")),
+        _ => Some(response("404 Not Found", &[], "")),
+    })
+    .await;
+    let found = pin_through(&client, &host, &format!("{host}/acme/web:1.0")).await;
+    assert_eq!(
+        found.unwrap().as_str(),
+        format!("{host}/acme/web:1.0@{INDEX}")
+    );
+    let missing = pin_through(&client, &host, &format!("{host}/acme/web:nope")).await;
+    assert!(matches!(missing, Err(PinError::Unread { .. })));
+    assert!(asked.lock().unwrap().is_empty());
 }

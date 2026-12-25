@@ -14,10 +14,11 @@ use ployz_core::authority::{
 use ployz_core::patch::{Base, Conflict, LastRan, Overlay, Patch, Target, overlay};
 use ployz_core::{
     AcquireDeployLeaseRequest, ContainerObservation, CopyRotation, DeployEvent, DeployIntent,
-    DeployLeaseAcquired, DeployLeaseId, DeployLeaseReleased, DeployLeaseRenewed, DeployOutcome,
-    DeploymentLogId, DockerVolumeName, EnvironmentValues, ExecutionError, Gen, LiveServices,
-    MachineId, MachineObservation, Namespace, Operator, PlanOptions, ResolvedServiceSpec, RpcError,
-    SealingPublicKey, ServiceContainer, ServiceId, ServiceMode, ServiceName,
+    DeployLeaseAcquired, DeployLeaseId, DeployLeaseReleased, DeployLeaseRenewed, DeployOperation,
+    DeployOutcome, DeploymentLogId, DockerVolumeName, EnvironmentValues, ExecutionError, Gen,
+    LiveServices, MachineId, MachineObservation, Namespace, Operator, PlanOptions,
+    ResolvedServiceSpec, RpcError, SealingPublicKey, ServiceContainer, ServiceId, ServiceMode,
+    ServiceName,
 };
 use serde::Serialize;
 use thiserror::Error;
@@ -27,7 +28,7 @@ use crate::connect::Client;
 use crate::deploy::lease::{Held, LeaseAsk, LeaseCalls, LeaseError, Leases};
 use crate::deploy::pipeline::{CensusTail, Rows, read_rows};
 use crate::deploy::{Approvals, Approved, DeployError, DeployPlan, RuleProofs, cleanup::fresh_run};
-use crate::image::{PinError, pin_public};
+use crate::image::{PinError, pin_image};
 use crate::lost::Copies;
 
 /// How long a Server keeps this run's lease without a renewal: past a re-plan's read of
@@ -114,6 +115,25 @@ impl crate::coded::Coded for PatchDeployError {
             | Self::Unsettled => None,
         }
     }
+}
+
+/// The Services a Deploy touches beside its Patch, which changes none of the first two.
+#[derive(Clone, Debug, Default)]
+pub struct Beside {
+    /// Those to remove the replaced copies of.
+    pub tidied: BTreeSet<ServiceId>,
+    /// Those to place again as they run, as [`misplaced`] finds them.
+    pub placed: BTreeSet<ServiceId>,
+    /// Those to start again, each as it last ran. A person agreed to each one.
+    pub returning: Vec<ResolvedServiceSpec>,
+}
+
+/// Whether a plan places a Service with a copy that isn't well, which restarts its copies.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Unwell {
+    LeftOut,
+    /// Only to ask the planner, never to deploy.
+    Asked,
 }
 
 /// What a Patch's Deploy did.
@@ -313,6 +333,15 @@ impl Observed {
     #[must_use]
     pub fn replaced(&self, namespace: &Namespace) -> BTreeSet<ServiceId> {
         self.replaced.get(namespace).cloned().unwrap_or_default()
+    }
+
+    /// The Servers with a copy of `service`, a stopped one too.
+    #[must_use]
+    pub fn runs_on(&self, namespace: &Namespace, service: ServiceId) -> BTreeSet<MachineId> {
+        (self.copies.get(namespace).into_iter().flatten())
+            .filter(|copy| copy.resolved_spec.service_id == service)
+            .map(|copy| copy.machine_id)
+            .collect()
     }
 
     /// What runs in `namespace`: nothing when no Server that answered runs it.
@@ -594,7 +623,7 @@ impl Fleet for Live<'_> {
     }
 
     async fn pin(&self, image: &str) -> Result<String, PinError> {
-        Ok(pin_public(image).await?.as_str().to_owned())
+        Ok(pin_image(self.client, image).await?.as_str().to_owned())
     }
 
     fn every(&self) -> BTreeSet<MachineId> {
@@ -660,19 +689,9 @@ fn planned(plan: DeployPlan, census: CensusTail) -> Planned<(DeployPlan, CensusT
     }
 }
 
-/// What a Patch's Deploy does beside the Patch.
-#[derive(Clone, Debug, Default)]
-pub struct Beside {
-    pub first_copies: FirstCopies,
-    /// The Services whose replaced copies it removes.
-    pub tidied: BTreeSet<ServiceId>,
-    /// The Services it starts again, each as it last ran. A person agreed to each one.
-    pub returning: Vec<ResolvedServiceSpec>,
-}
-
-/// Deploy `patch`, signing each changed Service's version with `signer`, and do what `beside`
-/// asks. `None` when its plan changes nothing on any Server, as when an earlier run of it
-/// already finished.
+/// Deploy `patch` and what is `beside` it, signing a version of each Service it changes or
+/// places again with `signer`. `None` when its plan changes nothing on any
+/// Server, as when an earlier run of it already finished.
 ///
 /// # Errors
 /// [`PatchDeployError::Conflicts`] before anything changes when the Patch no longer lands,
@@ -683,6 +702,7 @@ pub async fn deploy(
     signer: &Signer,
     cancellation: &CancellationToken,
     progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
+    first_copies: &FirstCopies,
     beside: &Beside,
 ) -> Result<Option<Deployed>, PatchDeployError> {
     let mut live = Live {
@@ -690,10 +710,19 @@ pub async fn deploy(
         machines: Vec::new(),
         unread: Unread::default(),
     };
-    run(&mut live, patch, signer, cancellation, progress, beside).await
+    run(
+        &mut live,
+        patch,
+        signer,
+        cancellation,
+        progress,
+        first_copies,
+        beside,
+    )
+    .await
 }
 
-/// What deploying `patch` and `beside` would do, without taking a lease or changing
+/// What deploying `patch` and what is `beside` it would do, without taking a lease or changing
 /// a Server: the overlay, and the plan's preview when it changes anything.
 ///
 /// # Errors
@@ -703,16 +732,87 @@ pub async fn preview(
     patch: &Patch,
     beside: &Beside,
 ) -> Result<(Overlay, Option<ployz_core::DeployPreview>), PatchDeployError> {
+    previewed(client, patch, beside, Unwell::LeftOut).await
+}
+
+async fn previewed(
+    client: &mut Client,
+    patch: &Patch,
+    beside: &Beside,
+    unwell: Unwell,
+) -> Result<(Overlay, Option<ployz_core::DeployPreview>), PatchDeployError> {
     let mut live = Live {
         client,
         machines: Vec::new(),
         unread: Unread::default(),
     };
-    let planned = plan(&mut live, patch, beside, placement_seed()).await?;
+    let planned = plan(
+        &mut live,
+        patch,
+        &FirstCopies::new(),
+        (beside, unwell),
+        placement_seed(),
+    )
+    .await?;
     Ok(match planned {
         Some((overlay, planned)) => (overlay, Some(planned.plan.0.preview().clone())),
         None => (Overlay::default(), None),
     })
+}
+
+/// The Services of `among` the planner would start, move or drop a copy of though nothing
+/// changes them, as after a Server joined. One in `tidied` counts only when it would do more
+/// than remove copies.
+///
+/// # Errors
+/// As [`preview`], also when just one of them can't be placed.
+pub async fn misplaced(
+    client: &mut Client,
+    namespace: &Namespace,
+    among: BTreeSet<ServiceId>,
+    tidied: &BTreeSet<ServiceId>,
+) -> Result<BTreeSet<ServiceId>, PatchDeployError> {
+    let beside = Beside {
+        placed: among,
+        ..Beside::default()
+    };
+    let (overlay, preview) = preview(client, &Patch::empty(namespace.clone()), &beside).await?;
+    let ids: BTreeMap<_, _> = (overlay.targets.iter())
+        .filter_map(|target| Some((&target.spec.name, target.service_id?)))
+        .collect();
+    Ok((preview.iter())
+        .flat_map(|preview| &preview.operations)
+        .filter_map(|row| Some((*ids.get(row.service_name.as_ref()?)?, &row.operation)))
+        .filter(|(id, operation)| {
+            !(tidied.contains(id) && matches!(operation, DeployOperation::RemoveContainer { .. }))
+        })
+        .map(|(id, _)| id)
+        .collect())
+}
+
+/// The Servers the planner would start a copy of `service` on though none runs there now and
+/// nothing changes it, when it isn't well and so is left as it runs.
+///
+/// # Errors
+/// As [`preview`].
+pub async fn held_back(
+    client: &mut Client,
+    namespace: &Namespace,
+    service: ServiceId,
+    runs_on: &BTreeSet<MachineId>,
+) -> Result<BTreeSet<MachineId>, PatchDeployError> {
+    let beside = Beside {
+        placed: BTreeSet::from([service]),
+        ..Beside::default()
+    };
+    let nothing = Patch::empty(namespace.clone());
+    let (_, preview) = previewed(client, &nothing, &beside, Unwell::Asked).await?;
+    Ok((preview.iter())
+        .flat_map(|preview| &preview.operations)
+        .filter(|row| matches!(row.operation, DeployOperation::RunContainer { .. }))
+        .map(|row| row.machine_id)
+        .filter(|machine| !runs_on.contains(machine))
+        .collect())
 }
 
 /// The Managed Volumes a Deploy may make the first copy of, by name on the Server, each on
@@ -725,10 +825,10 @@ pub(crate) async fn run<F: Fleet>(
     signer: &Signer,
     cancellation: &CancellationToken,
     progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
+    first_copies: &FirstCopies,
     beside: &Beside,
 ) -> Result<Option<Deployed>, PatchDeployError> {
     let namespace = patch.namespace();
-    let first_copies = &beside.first_copies;
     let cluster = fleet.cluster().await?;
     let run = fresh_run();
     let ask = LeaseAsk {
@@ -742,7 +842,15 @@ pub(crate) async fn run<F: Fleet>(
     let mut replans = 0;
     let run_seed = placement_seed();
     let (overlay, planned) = loop {
-        let (overlay, mut planned) = match plan(fleet, patch, beside, run_seed).await {
+        let (overlay, mut planned) = match plan(
+            fleet,
+            patch,
+            first_copies,
+            (beside, Unwell::LeftOut),
+            run_seed,
+        )
+        .await
+        {
             Ok(Some(planned)) => planned,
             Ok(None) => {
                 release(fleet, leases).await;
@@ -817,11 +925,12 @@ fn placement_seed() -> u64 {
 }
 
 /// Land `patch` on what the Servers run now, pin its tags, and plan its Deploy. `None`
-/// when the Patch names nothing to deploy and nothing is to be tidied.
+/// when the Patch names nothing to deploy and nothing is beside it.
 async fn plan<F: Fleet>(
     fleet: &mut F,
     patch: &Patch,
-    beside: &Beside,
+    first_copies: &FirstCopies,
+    (beside, unwell): (&Beside, Unwell),
     placement_seed: u64,
 ) -> Result<Option<(Overlay, Planned<F::Plan>)>, PatchDeployError> {
     let namespace = patch.namespace();
@@ -830,11 +939,11 @@ async fn plan<F: Fleet>(
         .await
         .map_err(PatchDeployError::Read)?
         .returning(&beside.returning);
-    let first_copies = &beside.first_copies;
     let mut overlay = overlay(patch, &base);
     if !overlay.conflicts.is_empty() {
         return Err(PatchDeployError::Conflicts(overlay.conflicts));
     }
+    overlay.place(&base, &beside.placed, unwell == Unwell::Asked);
     // A built image has no tag to pin: only its digest ties the signature to content.
     if let Some(target) = (overlay.targets.iter()).find(|target| {
         let image = &target.spec.container.image;
