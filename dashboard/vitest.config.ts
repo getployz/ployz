@@ -20,6 +20,7 @@ export default defineConfig({
   },
   test: {
     sequence: { sequencer: DurationSequencer },
+    maxConcurrency: 10,
     projects: [
       {
         test: {
