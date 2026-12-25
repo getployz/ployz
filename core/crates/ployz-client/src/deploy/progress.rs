@@ -276,7 +276,7 @@ impl Progress {
     }
 
     pub(super) fn set_pending_after_pull(&self, index: usize) {
-        let changed = match self.rows().get_mut(index).map(Arc::make_mut) {
+        let changed = match self.rows().get_mut(index) {
             Some(row)
                 if matches!(
                     row.status,
@@ -286,7 +286,7 @@ impl Progress {
                     }
                 ) =>
             {
-                row.status = OperationStatus::Pending;
+                Arc::make_mut(row).status = OperationStatus::Pending;
                 true
             }
             _ => false,
@@ -297,12 +297,14 @@ impl Progress {
     }
 
     pub(super) fn set_work(&self, index: usize, reported: ployz_core::ServerWork) {
-        let changed = match self.rows().get_mut(index).map(Arc::make_mut) {
-            Some(OperationRow {
-                status: OperationStatus::Running { work, .. },
-                ..
-            }) if work.as_ref() != Some(&reported) => {
-                *work = Some(reported);
+        let changed = match self.rows().get_mut(index) {
+            Some(row)
+                if matches!(&row.status, OperationStatus::Running { work, .. }
+                    if work.as_ref() != Some(&reported)) =>
+            {
+                if let OperationStatus::Running { work, .. } = &mut Arc::make_mut(row).status {
+                    *work = Some(reported);
+                }
                 true
             }
             _ => false,
@@ -313,10 +315,10 @@ impl Progress {
     }
 
     fn set_pull_work(&self, index: usize, reported: ployz_core::ServerWork) {
-        let changed = match self.rows().get_mut(index).map(Arc::make_mut) {
-            Some(OperationRow { status, .. }) => {
+        let changed = match self.rows().get_mut(index) {
+            Some(row) => {
                 let pulling = matches!(
-                    status,
+                    row.status,
                     OperationStatus::Running {
                         phase: OperationPhase::PullingImage,
                         ..
@@ -337,8 +339,10 @@ impl Progress {
                 } else {
                     OperationStatus::Pending
                 };
-                let changed = *status != now;
-                *status = now;
+                let changed = row.status != now;
+                if changed {
+                    Arc::make_mut(row).status = now;
+                }
                 changed
             }
             None => false,
