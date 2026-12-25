@@ -151,11 +151,11 @@ fn named_host(leaf: &ArgMatches) -> Result<String, Error> {
 
 /// Go on once the person says that registry `host` runs outside Ployz.
 fn ask_where_it_runs(root: &ArgMatches, host: &str) -> Result<(), Error> {
+    if ui::unasked().is_none() {
+        ui::note("Ployz Cloud could read a login for a registry that runs on Ployz.");
+    }
     ui::confirm(
-        &format!(
-            "Ployz Cloud could read a login for a registry that runs on Ployz.\n\
-             Do {host} and its sign-in both run somewhere else?"
-        ),
+        &format!("Do {host} and its sign-in both run somewhere else?"),
         |why| {
             Error::coded(
                 RpcErrorCode::ConfirmationRequired,
