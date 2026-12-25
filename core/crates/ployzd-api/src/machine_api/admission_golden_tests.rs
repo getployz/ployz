@@ -80,6 +80,10 @@ impl State {
 
 const SETUPS_AT_ONCE: usize = 4;
 
+fn title(caller: Caller, state: State) -> String {
+    format!("## {} / {}", state.name(), caller.name)
+}
+
 /// Every case sent as `caller` to a fresh Machine in `state`, one line each.
 async fn answers(caller: Caller, state: State) -> String {
     let setups = Arc::new(tokio::sync::Semaphore::new(SETUPS_AT_ONCE));
@@ -87,7 +91,7 @@ async fn answers(caller: Caller, state: State) -> String {
         .iter()
         .map(|case| tokio::spawn(one(case, caller, state, Arc::clone(&setups))))
         .collect();
-    let mut text = format!("## {} / {}\n", state.name(), caller.name);
+    let mut text = format!("{}\n", title(caller, state));
     for (case, run) in CASES.iter().zip(runs) {
         writeln!(
             text,
@@ -279,30 +283,119 @@ fn normalize(text: &str) -> String {
         .into_owned()
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn every_case_is_answered_as_it_was_by_every_caller_in_every_state() {
-    let mut text = String::new();
-    for state in State::ALL {
-        for caller in CALLERS {
-            text.push_str(&answers(*caller, state).await);
-        }
+/// `text` split before each `## state / caller` heading.
+fn sections(text: &str) -> Vec<&str> {
+    let mut sections = Vec::new();
+    let mut rest = text;
+    while let Some(end) = rest.find("\n## ") {
+        let (section, next) = rest.split_at(end + 1);
+        sections.push(section);
+        rest = next;
     }
+    sections.push(rest);
+    sections
+}
+
+fn heading(section: &str) -> &str {
+    section.lines().next().unwrap()
+}
+
+/// Rewrites one section. The tests run as separate processes, so each holds the file's lock.
+fn bless(now: &str) {
+    use std::io::{Read as _, Seek as _, Write as _};
+    let mut file = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(GOLDEN)
+        .unwrap();
+    file.lock().unwrap();
+    let mut golden = String::new();
+    file.read_to_string(&mut golden).unwrap();
+    let was = sections(&golden);
+    let text: String = State::ALL
+        .iter()
+        .flat_map(|state| CALLERS.iter().map(|caller| title(*caller, *state)))
+        .filter_map(|title| {
+            std::iter::once(now)
+                .chain(was.iter().copied())
+                .find(|section| heading(section) == title)
+        })
+        .collect();
+    file.rewind().unwrap();
+    file.set_len(0).unwrap();
+    file.write_all(text.as_bytes()).unwrap();
+}
+
+async fn every_case_is_answered_as_it_was(caller: &str, state: State) {
+    let caller = *CALLERS.iter().find(|known| known.name == caller).unwrap();
+    let now = answers(caller, state).await;
     if std::env::var_os("PLOYZ_BLESS").is_some() {
-        std::fs::write(GOLDEN, &text).unwrap();
+        bless(&now);
         return;
     }
     let golden = std::fs::read_to_string(GOLDEN).unwrap();
-    let changed: Vec<String> = golden
+    let was = sections(&golden)
+        .into_iter()
+        .find(|section| heading(section) == heading(&now))
+        .unwrap_or_default();
+    let changed: Vec<String> = was
         .lines()
-        .zip(text.lines())
+        .zip(now.lines())
         .filter(|(was, now)| was != now)
         .map(|(was, now)| format!("- {was}\n+ {now}"))
         .collect();
     assert!(
-        golden == text,
+        was == now,
         "an admission answer changed; rerun with PLOYZ_BLESS=1 and review {GOLDEN}\n{}",
         changed.join("\n")
     );
+}
+
+/// One test per caller and state, so CI's shards can share them out.
+macro_rules! every_state {
+    ($($module:ident: $caller:literal,)*) => {
+        const TESTED: &[&str] = &[$($caller),*];
+        $(mod $module {
+            use super::{State, every_case_is_answered_as_it_was};
+
+            #[tokio::test(flavor = "multi_thread")]
+            async fn participating() {
+                every_case_is_answered_as_it_was($caller, State::Participating).await;
+            }
+
+            #[tokio::test(flavor = "multi_thread")]
+            async fn resetting() {
+                every_case_is_answered_as_it_was($caller, State::Resetting).await;
+            }
+
+            #[tokio::test(flavor = "multi_thread")]
+            async fn busy() {
+                every_case_is_answered_as_it_was($caller, State::Busy).await;
+            }
+        })*
+    };
+}
+
+every_state! {
+    mesh: "mesh",
+    mesh_operator: "mesh with operator header",
+    mesh_cloud_routed: "mesh with cloud-routed header",
+    local: "local socket",
+    local_operator: "local socket with operator header",
+    local_read_only: "local socket with read-only header",
+}
+
+#[test]
+fn every_caller_and_state_has_a_test_and_a_section() {
+    let callers: Vec<&str> = CALLERS.iter().map(|caller| caller.name).collect();
+    assert_eq!(callers, TESTED);
+    let golden = std::fs::read_to_string(GOLDEN).unwrap();
+    let headings: Vec<&str> = sections(&golden).into_iter().map(heading).collect();
+    let expected: Vec<String> = State::ALL
+        .iter()
+        .flat_map(|state| CALLERS.iter().map(|caller| title(*caller, *state)))
+        .collect();
+    assert_eq!(headings, expected);
 }
 
 #[test]
