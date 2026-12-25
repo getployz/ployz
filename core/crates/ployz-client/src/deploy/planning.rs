@@ -966,11 +966,10 @@ fn placed_on(
         .iter()
         .filter_map(ServiceGroup::service)
         .map(|service| {
+            let id = resolved_id(&observed_services, service);
             let kept = observed_services
                 .iter()
-                .filter(|observed| {
-                    resolved_id(&observed_services, service) == Some(observed.service_id)
-                })
+                .filter(|observed| id == Some(observed.service_id))
                 .flat_map(|observed| &observed.containers)
                 .map(ServiceContainer::as_observation)
                 .filter(|copy| !named.contains(&copy.container_id))
@@ -996,20 +995,16 @@ fn placed_on(
 /// starts less the running copies it removes, with each Server that loses copies paired
 /// with one that gains them.
 fn moves(planned: &Planned, snapshot: &DeploySnapshot, namespace: &Namespace) -> Vec<CopyMove> {
-    let deployed = planned
-        .groups
-        .iter()
-        .filter_map(ServiceGroup::service)
-        .collect::<Vec<_>>();
+    let deployed = planned.groups.iter().filter_map(ServiceGroup::service);
     let services = snapshot.services_in(namespace);
+    let names = by_service_id(&services, deployed, |name| name);
     let running = services
         .iter()
         .flat_map(|observed| {
             // A copy counts under the name this Deploy gives its Service, whatever name a
             // rename left it under.
-            let name = deployed
-                .iter()
-                .find(|name| resolved_id(&services, name) == Some(observed.service_id))
+            let name = names
+                .get(&observed.service_id)
                 .map_or_else(|| observed.identity.name.clone(), |name| (*name).clone());
             observed
                 .containers
@@ -1871,6 +1866,11 @@ fn volume_handovers(
             .collect()
     };
     let services = snapshot.services_in(&intent.namespace);
+    let specs = intent
+        .target
+        .iter()
+        .filter(|spec| applied.contains(&spec.name));
+    let specs = by_service_id(&services, specs, |spec| &spec.name);
     let mut handovers = Vec::new();
     for container in snapshot.containers.iter().filter(|container| {
         container.namespace == intent.namespace
@@ -1878,10 +1878,7 @@ fn volume_handovers(
             && !retiring.contains(&container.service_key())
     }) {
         // The spec this Deploy gives the copy's Service, whatever name the copy routes under.
-        let Some(from) = intent.target.iter().find(|spec| {
-            applied.contains(&spec.name)
-                && resolved_id(&services, &spec.name) == Some(container.service_id())
-        }) else {
+        let Some(from) = specs.get(&container.service_id()).copied() else {
             continue;
         };
         let kept = mounted(from);
@@ -2572,6 +2569,22 @@ fn resolved_id(services: &[ServiceObservation], name: &ServiceName) -> Option<Se
         .map(|service| service.service_id)
 }
 
+/// Each of `items` by the Service ID its name [resolves](resolved_id) to, the first when
+/// two resolve to one.
+fn by_service_id<'a, T>(
+    services: &[ServiceObservation],
+    items: impl IntoIterator<Item = &'a T>,
+    name: impl Fn(&T) -> &ServiceName,
+) -> BTreeMap<ServiceId, &'a T> {
+    let mut by_id = BTreeMap::new();
+    for item in items {
+        if let Some(id) = resolved_id(services, name(item)) {
+            by_id.entry(id).or_insert(item);
+        }
+    }
+    by_id
+}
+
 /// The name each of `keys` routes under now, as a person reads it, in the order given.
 fn routed_names(keys: &[ServiceKey], services: &[ServiceObservation]) -> Vec<QualifiedService> {
     keys.iter()
@@ -2591,20 +2604,19 @@ fn obsolete_services(intent: &DeployIntent, services: &[ServiceObservation]) -> 
         .iter()
         .map(|spec| &spec.name)
         .collect::<BTreeSet<_>>();
+    // Two Services serving one declared name both stay: the Deploy refuses that name,
+    // and removing either would delete someone's Service.
+    let kept = declared
+        .iter()
+        .flat_map(|name| match ployz_core::service_for_name(services, name) {
+            Ok(resolved) => [resolved.map(|resolved| resolved.service_id), None],
+            Err((first, second)) => [Some(first), Some(second)],
+        })
+        .flatten()
+        .collect::<BTreeSet<_>>();
     services
         .iter()
-        .filter(|service| {
-            // Two Services serving one declared name both stay: the Deploy refuses that name,
-            // and removing either would delete someone's Service.
-            !declared
-                .iter()
-                .any(|name| match ployz_core::service_for_name(services, name) {
-                    Ok(resolved) => {
-                        resolved.is_some_and(|resolved| resolved.service_id == service.service_id)
-                    }
-                    Err((first, second)) => [first, second].contains(&service.service_id),
-                })
-        })
+        .filter(|service| !kept.contains(&service.service_id))
         .map(ServiceObservation::key)
         .collect()
 }
