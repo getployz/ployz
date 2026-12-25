@@ -20,7 +20,6 @@ use ployz_core::{
 };
 use ployz_decide::backup::{self as decide, Accept, Record, Schedule};
 use serde::{Deserialize, Serialize};
-use tokio::sync::Semaphore;
 
 use super::{Error, LocalMachine};
 use crate::backup_catalog::{CatalogError, Reservation, VolumeBackups, When};
@@ -34,11 +33,8 @@ use crate::volume_copy::{
 };
 
 const HELD_FILE: &str = "backup-bucket.json";
-/// The reads all of this Server's listings have on the bucket at once.
-const READS_AT_ONCE: usize = 32;
-static READS: Semaphore = Semaphore::const_new(READS_AT_ONCE);
-/// How long a read that doesn't answer keeps its turn from the other listings.
-const LONGEST_TURN: Duration = Duration::from_secs(5);
+/// The catalogs or manifests one listing reads from the bucket at once.
+const READS_AT_ONCE: usize = 8;
 
 static BACKING_UP: tokio::sync::Mutex<Absent> = tokio::sync::Mutex::const_new(Absent {
     datasets: Vec::new(),
@@ -362,18 +358,6 @@ fn open_stored(bytes: &[u8], key: &SealingKey) -> Result<BucketApproval, BackupE
     Ok(approval)
 }
 
-/// `read`, begun once fewer than [`READS_AT_ONCE`] of this Server's listing reads are running.
-/// One slower than [`LONGEST_TURN`] goes on without its turn, so it holds up no other listing.
-async fn in_turn<T>(read: impl Future<Output = T>) -> T {
-    let turn = READS.acquire().await;
-    let mut read = std::pin::pin!(read);
-    if let Ok(answer) = tokio::time::timeout(LONGEST_TURN, &mut read).await {
-        return answer;
-    }
-    drop(turn);
-    read.await
-}
-
 /// Every Volume in `bucket` whose catalog opens, in the bucket's order, with each listed
 /// backup whose manifest opens, newest first. Each read carries the place its answer goes,
 /// so the order the bucket answers in changes nothing.
@@ -381,7 +365,7 @@ async fn listed_volumes(
     bucket: &Bucket,
     keys: &BackupKeys,
 ) -> Result<Vec<BucketVolume>, BucketError> {
-    let volumes = in_turn(bucket.volumes()).await?;
+    let volumes = bucket.volumes().await?;
     let mut catalogs = stream::iter(volumes.into_iter().enumerate())
         .map(|(place, volume)| async move {
             let backups = VolumeBackups {
@@ -389,7 +373,7 @@ async fn listed_volumes(
                 keys,
                 volume,
             };
-            (place, volume, in_turn(backups.listed()).await)
+            (place, volume, backups.listed().await)
         })
         .buffered(READS_AT_ONCE)
         .boxed();
@@ -431,7 +415,7 @@ async fn listed_volumes(
                 keys,
                 volume,
             };
-            let listed = in_turn(opened_manifest(&backups, &entry))
+            let listed = opened_manifest(&backups, &entry)
                 .await
                 .map(|manifest| ListedBackup {
                     upload: entry.upload,

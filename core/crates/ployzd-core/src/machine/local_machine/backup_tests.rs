@@ -634,32 +634,3 @@ async fn an_unreadable_backup_or_catalog_hides_and_shifts_no_other_in_the_listin
         ]
     );
 }
-
-#[tokio::test(start_paused = true)]
-async fn listings_share_one_bound_that_a_dropped_or_hung_one_gives_back() {
-    let listing = || async {
-        stream::iter(0..READS_AT_ONCE)
-            .map(|_| in_turn(std::future::pending::<()>()))
-            .buffered(READS_AT_ONCE)
-            .collect::<Vec<_>>()
-            .await
-    };
-    let waited = || async {
-        let start = tokio::time::Instant::now();
-        let turn = in_turn(std::future::ready(()));
-        tokio::time::timeout(Duration::from_secs(60), turn)
-            .await
-            .unwrap();
-        start.elapsed()
-    };
-
-    let dropped = tokio::time::timeout(Duration::from_secs(1), listing());
-    let (dropped, waited_for_dropped) = tokio::join!(dropped, waited());
-    assert!(dropped.is_err());
-    assert_eq!(waited_for_dropped, Duration::from_secs(1));
-
-    let hung = tokio::spawn(listing());
-    tokio::task::yield_now().await;
-    assert_eq!(waited().await, LONGEST_TURN);
-    hung.abort();
-}
