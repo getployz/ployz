@@ -2,7 +2,7 @@ import { CanvasInspectorError, CanvasInspectorPending } from "#/routes/_protecte
 import { useEnvironmentServices } from "./live-environment";
 import { ServiceInspector } from "./service-inspector";
 
-/** The Service an open canvas's URL names, in its inspector. */
+/** The Service an open canvas's URL names, in its inspector. Each keeps its own fields, so a staged edit on one never shows on another. */
 export function ServicePage({ params, namespace }: {
   params: { organizationSlug: string; projectSlug: string; environmentSlug: string; serviceId: string };
   namespace: string;
@@ -11,7 +11,6 @@ export function ServicePage({ params, namespace }: {
   if (services === null) return <CanvasInspectorPending />;
   const service = services.find((candidate) => candidate.key === params.serviceId);
   if (service === undefined) return <CanvasInspectorError noun="Service" />;
-  // Each Service keeps its own fields, so a staged edit on one never shows on another.
   const takenHosts = new Set(services.filter((other) => other.key !== service.key)
     .flatMap((other) => other.spec.ports.flatMap((port) => "hostname" in port ? [port.hostname] : [])));
   return <ServiceInspector key={`${service.key}:${JSON.stringify(service.edits)}`} params={params} namespace={namespace} service={service} takenHosts={takenHosts} />;
