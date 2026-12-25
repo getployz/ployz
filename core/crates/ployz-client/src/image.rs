@@ -28,6 +28,7 @@ pub use cleanup::prune_images;
 pub use cleanup::prune_targets;
 pub use holders::{ImageHints, ImageHolders};
 use peer::PeerSource;
+pub(crate) use pin::SERVER_TIMEOUT;
 pub use pin::{PinError, pin_image, pin_public};
 
 #[derive(Debug, Error)]
