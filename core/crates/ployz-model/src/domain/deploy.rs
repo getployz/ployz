@@ -2005,7 +2005,6 @@ pub enum DeployEvent {
     Progress {
         completed: u32,
         total: u32,
-        // Shared between snapshots, so one costs a pointer for each row that didn't change.
         rows: Vec<Arc<OperationRow>>,
         /// When the new copies were confirmed In and listed, or the last step of a
         /// plan with no switch succeeded. The runner records this independently of Outcome.
