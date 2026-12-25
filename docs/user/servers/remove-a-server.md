@@ -77,7 +77,8 @@ answer. For its volumes, see
 1. Open the server. While it shows as **Offline**, **Danger** offers **Forget server**.
 2. Click **Forget server**, type its name, then click **Forget** and verify with your passkey, as
    for a removal.
-3. Deploy, so its services start on your other servers.
+3. Run `ployz deploy` in a terminal to
+   [start its services elsewhere](../services/scaling.md#when-a-server-goes-down).
 
 When the server still shows as up but doesn't answer, forget it from the CLI:
 
@@ -85,9 +86,8 @@ When the server still shows as up but doesn't answer, forget it from the CLI:
 ployz server forget web-2
 ```
 
-It names each volume whose only copy is on the server, then asks. Since a forgotten server may still
-run its replicas, it says no copies were seen on your other servers rather than that a service runs
-none.
+It names each volume whose only copy is on the server, or, when the server doesn't answer, the
+services only it ran. Then it asks.
 
 When it's your only server, **Forget server** forgets it as in
 [Forget servers you deleted](#forget-servers-you-deleted). When none of several servers answers,

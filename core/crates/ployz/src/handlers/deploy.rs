@@ -2,6 +2,7 @@
 //! digests of the tags it runs, signed by this Device and rolled out under a Deploy lease
 //! on each Server it touches. `ployz deployment` is Cloud's record of Deployments.
 
+pub(super) mod lost;
 pub(super) mod run;
 
 use super::place::scoped;

@@ -28,6 +28,7 @@ use crate::deploy::lease::{Held, LeaseAsk, LeaseCalls, LeaseError, Leases};
 use crate::deploy::pipeline::{CensusTail, Rows, read_rows};
 use crate::deploy::{Approvals, Approved, DeployError, DeployPlan, RuleProofs, cleanup::fresh_run};
 use crate::image::{PinError, pin_public};
+use crate::lost::Copies;
 
 /// How long a Server keeps this run's lease without a renewal: past a re-plan's read of
 /// every Server and its registry lookups, which renew nothing.
@@ -210,10 +211,13 @@ pub struct Observed {
     replaced: BTreeMap<Namespace, BTreeSet<ServiceId>>,
     /// The entry's rows, read only when a Server didn't answer.
     rows: Option<ployz_core::RuntimeView>,
+    /// The copies kept of each Server's specs, read only when `rows` can't tell what a Server
+    /// that didn't answer ran.
+    kept: Option<Copies>,
 }
 
 impl Observed {
-    fn of(
+    pub(crate) fn of(
         machines: Vec<MachineObservation>,
         live: LiveServices<RpcError>,
         rows: Option<ployz_core::RuntimeView>,
@@ -260,15 +264,49 @@ impl Observed {
             beside,
             replaced,
             rows,
+            kept: None,
         }
     }
 
-    /// What the Servers that didn't answer last ran, or `None` when the entry can't tell.
-    fn last_ran(&self, namespace: &Namespace) -> Option<LastRan> {
-        let silent = (self.failures.iter().map(|failure| failure.machine_id))
+    /// The Servers that didn't answer.
+    pub(crate) fn silent(&self) -> BTreeSet<MachineId> {
+        (self.failures.iter().map(|failure| failure.machine_id))
             .chain(self.omitted.iter().copied())
-            .collect();
-        LastRan::read(self.rows.as_ref()?, &silent, namespace)
+            .collect()
+    }
+
+    /// Those of them whose last Services the entry's rows don't tell, as after it restarted.
+    fn unvouched(&self) -> BTreeSet<MachineId> {
+        let mut silent = self.silent();
+        if let Some(rows) = &self.rows {
+            let vouched = rows.vouched();
+            silent.retain(|machine| !vouched.contains(machine));
+        }
+        silent
+    }
+
+    /// What the Servers that didn't answer last ran, or `None` when no Server that did can
+    /// tell.
+    fn last_ran(&self, namespace: &Namespace) -> Option<LastRan> {
+        let unvouched = self.unvouched();
+        let kept = match unvouched.is_empty() {
+            true => Vec::new(),
+            false => self.kept.as_ref()?.of(&unvouched)?,
+        };
+        let vouched = &self.silent() - &unvouched;
+        let seen = match &self.rows {
+            Some(rows) => LastRan::read(rows, &vouched, namespace)?,
+            None => LastRan::default(),
+        };
+        Some(seen.and_kept(namespace, kept))
+    }
+
+    /// Whether a Server that answered has a copy of Service `id`, a stopped one too, or runs
+    /// another as `name`.
+    pub(crate) fn holds(&self, namespace: &Namespace, id: ServiceId, name: &ServiceName) -> bool {
+        (self.copies.get(namespace).into_iter().flatten())
+            .map(|copy| &copy.resolved_spec)
+            .any(|spec| spec.service_id == id || spec.name == *name)
     }
 
     /// The Services of `namespace` that still run a replaced copy beside the newest version.
@@ -329,7 +367,11 @@ pub async fn read_live(client: &mut Client) -> Result<Observed, RpcError> {
             Rows::Unsupported | Rows::Unread(_) => None,
         },
     };
-    Ok(Observed::of(machines, live, rows))
+    let mut observed = Observed::of(machines, live, rows);
+    if !observed.unvouched().is_empty() {
+        observed.kept = Some(Copies::read(client, &observed).await);
+    }
+    Ok(observed)
 }
 
 /// The part of `staged` the Servers already run, whoever deployed it: what its staging can
@@ -618,9 +660,19 @@ fn planned(plan: DeployPlan, census: CensusTail) -> Planned<(DeployPlan, CensusT
     }
 }
 
-/// Deploy `patch`, signing each changed Service's version with `signer`, and remove the
-/// replaced copies of the Services in `tidied`. `None` when its plan changes nothing on any
-/// Server, as when an earlier run of it already finished.
+/// What a Patch's Deploy does beside the Patch.
+#[derive(Clone, Debug, Default)]
+pub struct Beside {
+    pub first_copies: FirstCopies,
+    /// The Services whose replaced copies it removes.
+    pub tidied: BTreeSet<ServiceId>,
+    /// The Services it starts again, each as it last ran. A person agreed to each one.
+    pub returning: Vec<ResolvedServiceSpec>,
+}
+
+/// Deploy `patch`, signing each changed Service's version with `signer`, and do what `beside`
+/// asks. `None` when its plan changes nothing on any Server, as when an earlier run of it
+/// already finished.
 ///
 /// # Errors
 /// [`PatchDeployError::Conflicts`] before anything changes when the Patch no longer lands,
@@ -631,27 +683,17 @@ pub async fn deploy(
     signer: &Signer,
     cancellation: &CancellationToken,
     progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
-    first_copies: &FirstCopies,
-    tidied: &BTreeSet<ServiceId>,
+    beside: &Beside,
 ) -> Result<Option<Deployed>, PatchDeployError> {
     let mut live = Live {
         client,
         machines: Vec::new(),
         unread: Unread::default(),
     };
-    run(
-        &mut live,
-        patch,
-        signer,
-        cancellation,
-        progress,
-        first_copies,
-        tidied,
-    )
-    .await
+    run(&mut live, patch, signer, cancellation, progress, beside).await
 }
 
-/// What deploying `patch` and tidying `tidied` would do, without taking a lease or changing
+/// What deploying `patch` and `beside` would do, without taking a lease or changing
 /// a Server: the overlay, and the plan's preview when it changes anything.
 ///
 /// # Errors
@@ -659,21 +701,14 @@ pub async fn deploy(
 pub async fn preview(
     client: &mut Client,
     patch: &Patch,
-    tidied: &BTreeSet<ServiceId>,
+    beside: &Beside,
 ) -> Result<(Overlay, Option<ployz_core::DeployPreview>), PatchDeployError> {
     let mut live = Live {
         client,
         machines: Vec::new(),
         unread: Unread::default(),
     };
-    let planned = plan(
-        &mut live,
-        patch,
-        &FirstCopies::new(),
-        tidied,
-        placement_seed(),
-    )
-    .await?;
+    let planned = plan(&mut live, patch, beside, placement_seed()).await?;
     Ok(match planned {
         Some((overlay, planned)) => (overlay, Some(planned.plan.0.preview().clone())),
         None => (Overlay::default(), None),
@@ -690,10 +725,10 @@ pub(crate) async fn run<F: Fleet>(
     signer: &Signer,
     cancellation: &CancellationToken,
     progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
-    first_copies: &FirstCopies,
-    tidied: &BTreeSet<ServiceId>,
+    beside: &Beside,
 ) -> Result<Option<Deployed>, PatchDeployError> {
     let namespace = patch.namespace();
+    let first_copies = &beside.first_copies;
     let cluster = fleet.cluster().await?;
     let run = fresh_run();
     let ask = LeaseAsk {
@@ -707,8 +742,7 @@ pub(crate) async fn run<F: Fleet>(
     let mut replans = 0;
     let run_seed = placement_seed();
     let (overlay, planned) = loop {
-        let (overlay, mut planned) = match plan(fleet, patch, first_copies, tidied, run_seed).await
-        {
+        let (overlay, mut planned) = match plan(fleet, patch, beside, run_seed).await {
             Ok(Some(planned)) => planned,
             Ok(None) => {
                 release(fleet, leases).await;
@@ -787,15 +821,16 @@ fn placement_seed() -> u64 {
 async fn plan<F: Fleet>(
     fleet: &mut F,
     patch: &Patch,
-    first_copies: &FirstCopies,
-    tidied: &BTreeSet<ServiceId>,
+    beside: &Beside,
     placement_seed: u64,
 ) -> Result<Option<(Overlay, Planned<F::Plan>)>, PatchDeployError> {
     let namespace = patch.namespace();
     let base = fleet
         .read(namespace)
         .await
-        .map_err(PatchDeployError::Read)?;
+        .map_err(PatchDeployError::Read)?
+        .returning(&beside.returning);
+    let first_copies = &beside.first_copies;
     let mut overlay = overlay(patch, &base);
     if !overlay.conflicts.is_empty() {
         return Err(PatchDeployError::Conflicts(overlay.conflicts));
@@ -827,7 +862,7 @@ async fn plan<F: Fleet>(
         placement_seed,
         ..PlanOptions::default()
     };
-    let intent = match overlay.intent(&base, tidied, namespace.clone(), options) {
+    let intent = match overlay.intent(&base, &beside.tidied, namespace.clone(), options) {
         Ok(Some(intent)) => intent.with_first_copies(first_copies.clone()),
         Ok(None) => return Ok(None),
         Err(conflicts) => return Err(PatchDeployError::Conflicts(conflicts.to_vec())),

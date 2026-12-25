@@ -2,9 +2,10 @@
 //! `ployz deploy`.
 
 use clap::{ArgMatches, Command};
+use ployz_client::lost::Lost;
 use ployz_core::{
-    DockerVolumeName, Hint, ProvisionedVolumeMaximumBytes, RequestedServiceSpec, ServiceName,
-    VolumeBirth,
+    DockerVolumeName, Hint, ProvisionedVolumeMaximumBytes, RequestedServiceSpec, RpcError,
+    ServiceName, VolumeBirth,
 };
 use serde_json::{Value, json};
 
@@ -224,8 +225,11 @@ pub(crate) fn remove(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
         .cloned()
         .unwrap_or_default();
     runtime()?.block_on(async {
-        let authoring = Authoring::open(root).await?;
+        let authoring = Authoring::open_with_lost(root).await?;
         let base = authoring.base();
+        if let Some(lost) = authoring.lost_named(&typed).cloned() {
+            return let_go(&authoring, &lost, out).await;
+        }
         let mut removed = None;
         authoring
             .staging
@@ -254,4 +258,68 @@ pub(crate) fn remove(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
             sentence,
         )?)
     })
+}
+
+/// Remove a Service only a Server that is gone ran, by dropping the copies the others keep of
+/// it. It happens now, not with the next deploy: no Server that answers has a copy to stop. The
+/// Server that ran it has the Service itself, not a copy.
+async fn let_go(authoring: &Authoring, lost: &Lost, out: Answer) -> Result<Done, Error> {
+    let Lost {
+        namespace,
+        service,
+        server,
+        ..
+    } = lost;
+    crate::ui::warn(format!(
+        "{} Removing it deletes the settings and secrets your other Servers keep of it, for good.",
+        super::super::deploy::lost::only_ran(&[lost]).join(" ")
+    ));
+    crate::ui::confirm(
+        &format!("Remove {service} from {namespace}?"),
+        |unasked| {
+            Error::from(RpcError::approval_required(format!(
+                "Removing {service} needs a person's yes ({unasked}). Nothing was removed."
+            )))
+            .hint(Hint::Next(format!(
+                "ployz service rm {service} at a terminal"
+            )))
+        },
+        "Nothing was removed.",
+    )?;
+    let mut kept = ployz_client::lost::drop_copies(
+        &authoring.client,
+        &authoring.live,
+        namespace,
+        lost.service_id,
+    )
+    .await;
+    kept.remove(&lost.server_id);
+    if (authoring.staged().await?.services()).contains_key(&lost.service_id) {
+        (authoring.staging)
+            .update(namespace, |patch| {
+                patch.unstage(&lost.service_id);
+                Ok::<_, Error>(())
+            })
+            .await?;
+    }
+    let kept: Vec<_> = kept.into_values().collect();
+    let answer = json!({
+        "namespace": namespace, "service": service, "service_id": lost.service_id,
+        "removed": true, "kept_on": kept,
+    });
+    if !lost.server_left {
+        crate::ui::note(format!(
+            "If {server} comes back, it still runs {service}: remove it again then."
+        ));
+    }
+    let said = format!("Removed {service} from {namespace}.");
+    if kept.is_empty() {
+        return Ok(out.done(&answer, said)?);
+    }
+    crate::ui::stream(said);
+    crate::ui::warn(format!(
+        "{} may still keep a copy of {service}. If ployz deploy lists it again, remove it again.",
+        super::super::joined(&kept)
+    ));
+    Err(out.failed_after(answer, Error::partial()))
 }

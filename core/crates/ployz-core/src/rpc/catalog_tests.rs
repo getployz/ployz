@@ -511,6 +511,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
+        "DropPeerSpecs",
+        "drop_peer_specs",
+        "ployz.service.peer-specs.drop.v1",
+        "Container",
+        "Full",
+        "Unary",
+    ),
+    (
         "ListRules",
         "list_rules",
         "ployz.rule.list.v1",

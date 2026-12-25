@@ -678,3 +678,44 @@ fn a_change_that_adds_a_copy_on_a_size_limited_volume_is_refused() {
     patch.put_new(mounting("provisioned", false, 2));
     assert_eq!(kinds(&overlay(&patch, &base(&[]))), refused);
 }
+
+/// What a person agreed to start again once its Server was gone.
+#[test]
+fn a_returning_service_keeps_its_id_and_starts_once() {
+    let lost = running(id('a'), &web());
+    let away = Base::of(&[], false);
+    let back = |base: &Base, patch: &Patch| overlay(patch, &base.clone().returning([&lost]));
+
+    let started = back(&away, &bump());
+    assert_eq!(kinds(&started), Vec::<&ConflictKind>::new());
+    let target = only(&started);
+    assert_eq!(target.service_id, Some(id('a')));
+    assert_eq!(target.spec.container.image, "nginx:1.29-alpine");
+    let environment = &target.spec.container.environment;
+    assert_eq!(environment.get("SECRET"), Some(&sealed(9)));
+    let intent = started
+        .intent(
+            &away.clone().returning([&lost]),
+            &BTreeSet::new(),
+            namespace(),
+            PlanOptions::default(),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        intent.options.returning,
+        BTreeMap::from([(name("web"), id('a'))])
+    );
+
+    let nothing = Patch::empty(namespace());
+    assert!(
+        overlay(&nothing, &away).is_noop(),
+        "nobody said yes to it, so nothing starts"
+    );
+    assert!(
+        back(&base(std::slice::from_ref(&lost)), &nothing).is_noop(),
+        "it runs by now"
+    );
+    let namesake = back(&base(&[running(id('b'), &web())]), &nothing);
+    assert_eq!(kinds(&namesake), [&ConflictKind::Taken]);
+}

@@ -19,7 +19,8 @@ use self::secrets::Services;
 use super::{Base, Edit, Patch, ServiceChange};
 use crate::printable::escaped;
 use crate::{
-    EnvPart, EnvValue, PortPublication, RequestedServiceSpec, SealedValue, ServiceMode, ServiceName,
+    EnvPart, EnvValue, PortPublication, RequestedServiceSpec, SealedValue, ServiceId, ServiceMode,
+    ServiceName,
 };
 
 /// Renders a variable's value as a person reads it.
@@ -112,6 +113,35 @@ pub enum SignedLine {
         unanswered: bool,
         keys: Vec<String>,
     },
+}
+
+impl SignedLine {
+    /// The line with a Service it calls new, but that starts again under its own ID in `ids`,
+    /// named as that one.
+    #[must_use]
+    pub fn returning(mut self, ids: &BTreeMap<String, ServiceId>) -> Self {
+        let (Self::Field { service, .. }
+        | Self::Removed { service }
+        | Self::Opens { service, .. }
+        | Self::Reads { service, .. }
+        | Self::Foreign { service, .. }
+        | Self::Shares { service, .. }
+        | Self::Unlisted { service, .. }
+        | Self::Saved { service, .. }) = &mut self;
+        if let LineService::New { name } = service
+            && let Some(id) = ids.get(name)
+        {
+            *service = LineService::Running {
+                name: name.clone(),
+                id: short(*id),
+            };
+        }
+        self
+    }
+}
+
+fn short(id: ServiceId) -> String {
+    id.as_str().get(..12).unwrap_or(id.as_str()).to_owned()
 }
 
 impl fmt::Display for SignedLine {
@@ -234,7 +264,7 @@ pub fn signed_lines(patch: &Patch, base: &Base, sealed_here: &BTreeSet<String>) 
     let services = Services::of(patch, base);
     let mut lines = Vec::new();
     for (id, change) in patch.services() {
-        let short = id.as_str().get(..12).unwrap_or(id.as_str()).to_owned();
+        let short = short(*id);
         let service = (base.services())
             .find(|(running, ..)| running == id)
             .map_or_else(

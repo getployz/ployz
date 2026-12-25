@@ -141,13 +141,13 @@ async fn copy(
             },
         });
     }
-    if gone.is_empty() && copied.is_empty() {
+    if gone.is_empty() && copied.is_empty() && specs.peer_specs_whole(owner.id).await? == complete {
         return Ok(complete);
     }
     if !machine.record().accepts_machine(owner) {
         return Ok(false);
     }
-    specs.update_peer_specs(owner.id, gone, copied).await?;
+    (specs.update_peer_specs(owner.id, gone, copied, complete)).await?;
     Ok(complete)
 }
 
@@ -293,9 +293,14 @@ mod tests {
         }
 
         async fn kept(&self) -> Vec<ResolvedServiceSpec> {
-            let kept = self.specs().await.peer_specs().await.unwrap();
+            let kept = self.specs().await.peer_specs().await.unwrap().specs;
             assert!(kept.iter().all(|kept| kept.machine_id == self.owner.id));
             kept.into_iter().map(|kept| kept.spec).collect()
+        }
+
+        async fn whole(&self) -> bool {
+            let whole = self.specs().await.peer_specs().await.unwrap().whole;
+            whole == [self.owner.id]
         }
 
         async fn tokens(&self) -> Vec<EnvValue> {
@@ -370,6 +375,33 @@ mod tests {
         assert_eq!(lab.kept().await, kept, "forgotten");
     }
 
+    /// Once a person lets go of a Service, no copy brings it back.
+    #[tokio::test]
+    async fn a_dropped_service_leaves_no_copy_and_the_others_stay() {
+        let mut lab = Lab::new();
+        let [gone, stays] =
+            [('a', 'b'), ('c', 'd')].map(|(id, of)| lab.row(id, of, sealed(), json!({})));
+        lab.runs(vec![gone.clone(), stays.clone()]);
+        lab.pass().await;
+        let specs = lab.specs().await;
+        let elsewhere = ServiceKey::new("shop".parse().unwrap(), gone.resolved_spec.service_id);
+        assert_eq!(specs.drop_peer_specs(elsewhere).await.unwrap(), 0);
+        assert_eq!(specs.drop_peer_specs(key(&gone)).await.unwrap(), 1);
+        assert_eq!(specs.drop_peer_specs(key(&gone)).await.unwrap(), 0);
+        assert_eq!(lab.kept().await, std::slice::from_ref(&stays.resolved_spec));
+    }
+
+    /// A Server that ran nothing is known to have run nothing.
+    #[tokio::test]
+    async fn an_empty_server_is_whole_after_a_restart() {
+        let mut lab = Lab::new();
+        assert!(!lab.whole().await);
+        lab.runs(vec![]);
+        lab.pass().await;
+        lab.restart();
+        assert!(lab.whole().await);
+    }
+
     #[tokio::test]
     async fn only_a_complete_scan_drops_a_removed_service() {
         let mut lab = Lab::new();
@@ -404,10 +436,12 @@ mod tests {
         let [first, second, changed] =
             [first, second, changed].map(|row| token(&row.resolved_spec));
         assert_eq!(lab.tokens().await, [first.clone(), second]);
+        assert!(!lab.whole().await);
 
         lab.docker.lock().unwrap().unread.clear();
         lab.pass().await;
         assert_eq!(lab.tokens().await, [first, changed]);
+        assert!(lab.whole().await);
         let asked = lab.asked();
         lab.pass().await;
         assert_eq!(lab.asked(), asked, "nothing changed");

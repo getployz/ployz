@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use crate::cloud;
 use clap::ArgMatches;
 use ployz_core::{
@@ -13,11 +15,13 @@ use crate::cloud::login::CredentialStore;
 use crate::cluster::{CloudHold, DeadConfirmed, Reply, refuse_last_managed};
 use crate::connect::Client;
 use crate::drain::{movable_services_on, replicated_services_on};
+use crate::handlers::deploy::lost::{deploy_command, listed};
 use crate::handlers::{
     Error,
     data_loss::{VolumeLabels, refusal_from_rpc, volume_label},
     leaf_matches,
 };
+use ployz_client::lost::{Held, Lost};
 use ployz_core::{DataLoss, EnvironmentValues};
 use serde_json::json;
 
@@ -127,6 +131,8 @@ struct Surveyed {
     observed: ployz_core::ObservedDataLoss,
     movable: Vec<QualifiedService>,
     short: LeftShort,
+    /// What only a Server that didn't answer ran, by the copies the others keep.
+    lost: Vec<Lost>,
 }
 
 /// The Data Loss the operator accepted, and what they call each Volume of it.
@@ -251,6 +257,15 @@ async fn survey(client: &mut Client, chosen: &Chosen) -> Result<Surveyed, Error>
     let live = client
         .live_services_from(machines, EnvironmentValues::Redacted)
         .await?;
+    let lost = match chosen.dead() {
+        true => {
+            let live = ployz_client::patch::read_live(client).await?;
+            let mut lost = ployz_client::lost::read(client, &live).await;
+            lost.retain(|lost| lost.server_id == selected.id);
+            lost
+        }
+        false => Vec::new(),
+    };
     let last = chosen.last();
     let movable = if last {
         Vec::new()
@@ -262,6 +277,7 @@ async fn survey(client: &mut Client, chosen: &Chosen) -> Result<Surveyed, Error>
         observed,
         movable,
         short,
+        lost,
     })
 }
 
@@ -305,6 +321,7 @@ fn confirm(
                 selected.name,
                 crate::connect::target_read_timeout().as_secs()
             ));
+            lines.extend(gives_up(&surveyed.lost));
         } else {
             lines.push(super::super::data_loss::loss(
                 observed,
@@ -411,7 +428,14 @@ fn report(
     for warning in short.warnings() {
         crate::ui::warn(warning);
     }
-    if !short.no_copies.is_empty() {
+    let environments: BTreeSet<String> = (surveyed.lost.iter())
+        .filter(|lost| lost.held.is_none())
+        .map(deploy_command)
+        .collect();
+    for deploy in &environments {
+        crate::ui::hint(&Hint::Next(deploy.clone()));
+    }
+    if !short.no_copies.is_empty() && environments.is_empty() {
         crate::ui::hint(&Hint::Next("ployz deploy".to_owned()));
     }
 
@@ -421,6 +445,7 @@ fn report(
         "data_loss": observed.data_loss,
         "under_replicated": short.under_replicated,
         "no_copies": short.no_copies,
+        "lost": surveyed.lost,
         "cloud_released": null,
         "cloud_kept": null,
         "still_running": still_running,
@@ -462,6 +487,27 @@ fn running_services(
         ),
         (!confirmed).then(|| Hint::Next(format!("ployz server drain {server}"))),
     ))
+}
+
+/// What forgetting a Server that didn't answer means for the Services only it ran: those a
+/// deploy can start on another Server, and those whose data goes with it.
+fn gives_up(lost: &[Lost]) -> Vec<String> {
+    let holds_data = |lost: &&Lost| matches!(lost.held, Some(Held::Data { .. }));
+    let (data, rest): (Vec<&Lost>, Vec<&Lost>) = lost.iter().partition(holds_data);
+    let mut lines = Vec::new();
+    if !rest.is_empty() {
+        lines.push(format!(
+            "Only it ran {}. ployz deploy asks before starting them on another Server.",
+            listed(&rest)
+        ));
+    }
+    if !data.is_empty() {
+        lines.push(format!(
+            "Only it ran {}, whose data is on it. Forgetting it gives up what isn't backed up.",
+            listed(&data)
+        ));
+    }
+    lines
 }
 
 #[derive(Default)]
