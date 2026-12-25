@@ -442,12 +442,14 @@ fn founder_holding_the_new_key() -> JoinDaemon {
     .with_recovery_rpcs()
 }
 
-/// A Start over line whose completion Cloud committed, but whose reply never came back.
+/// A Start over line whose completion Cloud committed, but whose reply was lost to a 502 on the
+/// way back. Unlike a dropped reply, the CLI doesn't retry it for a minute;
+/// `back_up_with_a_dropped_echo_retries_then_exits_without_a_code` covers that.
 async fn lost_after_commit(
     machine_addr: &std::net::SocketAddr,
     enroll: &EnrollListen,
 ) -> std::process::Output {
-    enroll.set_callback_reply(CallbackReply::Drop);
+    enroll.set_callback_reply(CallbackReply::Status(502));
     let output = found(
         machine_addr,
         &enroll.url,
