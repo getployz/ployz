@@ -173,8 +173,8 @@ impl<'snapshot> VolumePlan<'snapshot> {
         self.assignments.retain(|_, specs| !specs.is_empty());
     }
 
+    /// Record `spec` on `machine_id` when it mounts a Volume, all any reader looks at.
     fn assign(&mut self, machine_id: MachineId, spec: &RequestedServiceSpec) {
-        // Every reader of an assignment reads its mounted Volumes.
         if spec.volume_graph().mounted_volumes().next().is_none() {
             return;
         }
