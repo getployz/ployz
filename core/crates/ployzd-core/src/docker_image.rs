@@ -1,5 +1,7 @@
 //! Docker image preparation shared by workloads and managed services.
 
+use std::time::Duration;
+
 use bollard::{Docker, auth::DockerCredentials, errors::Error};
 use ployz_core::{PullPolicy, RegistryAuth};
 
@@ -267,9 +269,7 @@ mod flight {
         sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
     };
 
-    use bollard::{
-        Docker, auth::DockerCredentials, errors::Error, query_parameters::CreateImageOptionsBuilder,
-    };
+    use bollard::{Docker, errors::Error, query_parameters::CreateImageOptionsBuilder};
     use futures_util::TryStreamExt;
     use ployz_core::RegistryAuth;
     use tokio::sync::watch;
@@ -411,11 +411,7 @@ mod flight {
                         .build(),
                 ),
                 None,
-                auth.map(|auth| DockerCredentials {
-                    username: auth.username.clone(),
-                    password: Some(auth.password.clone()),
-                    ..Default::default()
-                }),
+                auth.map(super::credentials),
             )
             .try_for_each(move |event| {
                 if let (Some(id), Some(status)) = (&event.id, &event.status) {
@@ -431,7 +427,10 @@ mod flight {
         crate::trace::docker("pull", pull).await
     }
 
+    /// `error`, which can't be cloned, with Docker's advice to sign in on the Server replaced:
+    /// no pull reads a login saved there.
     pub(super) fn lossy_copy(error: &Error) -> Error {
+        let reworded = |said: &str| said.replace("'docker login'", "'ployz registry login'");
         if let Error::DockerResponseServerError {
             status_code,
             message,
@@ -439,11 +438,11 @@ mod flight {
         {
             return Error::DockerResponseServerError {
                 status_code: *status_code,
-                message: message.clone(),
+                message: reworded(message),
             };
         }
         let error = if let Error::DockerStreamError { error } = error {
-            error.clone()
+            reworded(error)
         } else {
             error.to_string()
         };
@@ -587,20 +586,9 @@ async fn pull_answered(
     digest: &ployz_core::ImageDigest,
     auth: Option<&RegistryAuth>,
 ) -> Result<ployz_core::ImageDigest, RegistryPull> {
-    let credentials = || {
-        auth.map(|auth| DockerCredentials {
-            username: auth.username.clone(),
-            password: Some(auth.password.clone()),
-            ..Default::default()
-        })
-    };
-    let answered = docker
-        .inspect_registry_image(reference, credentials())
+    let answered = registry_digest(docker, reference, auth)
         .await
-        .map_err(RegistryPull::Inspect)?
-        .descriptor
-        .digest
-        .unwrap_or_default();
+        .map_err(RegistryPull::Inspect)?;
     if answered != digest.as_str() {
         return Err(RegistryPull::OtherDigest { answered });
     }
@@ -624,6 +612,59 @@ async fn pull_answered(
         .id
         .and_then(|id| ployz_core::ImageDigest::parse(id).ok())
         .ok_or(RegistryPull::Moved)
+}
+
+fn credentials(auth: &RegistryAuth) -> DockerCredentials {
+    DockerCredentials {
+        username: auth.username.clone(),
+        password: Some(auth.password.clone()),
+        ..Default::default()
+    }
+}
+
+/// The digest the registry serves `reference` under, as it answered Docker, or nothing.
+async fn registry_digest(
+    docker: &Docker,
+    reference: &str,
+    auth: Option<&RegistryAuth>,
+) -> Result<String, Error> {
+    let answered = docker
+        .inspect_registry_image(reference, auth.map(credentials))
+        .await?;
+    Ok(answered.descriptor.digest.unwrap_or_default())
+}
+
+/// How long a tag's lookup may take.
+pub(crate) const RESOLVE_WAIT: Duration = Duration::from_secs(10);
+
+/// The digest `image`, a tag, has on its registry now, asked with `login` alone, or
+/// `None` within `wait`, with the cause in this Server's log.
+pub(crate) async fn resolve(
+    docker: &Docker,
+    sealing: &crate::sealed_env::SealingKeyStore,
+    image: &str,
+    login: &ployz_core::SealedLogin,
+    wait: Duration,
+) -> Option<ployz_core::ImageDigest> {
+    let asked = async {
+        let auth = open_login(docker, sealing, image, login).await?;
+        registry_digest(docker, &tagged(image), Some(&auth))
+            .await
+            .map_err(crate::docker::Error::ImagePull)
+    };
+    match tokio::time::timeout(wait, asked).await {
+        Ok(Ok(answered)) => {
+            if let Ok(digest) = ployz_core::ImageDigest::parse(answered) {
+                return Some(digest);
+            }
+            tracing::warn!(image, "the registry gave no digest for the tag");
+        }
+        Ok(Err(error)) => {
+            tracing::warn!(image, error = %ployz_core::error_chain::inline(&error), "could not look up the tag with the saved registry login");
+        }
+        Err(_) => tracing::warn!(image, "the registry didn't answer the tag's lookup in time"),
+    }
+    None
 }
 
 /// Why this Machine does not pull an image with a sealed registry login.
@@ -1134,6 +1175,71 @@ mod tests {
                 .unwrap(),
             auth
         );
+        server.abort();
+    }
+
+    // Catches a tag asked for without its login, a registry's own words taken for a digest,
+    // and a silent registry holding up a Deploy.
+    #[tokio::test]
+    async fn a_tag_resolves_with_the_kept_login_or_not_at_all() {
+        const FOUND: &str =
+            "sha256:1111111111111111111111111111111111111111111111111111111111111111";
+        let app = Router::new().fallback(
+            move |uri: axum::http::Uri, headers: axum::http::HeaderMap| async move {
+                if uri.path().ends_with("/info") {
+                    return (StatusCode::OK, "{}".to_owned());
+                }
+                assert!(uri.path().contains("/distribution/"), "{uri}");
+                assert!(headers.contains_key("x-registry-auth"), "{uri}");
+                let digest = |digest: &str| {
+                    let answer = serde_json::json!({
+                        "Descriptor": { "digest": digest, "size": 1 }, "Platforms": [],
+                    });
+                    (StatusCode::OK, answer.to_string())
+                };
+                if uri.path().contains("web:1.4") || uri.path().contains("bare:latest") {
+                    digest(FOUND)
+                } else if uri.path().contains("odd") {
+                    digest("10.0.0.5 said hello")
+                } else if uri.path().contains("silent") {
+                    std::future::pending().await
+                } else {
+                    let said = serde_json::json!({ "message": "dial tcp 10.0.0.5:443: refused" });
+                    (StatusCode::INTERNAL_SERVER_ERROR, said.to_string())
+                }
+            },
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let docker = Docker::connect_with_http(
+            &format!("http://{address}"),
+            60,
+            bollard::API_DEFAULT_VERSION,
+        )
+        .unwrap();
+        let cluster = crate::sealed_env::test_support::Cluster::new();
+        let store = cluster.store();
+        let auth = RegistryAuth {
+            username: Some("octocat".into()),
+            password: "token".into(),
+        };
+        let login = cluster.seal_login("ghcr.io", &auth);
+        for image in ["ghcr.io/acme/web:1.4", "ghcr.io/acme/bare"] {
+            let found = resolve(&docker, &store, image, &login, RESOLVE_WAIT).await;
+            assert_eq!(found.unwrap().as_str(), FOUND, "{image}");
+        }
+        let wait = Duration::from_millis(300);
+        for image in [
+            "ghcr.io/acme/refused:1",
+            "ghcr.io/acme/odd:1",
+            "ghcr.io/acme/silent:1",
+            // The login is another registry's, so nothing is asked.
+            "evil.example/acme/web:1.4",
+        ] {
+            let found = resolve(&docker, &store, image, &login, wait).await;
+            assert_eq!(found, None, "{image}");
+        }
         server.abort();
     }
 

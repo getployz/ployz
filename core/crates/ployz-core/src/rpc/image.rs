@@ -155,6 +155,24 @@ pub struct PullImageRequest {
     pub registry_login: Option<crate::SealedLogin>,
 }
 
+/// Ask which image a tag names now, with the login the Cluster keeps for its registry.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ResolveImageRequest {
+    /// A tag, with no digest.
+    pub image: String,
+}
+
+/// What a tag names.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageResolved {
+    Digest(crate::ImageDigest),
+    /// The Cluster keeps no login for the image's registry, so nobody asked it.
+    NoLogin,
+    /// The login gave no digest. The Server's log says why.
+    Unread,
+}
+
 /// Successful `PullImage` and `PullImageFromMachine` payload.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ImagePulled {

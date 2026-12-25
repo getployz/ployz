@@ -27,8 +27,8 @@ Write the image the way `docker pull` takes it. Without a tag, Ployz uses `lates
 | Any other registry | `quay.io/acme/web:1.4.0`, `registry.gitlab.com/acme/web:1.4.0` |
 | A pinned digest | `ghcr.io/acme/web@sha256:…` |
 
-Your servers run each image by digest. For a tag on a public registry, such as `nginx:1.27`, a
-deploy asks the registry for the tag's digest and pins it, and the review shows it.
+Your servers run each image by digest. For a tag, such as `nginx:1.27`, a deploy asks the registry
+for its digest and pins it, and the review shows it.
 
 **Mixed servers.** If your servers mix x86 and ARM, the image needs both a `linux/amd64` and a
 `linux/arm64` variant.
@@ -68,8 +68,8 @@ servers you add later:
 ployz registry login ghcr.io --username octo
 ```
 
-Then name the image by digest, like `ghcr.io/acme/web@sha256:…`. A deploy can't look up a private
-tag yet.
+Then `ployz deploy` and `ployz update` take a private tag, like `ghcr.io/acme/web:1.4`. In the
+dashboard, name it by digest for now.
 
 The token is sealed on your computer, so Ployz Cloud can't read it. Run the command again to
 replace it. `ployz registry logout ghcr.io` stops using it; running services stay up. Servers keep

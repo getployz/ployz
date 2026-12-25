@@ -1389,6 +1389,19 @@ impl MachineRpc for MachineService {
             Err(error) => local_error(error),
         }
     }
+
+    async fn resolve_image(&self, request: Request<OpaquePayload>) -> Answer {
+        let image = expect::<op::ResolveImage>(request)?.image;
+        if let Err(error) = self.participating() {
+            return local_error(error);
+        }
+        if image.contains('@') || !ployz_core::is_image_reference(&image) {
+            return respond(RpcError::invalid_argument(
+                "Name the image by its tag, like ghcr.io/acme/web:1.4.",
+            ));
+        }
+        finish(self.local.resolve_image(&image).await)
+    }
 }
 
 impl MachineService {
@@ -1885,11 +1898,10 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             "capability": ployz_core::SET_CLUSTER_DOORS_CAPABILITY,
             "next": "upgrade ployz where the join runs, then rerun it",
         }))),
-        LocalMachineError::JoinerCannotReadLogins { ref joiner } => Ok(RpcError::unsupported(
+        LocalMachineError::JoinerCannotReadLogins { .. } => Ok(RpcError::unsupported(
             error.to_string(),
         )
         .with_details(serde_json::json!({
-            "target": joiner.to_string(),
             "capability": ployz_core::SET_REGISTRY_LOGIN_CAPABILITY,
             "next": "upgrade Ployz on the joining Server and where the join runs, then rerun it",
         }))),

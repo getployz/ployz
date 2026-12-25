@@ -664,15 +664,16 @@ fn pull_failed(cause: &str) -> Failure {
 }
 
 #[test]
-fn a_registry_that_denies_the_pull_names_the_image_as_missing_or_private() {
+fn a_registry_that_denies_the_pull_says_how_to_save_a_login() {
     for cause in [
         "Docker responded with status code 500: error from registry: denied; denied",
         "Docker responded with status code 500: Head \"https://registry.example.com/v2/app/manifests/1\": unauthorized: authentication required",
+        "Docker responded with status code 404: pull access denied for ghcr.io/example/private, repository does not exist or may require 'docker login'",
     ] {
         let failure = pull_failed(cause);
         assert_eq!(
             failure.reason,
-            "Image ghcr.io/example/private:1 not found, or its registry needs credentials",
+            "Image ghcr.io/example/private:1 not found, or its registry needs a working login. Save one with ployz registry login ghcr.io --username NAME",
             "{cause}"
         );
         assert_eq!(failure.cause, [cause]);

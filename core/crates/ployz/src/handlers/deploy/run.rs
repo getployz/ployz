@@ -539,7 +539,7 @@ async fn shipped(
         .collect();
     // One registry round trip each, so they go at once.
     let pinned = futures_util::future::join_all(
-        (refreshing.iter()).map(|(.., tag)| ployz_client::pin_public(tag)),
+        (refreshing.iter()).map(|(.., tag)| ployz_client::pin_image(&authoring.client, tag)),
     )
     .await;
     for ((id, name, running, tag), pinned) in refreshing.into_iter().zip(pinned) {

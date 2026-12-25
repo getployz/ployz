@@ -28,7 +28,7 @@ pub use cleanup::prune_images;
 pub use cleanup::prune_targets;
 pub use holders::{ImageHints, ImageHolders};
 use peer::PeerSource;
-pub use pin::{PinError, pin_public};
+pub use pin::{PinError, pin_image, pin_public};
 
 #[derive(Debug, Error)]
 pub enum PushError {

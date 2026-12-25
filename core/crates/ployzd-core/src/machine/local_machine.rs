@@ -400,8 +400,12 @@ pub enum Error {
         capability = ployz_core::SET_CLUSTER_DOORS_CAPABILITY
     )]
     JoinerCannotFollowDoors { joiner: MachineName },
-    /// The Cluster has saved a registry login, which this joiner's daemon can't read.
-    #[error("Server {joiner} needs a newer Ployz. It can't read this Cluster's registry logins.")]
+    /// The Cluster has saved a registry login, and nobody claimed this joiner reads one: its
+    /// daemon can't, or the CLI running the join is too old to say. The refusal's details name no
+    /// `target`, since an older CLI would then blame that Server in its own words.
+    #[error(
+        "This Cluster has registry logins, and Ployz on {joiner} or where the join runs is too old to read them."
+    )]
     JoinerCannotReadLogins { joiner: MachineName },
     #[error(
         "{} can't read a registry login until upgraded. Nothing was saved.",
