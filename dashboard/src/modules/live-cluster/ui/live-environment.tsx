@@ -1,20 +1,15 @@
-import { type ReactNode, useCallback, useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { CanvasInspectorOverlay } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorOverlay";
-import { Skeleton } from "#/components/ui/skeleton";
 import { toErrorMessage } from "#/lib/error-message";
 import { canvasServices } from "../environment-model";
-import { useFleet, useLiveNamespace, useStaging } from "../live-cluster-provider";
+import { useLiveNamespace, useServerName } from "../live-cluster-provider";
+import { useStaging } from "../use-staging";
 import { AddFromGithub } from "./add-from-github";
 import { AddService } from "./add-service";
 import { AddTemplate } from "./add-template";
+import { CanvasPending } from "./canvas-pending";
 import { DeployBar } from "./deploy-bar";
 import { EnvironmentCanvas } from "./environment-canvas";
-
-/** A Server's name as the Servers list it, by its Machine ID. */
-export function useServerName() {
-  const fleet = useFleet();
-  return useCallback((id: string) => fleet?.servers.find((server) => server.id === id)?.name ?? id.slice(0, 12), [fleet]);
-}
 
 /** Each Service the canvas draws: read from the Servers, with what is staged on it. `null` until the first read. */
 export function useEnvironmentServices(namespace: string) {
@@ -32,9 +27,7 @@ export function LiveEnvironment({ namespace, children }: { namespace: string; ch
   if (live.isError) {
     return <p role="alert" className="p-6 text-sm text-destructive">{toErrorMessage(live.error, "Your servers couldn't be read.")}</p>;
   }
-  if (live.data === undefined || services === null) {
-    return <div className="flex h-full items-center justify-center"><Skeleton className="h-24 w-64" /></div>;
-  }
+  if (live.data === undefined || services === null) return <CanvasPending />;
   return (
     <CanvasInspectorOverlay canvas={
       <div className="canvas-graph">

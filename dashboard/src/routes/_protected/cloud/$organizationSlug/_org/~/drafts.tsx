@@ -1,9 +1,9 @@
 import { Suspense } from "react";
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, lazyRouteComponent } from "@tanstack/react-router";
 import { ArchiveIcon, FilePenIcon, InboxIcon } from "lucide-react";
 import { toast } from "sonner";
-import { prefetchRemote } from "#/collections/route-data";
+import { prefetchRemote, requireUi } from "#/collections/route-data";
 import { CopyButton } from "#/components/copy-button";
 import { DashboardPage } from "#/components/dashboard-page";
 import { RelativeTime } from "#/components/relative-time";
@@ -11,22 +11,20 @@ import { RouteErrorAlert } from "#/components/route-error-alert";
 import { SettingsEmpty, SettingsList, SettingsListItem } from "#/components/settings/settings-list";
 import { SettingsSection } from "#/components/settings/settings-section";
 import { Button } from "#/components/ui/button";
-import { buttonVariants } from "#/components/ui/button-variants";
-import { placeOf } from "@ployz/sdk/config";
-import { Link } from "@tanstack/react-router";
-import { getDashboardDestination } from "#/components/shell/dashboard-navigation-model";
 import { Skeleton } from "#/components/ui/skeleton";
 import type { DraftAuthor } from "#/modules/drafts/tables";
 import { dropDraftProposalServerFn, importDraftsServerFn, takeDraftProposalServerFn } from "#/modules/drafts/drafts.functions";
 import { draftsInbox, draftsInboxKey } from "#/modules/drafts/drafts.queries";
-import { PatchChange } from "#/modules/drafts/patch-change";
-import { summarizePatch } from "#/modules/drafts/patch-summary";
-import type { StagedSources } from "#/modules/drafts/staged-source";
 import { useRoleGate } from "#/modules/organization/members.queries";
+
+/** Apart from the page, which the router loads before it hydrates: these need the SDK's WASM. */
+const draftChanges = () => import("#/modules/drafts/draft-changes");
+const Changes = lazyRouteComponent(draftChanges, "Changes");
+const ReviewLink = lazyRouteComponent(draftChanges, "ReviewLink");
 
 export const Route = createFileRoute("/_protected/cloud/$organizationSlug/_org/~/drafts")({
   staticData: { section: "drafts" },
-  loader: ({ params, context }) => prefetchRemote(context, draftsInbox(params.organizationSlug)),
+  loader: ({ params, context }) => Promise.all([prefetchRemote(context, draftsInbox(params.organizationSlug)), requireUi(Changes, ReviewLink)]),
   errorComponent: () => (
     <DashboardPage width="content" title="Drafts">
       <RouteErrorAlert title="Drafts couldn’t load" description="Try loading the page again." />
@@ -44,29 +42,6 @@ function RouteComponent() {
 }
 
 const AUTHOR = { person: "A person", agent: "An agent", link: "A link", import: "An earlier draft" } satisfies Record<DraftAuthor["kind"], string>;
-
-/** Where an Environment's staged changes are reviewed and deployed: its canvas. */
-function ReviewLink({ organizationSlug, namespace }: { organizationSlug: string; namespace: string }) {
-  const place = placeOf(namespace);
-  if (place.kind !== "environment") return null;
-  return (
-    <Link className={buttonVariants({ variant: "outline" })}
-      {...getDashboardDestination({ kind: "environment", organizationSlug, projectSlug: place.project, environmentSlug: place.environment }, "architecture")}>
-      Review
-    </Link>
-  );
-}
-
-const Changes = ({ patch, sources }: { patch: Parameters<typeof summarizePatch>[0]; sources?: StagedSources }) => {
-  const services = summarizePatch(patch, sources);
-  if (services.length === 0) return <span>No changes</span>;
-  return <>{services.map(({ key, service, id, changes }) => (
-    <span key={key} className="block">
-      <span className="font-mono">{service}</span>{id === null ? null : <span className="font-mono text-muted-foreground"> {id.slice(0, 8)}</span>}
-      {changes.map((change) => <PatchChange key={change.field} change={change} />)}
-    </span>
-  ))}</>;
-};
 
 function Inbox() {
   const { organizationSlug } = Route.useParams();

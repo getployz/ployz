@@ -427,6 +427,23 @@ class RunState(unittest.TestCase):
         self.assertEqual(json.loads(self.manifest.read_text())["state"], "removed")
 
 
+class Wait(unittest.TestCase):
+    def attempts(self, *results):
+        left = iter(results)
+        return lambda seconds: cluster.subprocess.CompletedProcess([], *next(left))
+
+    def test_it_ends_on_the_first_success_whose_output_matches(self):
+        # A failing command that prints the wanted text, then a success without it, are both still waiting.
+        attempt = self.attempts((1, b"ready", b""), (0, b"starting", b""), (0, b"ready", b""), (0, b"never read", b""))
+        result, _, met = cluster.wait_until(attempt, cluster.re.compile("ready").search, 30)
+        self.assertEqual((result.stdout, met), (b"ready", True))
+
+    def test_it_gives_up_at_the_deadline_with_the_last_output(self):
+        result, _, met = cluster.wait_until(lambda left: cluster.subprocess.CompletedProcess([], 0, b"starting", b""),
+                                            cluster.re.compile("ready").search, 0.2)
+        self.assertEqual((result.stdout, met), (b"starting", False))
+
+
 class AwsLaunch(unittest.TestCase):
     def test_a_spot_quota_spills_the_rest_to_on_demand_without_asking_every_zone(self):
         aws = sys.modules["aws"] if "aws" in sys.modules else __import__("aws")

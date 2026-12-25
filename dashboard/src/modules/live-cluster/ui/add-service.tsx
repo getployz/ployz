@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Field, FieldError, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { toErrorMessage } from "#/lib/error-message";
-import { useStaging } from "../live-cluster-provider";
+import { useStaging } from "../use-staging";
 import { NAME_RULE, newService, SERVICE_NAME } from "../settings-values";
 
 /** A new Service from an image, staged in the inbox until a Deploy starts it, as `ployz service add` stages one. */

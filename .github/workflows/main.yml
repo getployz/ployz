@@ -105,13 +105,32 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ needs.commit.outputs.sha }}
-      - name: Build and publish the Railway image
+          fetch-depth: 100
+      # Most commits change nothing the image is built from. An earlier commit's image is then this one's too.
+      - id: reuse
+        name: Publish an earlier commit's image when it was built from the same files
         env:
           GH_TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/getployz/ployz-uptime
+          SHA: ${{ needs.commit.outputs.sha }}
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          inputs() { git ls-tree "$1" dashboard/uptime core/Cargo.toml core/crates/ployz-model core/crates/ployz-authority core/crates/ployz-core; }
+          want=$(inputs "$SHA")
+          for earlier in $(git rev-list --first-parent --skip=1 --max-count=30 "$SHA"); do
+            [ "$(inputs "$earlier")" = "$want" ] || break
+            if docker buildx imagetools create --prefer-index=false --tag "$IMAGE:$SHA" "$IMAGE:$earlier"; then
+              echo "published $earlier's image"
+              echo "done=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Build and publish the Railway image
+        if: steps.reuse.outputs.done != 'true'
+        env:
           IMAGE: ghcr.io/getployz/ployz-uptime:${{ needs.commit.outputs.sha }}
         run: |
           docker build --file dashboard/uptime/Dockerfile --tag "$IMAGE" .
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           # ghcr.io at times answers a push with "unknown blob"; a second push sends only what is missing.
           for attempt in 1 2 3; do
             docker push "$IMAGE" && exit 0

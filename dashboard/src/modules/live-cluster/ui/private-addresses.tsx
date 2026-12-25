@@ -1,4 +1,3 @@
-import { placeOf } from "@ployz/sdk/config";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { CopyButton } from "#/components/copy-button";
@@ -43,7 +42,7 @@ function Addresses({ organizationSlug }: { organizationSlug: string }) {
   }
   if (read.data === undefined) return <SettingsEmpty title="Reading your servers…" />;
   const services = read.data.services.flatMap((service) => {
-    const place = placeOf(service.namespace);
+    const { place } = service;
     return place.kind === "environment" ? [{ ...service, project: place.project, environment: place.environment }] : [];
   });
   if (services.length === 0) return <SettingsEmpty title="No services deployed yet" />;

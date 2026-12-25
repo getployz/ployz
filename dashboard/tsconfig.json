@@ -18,6 +18,9 @@
     "resolveJsonModule": true,
     "verbatimModuleSyntax": true,
     "noEmit": true,
+    // A repeat check redoes only what changed since the last one.
+    "incremental": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsc/tsconfig.tsbuildinfo",
 
     /* Linting */
     "skipLibCheck": true,
