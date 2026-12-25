@@ -46,8 +46,8 @@ mod stream;
 mod telemetry;
 mod unregistry;
 mod volume;
-pub(crate) use volume::Deletes;
 pub use volume::Volumes;
+pub(crate) use volume::{Deletes, keep_birth};
 
 #[cfg(test)]
 mod integration_tests;

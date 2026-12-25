@@ -23,6 +23,7 @@ use tokio::net::UnixListener;
 use tower_service::Service;
 
 mod adopt;
+mod birth;
 mod capacity;
 mod close;
 mod departure;
@@ -48,7 +49,7 @@ use crate::{
     dataset_layout::VolumeName,
     volume_copy::{
         ADOPT_ROUTE, BACKUP_KEEP_ROUTE, BACKUP_RECEIVE_ROUTE, BACKUP_SINCE_ROUTE,
-        BACKUP_SNAP_ROUTE, MIRROR_HOLD_ROUTE, MIRROR_HOLDS_ROUTE, MIRROR_LAND_ROUTE,
+        BACKUP_SNAP_ROUTE, BIRTH_ROUTE, MIRROR_HOLD_ROUTE, MIRROR_HOLDS_ROUTE, MIRROR_LAND_ROUTE,
         MIRROR_POINT_ROUTE, MIRROR_PULL_ROUTE, MIRROR_START_ROUTE, MIRROR_STOP_ROUTE,
         PREVIEW_CLOSE_ROUTE, SEND_POINT_ROUTE, SNAPSHOT_LIST_ROUTE, SNAPSHOT_TAKE_ROUTE,
         SNAPSHOT_TICK_ROUTE, STORAGE_DEMOTE_ROUTE, STORAGE_INSPECT_ROUTE, STORAGE_PREPARE_ROUTE,
@@ -187,6 +188,7 @@ async fn serve(listener: UnixListener, storage: VolumeStorage) -> io::Result<()>
         .route(&at(SNAPSHOT_TAKE_ROUTE), post(snapshots::take))
         .route(&at(SNAPSHOT_LIST_ROUTE), post(snapshots::list))
         .route(&at(ADOPT_ROUTE), post(adopt::adopt))
+        .route(&at(BIRTH_ROUTE), post(birth::keep))
         .route(&at(MIRROR_START_ROUTE), post(mirror::start))
         .route(&at(MIRROR_STOP_ROUTE), post(mirror::stop))
         .route(&at(MIRROR_PULL_ROUTE), post(mirror::pull))

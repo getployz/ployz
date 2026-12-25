@@ -18,6 +18,8 @@ pub(super) enum Mark {
     ResumeToken,
     /// On a root or a slot's `fs`: the born origin its data carries ([`super::origin`]).
     Origin,
+    /// On a root: the whole birth its origin is the digest of ([`super::birth`]).
+    Birth,
     /// On a slot parent: the origin the pull's stream proved, until completion stamps it on `fs`.
     PullOrigin,
     /// On a slot parent a Copy step's seed made: the step's digest.
@@ -59,6 +61,7 @@ impl Mark {
             Self::Pull => "ployz:pull",
             Self::ResumeToken => "receive_resume_token",
             Self::Origin => "ployz:origin",
+            Self::Birth => "ployz:birth",
             Self::PullOrigin => "ployz:pull-origin",
             Self::CopyStep => "ployz:copy-step",
             Self::BackupRestore => "ployz:backup-restore",
@@ -209,14 +212,21 @@ impl Marks<'_> {
 pub(super) struct RootRead {
     guid: Option<String>,
     restored: bool,
+    /// Set on the root itself, never inherited or received.
+    origin: Option<String>,
+    birth: Option<String>,
     rows: usize,
 }
 
-const ROOT_READ_PROPERTIES: usize = 2;
+const ROOT_READ_PROPERTIES: usize = 4;
 
 impl RootRead {
     pub(super) fn hidden(&self) -> bool {
         self.restored
+    }
+
+    pub(super) fn birth(&self) -> Option<ployz_core::VolumeBirth> {
+        super::birth::matching(self.birth.as_deref()?, self.origin.as_deref()?)
     }
 
     pub(super) fn incarnation(&self, dataset: &str) -> Result<ployz_core::VolumeIncarnation> {
@@ -233,7 +243,7 @@ impl RootRead {
         let mut reads = std::collections::BTreeMap::<String, Self>::new();
         for line in output.lines() {
             let mut fields = line.split('\t');
-            let (Some(dataset), Some(property), Some(value), Some(_source), None) = (
+            let (Some(dataset), Some(property), Some(value), Some(source), None) = (
                 fields.next(),
                 fields.next(),
                 fields.next(),
@@ -245,9 +255,12 @@ impl RootRead {
             let read = reads.entry(dataset.to_owned()).or_default();
             read.rows += 1;
             let set = value != "-";
+            let local = || (source == "local").then(|| value.to_owned());
             match property {
                 "guid" => read.guid = set.then(|| value.to_owned()),
                 _ if property == Mark::Restored.name() => read.restored = set,
+                _ if property == Mark::Origin.name() => read.origin = local(),
+                _ if property == Mark::Birth.name() => read.birth = local(),
                 _ => {
                     return Err(format!(
                         "zfs get printed a property Ployz didn't ask for: {line:?}"
@@ -271,7 +284,12 @@ impl VolumeStorage {
         &self,
         parent: &str,
     ) -> Result<std::collections::BTreeMap<String, RootRead>> {
-        let properties = format!("guid,{}", Mark::Restored.name());
+        let properties = format!(
+            "guid,{},{},{}",
+            Mark::Restored.name(),
+            Mark::Origin.name(),
+            Mark::Birth.name()
+        );
         RootRead::parse(
             &self
                 .zfs_listing(&[
