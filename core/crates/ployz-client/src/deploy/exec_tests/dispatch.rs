@@ -1536,7 +1536,7 @@ async fn stop_and_remove_rows_never_read_as_starting() {
             for row in rows {
                 let seen: &mut Vec<_> = statuses.get_mut(row.index as usize).unwrap();
                 if seen.last() != Some(&row.status) {
-                    seen.push(row.status);
+                    seen.push(row.status.clone());
                 }
             }
         }

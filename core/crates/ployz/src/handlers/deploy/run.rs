@@ -554,9 +554,10 @@ pub(crate) fn tell(event: &DeployEvent, told: &mut BTreeSet<u32>) {
         return;
     };
     for row in rows {
-        if let Some(ended) = ended(row)
-            && told.insert(row.index)
+        if !told.contains(&row.index)
+            && let Some(ended) = ended(row)
         {
+            told.insert(row.index);
             ui::note(ended);
         }
     }
@@ -564,10 +565,9 @@ pub(crate) fn tell(event: &DeployEvent, told: &mut BTreeSet<u32>) {
 
 /// How `row`'s step ended, with why when it failed; `None` while it hasn't.
 fn ended(row: &OperationRow) -> Option<String> {
-    let step = line(row);
     match &row.status {
-        OperationStatus::Completed => Some(format!("{step}: done")),
-        OperationStatus::Failed { error } => Some(format!("{step}: {error}")),
+        OperationStatus::Completed => Some(format!("{}: done", line(row))),
+        OperationStatus::Failed { error } => Some(format!("{}: {error}", line(row))),
         OperationStatus::Pending
         | OperationStatus::Running { .. }
         | OperationStatus::Unexecuted
