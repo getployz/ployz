@@ -109,6 +109,7 @@ it("seals, places, rolls back and signs nothing from rows a Fleet still connecti
   const can = (element: HTMLElement) => !element.matches(":disabled, [aria-disabled=true], [data-disabled]");
   const every = (name: RegExp) => screen.getAllByRole("button", { name, hidden: true }).map(can);
   expect(can(screen.getByLabelText("Variable name"))).toBe(false);
+  expect(can(screen.getByLabelText("Region"))).toBe(false);
   expect(every(/Roll back to this$/u)).toEqual([false]);
   expect(every(/Stage( and make its volume)?$/u)).toEqual([false]);
   expect(every(/Deploy$/u)).toEqual([false]);

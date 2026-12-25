@@ -79,6 +79,8 @@ describe("openFleet", () => {
     readonly after: number | null;
     /** The Servers it lists, each by the name whose identity it gives them. */
     readonly lists?: Readonly<Record<string, string>>;
+    /** One more entry on its list, by the name whose identity it gives. */
+    readonly repeats?: readonly [listed: string, by: string];
     readonly key?: string;
     /** It connects, then answers nothing. */
     readonly hangs?: true;
@@ -95,7 +97,7 @@ describe("openFleet", () => {
     const names = Object.keys(servers);
     const dial = async (identity: string): Promise<Machine> => {
       const name = names.find((candidate) => identityOf(candidate) === identity) ?? "";
-      const { after, lists = Object.fromEntries(names.map((each) => [each, each])), key = "cluster", hangs, forges } = servers[name] ?? { after: null };
+      const { after, lists = Object.fromEntries(names.map((each) => [each, each])), repeats, key = "cluster", hangs, forges } = servers[name] ?? { after: null };
       dialed.push(name);
       if (after === null) return new Promise<never>(() => {});
       await new Promise((resolve) => setTimeout(resolve, after));
@@ -106,7 +108,7 @@ describe("openFleet", () => {
         call: async (command: string) => {
           if (hangs) return new Promise<never>(() => {});
           if (command === "inspect") return { sealing: { kind: "held", public_key: key } };
-          return { machines: Object.entries(lists).map(([listed, by]) => {
+          return { machines: [...Object.entries(lists), ...(repeats === undefined ? [] : [repeats])].map(([listed, by]) => {
             const machine = machineFixture(listed, listed);
             return { machine: { ...machine, runtime: { ...machine.runtime, management_identity: identityOf(by) } }, membership: "up" };
           }) };
@@ -165,10 +167,31 @@ describe("openFleet", () => {
 
   it("leaves out only the Server that can't prove the key it reports, and one no Server lists", async () => {
     const lists = { a: "a", forger: "forger" };
-    const { open, connect } = connecting({ stale: { after: 0, lists }, a: { after: 100, lists }, forger: { after: 0, forges: true, key: "another" } }, ["stale", "a"]);
+    const { open, connect } = connecting({ stale: { after: 0, lists }, a: { after: 100, lists }, forger: { after: 0, forges: true } }, ["stale", "a"]);
     const final = connect();
     await vi.advanceTimersByTimeAsync(12_000);
     expect(await final).toMatchObject({ cluster: "cluster", servers: [{ name: "a", problem: null }, { name: "forger", problem: "It didn't prove it." }] });
+    expect([...open]).toEqual(["a"]);
+  });
+
+  it.each([
+    ["before", { a: { after: 100, forges: true }, b: { after: 500, key: "another" } }],
+    ["after", { a: { after: 100, key: "another" }, b: { after: 500, forges: true } }],
+  ] as const)("refuses every Server when one that can't prove its key reports it %s another proves a different one", async (_, servers) => {
+    const { open, connect } = connecting(servers);
+    const final = connect();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await final).toMatchObject({ settled: true, cluster: null, reached: [] });
+    expect(open.size).toBe(0);
+  });
+
+  it("keeps both entries of a list that names one Server twice, so neither hides the other's silence or connection", async () => {
+    const { open, shown, connect } = connecting({ a: { after: 100, lists: { a: "a" }, repeats: ["a", "b"] }, b: { after: null } }, ["a"]);
+    const final = connect();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(shown.map((fleet) => fleet.complete)).toEqual([false]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await final).toMatchObject({ complete: false, servers: [{ problem: null }, { problem: expect.stringMatching(/in time/u) }] });
     expect([...open]).toEqual(["a"]);
   });
 

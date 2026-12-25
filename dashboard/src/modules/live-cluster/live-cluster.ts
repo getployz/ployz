@@ -150,8 +150,9 @@ const listMachines = async (machine: Machine) =>
  * Connect to the Servers Cloud names, in its order, until one lists the Cluster's Servers. That list is the Fleet's: the
  * Servers, not Cloud, say which Servers there are and how to reach them, and no later answer replaces it. Every Server
  * on it is then dialed at once by the Management Identity listed there, and `show` gets the Fleet as each proves it holds
- * the Sealing key it reports. The returned Fleet is final. Two Servers that prove different keys refuse all of it,
- * however late the second one answers. Aborting `left` closes every connection, those still opening included, and throws.
+ * the Sealing key it reports. The returned Fleet is final. Two Servers that report different keys refuse all of it,
+ * however late the second one answers, and proven or not: an honest Server can be unable to prove its key. Aborting
+ * `left` closes every connection, those still opening included, and throws.
  */
 export async function openFleet(
   terms: Terms,
@@ -202,6 +203,7 @@ export async function openFleet(
   left.throwIfAborted();
 
   const opened = entry;
+  let reported: string | null = null;
   let cluster: string | null = null;
   let disagreed = false;
   const join = async (identity: string): Promise<Pick<ServerLink, "machine" | "problem">> => {
@@ -209,13 +211,16 @@ export async function openFleet(
     try {
       machine = identity === opened.identity ? opened.machine : await reach(identity);
       const key = sealingKey(await within(ask<MachineDetails>(machine, "inspect", {}), ANSWER_MS));
-      // Reporting the key, which is public, proves nothing.
-      const problem = key === null ? "It doesn't hold your cluster's key." : await net.proves(machine, key);
-      if (problem !== null) throw new Error(problem);
-      if (key !== (cluster ??= key)) {
+      if (key === null) throw new Error("It doesn't hold your cluster's key.");
+      if (key !== (reported ??= key)) {
         disagreed = true;
         over.abort();
       }
+      over.signal.throwIfAborted();
+      // Reporting the key, which is public, proves nothing.
+      const problem = await net.proves(machine, key);
+      if (problem !== null) throw new Error(problem);
+      cluster = key;
       return { machine, problem };
     } catch (error) {
       if (machine !== null) drop(machine);
@@ -223,15 +228,16 @@ export async function openFleet(
     }
   };
 
-  const links = new Map<string, ServerLink>();
+  /** One for each entry of the list, in its order: a list that repeats a Server keeps both. */
+  const links: ServerLink[] = [];
   let shown = false;
   let gathering: ReturnType<typeof setTimeout> | undefined;
-  const settle = (link: ServerLink) => {
-    links.set(link.id, link);
+  const settle = (at: number, link: ServerLink) => {
+    links[at] = link;
     if (over.signal.aborted) return;
     gathering ??= setTimeout(() => {
       gathering = undefined;
-      const fleet = new Fleet([...links.values()], cluster, false, visit);
+      const fleet = new Fleet([...links], cluster, false, visit);
       if (fleet.reached.length === 0) return;
       shown = true;
       show(fleet);
@@ -239,24 +245,24 @@ export async function openFleet(
   };
   /** One join for each identity, which every Server listed under it shares. */
   const joins = new Map<string, ReturnType<typeof join>>();
-  const settling = opened.machines.map(async (observation) => {
+  const settling = opened.machines.map(async (observation, at) => {
     const { id, name } = observation.machine;
     const link = { id, name, region: regionOf(observation, parseRegion), machine: null, problem: null };
-    links.set(id, link);
+    links[at] = link;
     const identity = identityOf(observation);
-    if (identity === null) return settle({ ...link, problem: "It doesn't say how to reach it. Upgrade it." });
+    if (identity === null) return settle(at, { ...link, problem: "It doesn't say how to reach it. Upgrade it." });
     const joining = joins.get(identity) ?? join(identity);
     joins.set(identity, joining);
-    settle({ ...link, ...await joining });
+    settle(at, { ...link, ...await joining });
   });
   if (!joins.has(opened.identity)) drop(opened.machine);
 
   await Promise.race([Promise.all(settling), stopped]);
   clearTimeout(gathering);
   left.throwIfAborted();
-  if (!disagreed) return new Fleet([...links.values()], cluster, true, visit);
+  if (!disagreed) return new Fleet(links, cluster, true, visit);
   const problem = "Your servers don't agree on the cluster's key.";
-  return new Fleet([...links.values()].map((link) => ({ ...link, machine: null, problem })), null, true, visit);
+  return new Fleet(links.map((link) => ({ ...link, machine: null, problem })), null, true, visit);
 }
 
 const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
