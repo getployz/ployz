@@ -1,0 +1,4 @@
+#!/bin/sh
+# Stands in for a command that would reach a real host or account.
+echo "$(basename "$0"): could not connect: network is unreachable" >&2
+exit 1

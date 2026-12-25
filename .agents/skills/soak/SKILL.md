@@ -65,7 +65,7 @@ Workers keep findings in files and send the supervisor pointers, so the supervis
 - Append each finding to the store's `FINDINGS.md` and its evidence under `evidence/<area>/`. Ids run per area (`<area>-<n>`), so only you take ids from your own sequence. Read your area's last id and append in one step under the lock, `flock FINDINGS.md.lock`.
 - Each row names the Machine or container checked, the exact command or click, and what came back. Flag any lab action that came first: a Boat stop, resume or `power on`.
 - Grep `docs/user/` before calling a behaviour unexpected. Documented behaviour is a docs or design question.
-- Search open issues before filing, with `gh issue list -R getployz/ployz --state open --search "<keywords>"`. When one matches, write the issue number in your `FINDINGS.md` row and add your evidence there instead of filing it again.
+- Search `FINDINGS.md` before you add a row. When one matches, add your evidence to it. Never file a GitHub issue.
 - Probe whether a destroy waits for approval. The brief may be wrong about it.
 - Fill a row's `regression?` only after running the same row on N-1 binaries. Data loss, and a deliberate compat break for an old client, go to Nick whatever their age. "Not a regression" never means safe to ship.
 - Send the supervisor one line, the finding ids or a file path, with `t3_thread_send` mode `auto`. `auto` steers a running turn and starts an idle one. On `parent_not_active`, append the line to `outbox/<area>.md`. At the start of every turn the supervisor moves each file in `outbox/` to `outbox/read/<area>-<hhmm>.md` first, then reads the moved copy, so a line appended meanwhile lands in a new file.
@@ -90,5 +90,5 @@ The supervisor:
 2. Revokes the workers' agent tokens. An agent token can't revoke itself, so any left over go to Nick to remove on the Tokens page.
 3. Downs every run with `down --wait`, then confirms with `verify-cluster ls` and `boat list`.
 4. Asks each worker for a retro in `retro/<area>.md`, in four sections: friction, brief gaps, skill and doc gaps, and findings never filed. Triage `retro/` with subagents, the same way as `FINDINGS.md`.
-5. Writes the verdict: PASS or BLOCKER for the version at its exact commit, the kinds of check run, and each finding's severity, issue and `regression?`. Two more lines close it: **Not covered (lab limits)**, what the lab couldn't test; and **Known high, pre-existing**, the high-severity findings that predate this release. Standalone stays out of both.
+5. Writes the verdict: PASS or BLOCKER for the version at its exact commit, the kinds of check run, and each finding's id, severity and `regression?`. Two more lines close it: **Not covered (lab limits)**, what the lab couldn't test; and **Known high, pre-existing**, the high-severity findings that predate this release. Standalone stays out of both.
 6. Edits every skill and doc gap that retros from two or more runs raise into soak, verify-server or verify-dashboard before the run store closes.
