@@ -18,9 +18,10 @@ beforeEach(() => {
   vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
     return Math.max(VIEW, Number.parseFloat(this.firstElementChild?.getAttribute("style")?.match(/height: ([\d.]+)px/)?.[1] ?? "0"));
   });
-  Element.prototype.scrollTo = function (this: Element, to?: ScrollToOptions | number) {
-    if (typeof to === "object" && to.top !== undefined) this.scrollTop = Math.min(to.top, this.scrollHeight - VIEW);
-  };
+  Object.defineProperty(Element.prototype, "scrollTo", {
+    configurable: true,
+    value(this: Element, { top = 0 }: ScrollToOptions) { this.scrollTop = Math.min(top, this.scrollHeight - VIEW); },
+  });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
