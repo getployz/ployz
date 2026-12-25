@@ -783,7 +783,10 @@ impl RegionPlacement {
     }
 
     /// What one Deploy plans on `state`.
-    pub(crate) fn plan(&self, state: &State) -> Result<DeployPreview, ployz_client::deploy::PlanError> {
+    pub(crate) fn plan(
+        &self,
+        state: &State,
+    ) -> Result<DeployPreview, ployz_client::deploy::PlanError> {
         let specs: Vec<_> = (0..self.scenario.services())
             .map(|service| self.requested_now(&state.config, service))
             .collect();
