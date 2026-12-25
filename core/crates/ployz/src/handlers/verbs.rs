@@ -733,7 +733,7 @@ pub(crate) const REGISTRY_LS: Verb = Verb::cloud(
     registry::ls_command,
     Run::Result(registry::ls),
 )
-.docs("deploy/docker-image.md");
+.docs("reference/cli/registry.md");
 pub(crate) const HISTORY_RESTORE: Verb = Verb::cloud(
     "history restore",
     Never,
