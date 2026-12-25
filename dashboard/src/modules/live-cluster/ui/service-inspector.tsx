@@ -97,7 +97,7 @@ export function ServiceInspector({ params, namespace, service, takenHosts }: {
         {service.source !== null ? <SourceSection source={service.source} /> : <ImageField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />}
         <CommandField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
         <ReplicasField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
-        <Variables namespace={namespace} cluster={fleet?.cluster ?? null} sealed={sealed} service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
+        <Variables namespace={namespace} cluster={fleet?.cluster ?? null} sealed={sealed} service={service} disabled={service.mixed || stage.isPending || fleet?.settled === false} onStage={edit} />
         <DomainsSection service={service} place={params} taken={takenHosts} disabled={service.mixed || stage.isPending} onPorts={editPorts} />
         <ConfigFilesSection service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
         <HealthcheckField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />

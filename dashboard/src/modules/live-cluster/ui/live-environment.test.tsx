@@ -30,13 +30,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("leaves only the Deploy in Details within reach while Details is open, so an edit it doesn't show is never signed", async () => {
+/** The Environment with `web` staged and Details asked for, on a Fleet that finished connecting or didn't yet. */
+async function openPage(settled: boolean) {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const machine = { call: async (command: string) => command === "list_containers" ? { containers: [running("web"), running("db")] } : {} } as Machine;
-  const fleet = new Fleet([{ id: "1".repeat(32), name: "one", region: null, machine, problem: null }], null);
+  const fleet = new Fleet([{ id: "1".repeat(32), name: "one", region: null, machine, problem: null }], null, settled);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const staging = stagingQueryOptions("ada", NAMESPACE).queryKey;
-  client.setQueryData(liveNamespaceQuery(fleet, NAMESPACE).queryKey, await readNamespace(fleet, NAMESPACE));
+  client.setQueryData(liveNamespaceQuery(fleet, NAMESPACE).queryKey, { ...await readNamespace(fleet, NAMESPACE), fleet });
   client.setQueryData(staging, staged("web"));
 
   const root = createRootRoute();
@@ -57,12 +58,23 @@ it("leaves only the Deploy in Details within reach while Details is open, so an 
       </LiveClusterContext.Provider>
     </QueryClientProvider>,
   );
+  return { restage: (...names: string[]) => act(() => void client.setQueryData(staging, staged(...names))) };
+}
+
+it("leaves only the Deploy in Details within reach while Details is open, so an edit it doesn't show is never signed", async () => {
+  const { restage } = await openPage(true);
   const details = await screen.findByRole("region", { name: "Resource inspector" });
-  act(() => void client.setQueryData(staging, staged("web", "db")));
+  restage("web", "db");
   await screen.findByText("2 changes");
 
   const changes = within(details).getByRole("list", { name: "Changes" });
   expect(within(changes).queryByText("db")).toBeNull();
   const reachable = screen.getAllByRole("button", { name: "Deploy" }).filter((button) => button.closest("[inert]") === null);
   expect(reachable).toEqual([within(details).getByRole("button", { name: "Deploy" })]);
+});
+
+it("signs nothing while a Server is still being dialed, though Details is asked for", async () => {
+  await openPage(false);
+  const deploys = await screen.findAllByRole<HTMLButtonElement>("button", { name: /Deploy$/u });
+  expect(deploys.map((button) => button.disabled)).toEqual([true]);
 });

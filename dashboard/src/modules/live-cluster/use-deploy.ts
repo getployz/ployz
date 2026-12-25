@@ -10,7 +10,7 @@ import { problemOf } from "#/modules/passkeys/passkey-statement";
 import { inspectorExit } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorHeader";
 import { type Checked, checkedOf, firstCopiesOf, needsLook, type Pinned, pinSpecs, type Review, reviewOf, signVersions } from "./deploy-plan";
 import { stagedCount } from "./environment-model";
-import type { LiveNamespace } from "./live-cluster";
+import type { Fleet, LiveNamespace } from "./live-cluster";
 import { handOffDeployServerFn } from "./live-cluster.functions";
 import { lastKnownQuery } from "./live-cluster.queries";
 import { useFleet, useLiveCluster } from "./live-cluster-provider";
@@ -25,9 +25,10 @@ export type Part = { readonly signs: Patch; readonly staged: Patch };
 
 /**
  * The one Deploy of an Environment. It asks for the passkey at once, or opens Details when there is something to see
- * first, and hands what was signed to Cloud to roll out.
+ * first, and hands what was signed to Cloud to roll out. It signs only what a settled Fleet runs.
  */
-export function useDeploy(namespace: string, live: LiveNamespace | undefined) {
+export function useDeploy(namespace: string, read: (LiveNamespace & { readonly fleet: Fleet }) | undefined) {
+  const live = read?.fleet.settled === true ? read : undefined;
   const { organizationSlug, sealed } = useLiveCluster();
   const fleet = useFleet();
   const { staging, patch } = useStaging(namespace);
@@ -108,7 +109,8 @@ export function useDeploy(namespace: string, live: LiveNamespace | undefined) {
   const problem = deploy.isError ? problemOf(deploy.error, (error) => toErrorMessage(error, "The deploy didn't start.")) : null;
   const promptClosed = problem?.passkey === "unanswered";
   return {
-    detailsOpen: detailsOpen && !gone && staging.data !== undefined,
+    detailsOpen: detailsOpen && !gone && staging.data !== undefined && live !== undefined,
+    connecting: live === undefined,
     /** Counts each time Deploy asked for a look, so Details never keeps what it showed before. */
     looks,
     pending,

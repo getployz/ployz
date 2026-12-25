@@ -24,12 +24,14 @@ export const LiveClusterContext = createContext<LiveCluster | null>(null);
 
 export function LiveClusterProvider({ organizationSlug, children }: { organizationSlug: string; children: ReactNode }) {
   const [state, setState] = useState<FleetState>({ kind: "locked" });
-  const opened = useRef<Fleet | null>(null);
+  const connections = useRef<AbortController | null>(null);
   // Digests of the Sealed values this visit sealed, which the signed lines mark as sealed here.
   const sealed = useRef(new Set<string>()).current;
 
   const connect = useCallback(() => {
     setState({ kind: "approving" });
+    connections.current?.abort();
+    const { signal } = connections.current = new AbortController();
     void (async () => {
       try {
         const terms = await browserTermsServerFn({ data: { organizationSlug } });
@@ -41,14 +43,14 @@ export function LiveClusterProvider({ organizationSlug, children }: { organizati
         if (answers.length > 0 && answers.every((answer) => !answer.trusted)) {
           return setState({ kind: "failed", problem: { message: refused?.reason ?? "Your servers didn't trust this browser.", passkey: "untrusted" } });
         }
-        const fleet = await openFleet(terms);
+        const show = (fleet: Fleet) => setState({ kind: "open", fleet, until });
+        const fleet = await openFleet(terms, show, signal);
+        if (signal.aborted) return;
         if (fleet.reached.length === 0) {
           const first = fleet.servers.find((server) => server.problem !== null);
           return setState({ kind: "failed", problem: { message: `Couldn't reach your servers${first?.problem ? `: ${first.problem}` : "."}` } });
         }
-        await opened.current?.close();
-        opened.current = fleet;
-        setState({ kind: "open", fleet, until });
+        show(fleet);
       } catch (error) {
         const problem = problemOf(error, (other) => toErrorMessage(other, "Couldn't connect to your servers."));
         setState(problem.cancelled === true ? { kind: "locked" } : { kind: "failed", problem });
@@ -62,7 +64,7 @@ export function LiveClusterProvider({ organizationSlug, children }: { organizati
     return () => clearTimeout(timer);
   }, [state]);
 
-  useEffect(() => () => void opened.current?.close(), []);
+  useEffect(() => () => connections.current?.abort(), []);
 
   const value = useMemo(() => ({ organizationSlug, state, connect, sealed }), [organizationSlug, state, connect, sealed]);
   return <LiveClusterContext.Provider value={value}>{children}</LiveClusterContext.Provider>;

@@ -121,8 +121,8 @@ export function AddTemplate({ namespace, live, taken, onMake }: { namespace: str
           </form>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button type="submit" form="add-template" disabled={stage.isPending}>
-              {stage.isPending ? <Spinner data-icon="inline-start" /> : null}
+            <Button type="submit" form="add-template" disabled={stage.isPending || fleet?.settled === false}>
+              {stage.isPending || fleet?.settled === false ? <Spinner data-icon="inline-start" /> : null}
               {template !== undefined && keepsData(template) ? "Stage and make its volume" : "Stage"}
             </Button>
           </DialogFooter>

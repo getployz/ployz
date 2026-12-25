@@ -5,19 +5,27 @@ import { ANSWER_MS, ask, type Fleet, readNamespace, readNamespaces, within } fro
 
 const READ_EVERY_MS = 5_000;
 
+/**
+ * What `read` says, with the Fleet it asked. One visit's reads share a key, so the page keeps what it shows while a
+ * Server joins, and a read of an earlier Fleet is read again at once.
+ */
+const asking = async <Read extends object>(fleet: Fleet, read: Promise<Read>) => ({ ...await read, fleet });
+const readAgain = (fleet: Fleet | null, every: number) => (query: { readonly state: { readonly data: { readonly fleet: Fleet } | undefined } }) =>
+  query.state.data !== undefined && query.state.data.fleet !== fleet ? 100 : every;
+
 export const liveNamespaceQuery = (fleet: Fleet | null, namespace: string) => queryOptions({
-  queryKey: ["live-namespace", namespace, fleet] as const,
-  queryFn: fleet === null ? skipToken : () => readNamespace(fleet, namespace),
+  queryKey: ["live-namespace", namespace, fleet?.visit] as const,
+  queryFn: fleet === null ? skipToken : () => asking(fleet, readNamespace(fleet, namespace)),
   staleTime: READ_EVERY_MS,
-  refetchInterval: READ_EVERY_MS,
+  refetchInterval: readAgain(fleet, READ_EVERY_MS),
   structuralSharing: false,
 });
 
 export const liveNamespacesQuery = (fleet: Fleet | null) => queryOptions({
-  queryKey: ["live-namespaces", fleet] as const,
-  queryFn: fleet === null ? skipToken : () => readNamespaces(fleet),
+  queryKey: ["live-namespaces", fleet?.visit] as const,
+  queryFn: fleet === null ? skipToken : () => asking(fleet, readNamespaces(fleet)),
   staleTime: READ_EVERY_MS * 3,
-  refetchInterval: READ_EVERY_MS * 3,
+  refetchInterval: readAgain(fleet, READ_EVERY_MS * 3),
   structuralSharing: false,
 });
 
