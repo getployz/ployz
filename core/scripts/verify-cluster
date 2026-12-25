@@ -810,16 +810,16 @@ def table(rows, columns):
 
 def host_runs():
     """Every verify run on this host, from any checkout and provider."""
-    found = []
-    for name in PROVIDERS:
+    def listed(name):
         if name in ("incus", "aws") and not shutil.which(name):
-            continue
+            return []
         try:
-            found += [{**run, "provider": name} for run in importlib.import_module(name).runs()]
+            return [{**run, "provider": name} for run in importlib.import_module(name).runs()]
         except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
             # One provider being unreachable must not hide or block the other's runs.
             print(f"Skipping {name} runs: {str(error).splitlines()[0]}", file=sys.stderr)
-    return found
+            return []
+    return [run for runs in parallel(listed, PROVIDERS) for run in runs]
 
 
 def preflight(args):
