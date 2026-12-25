@@ -47,8 +47,7 @@ Nothing runs yet: the service reads **New** until you deploy.
 
 ## Deploy
 
-1. In the bottom bar, click **Deploy**.
-2. Read what your passkey signs, then approve it.
+In the bottom bar, click **Deploy**, then approve with your passkey.
 
 Your server pulls the image and starts it, and the address goes live, like
 `web-production-hello.acme-x7q2.ployz.app`. Open it in your browser.

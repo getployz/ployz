@@ -43,8 +43,8 @@ An environment opens on its canvas, read live from your servers. Each service is
 ## How a change ships
 
 Every change you make is staged, like a draft, and the service reads **Staged**. Your servers
-keep running what they ran until you click **Deploy** in the bottom bar: you read what your
-passkey signs, approve it, and Ployz makes your servers match. The dashboard and the `ployz` CLI
+keep running what they ran until you click **Deploy** in the bottom bar and
+approve with your passkey. Ployz then makes your servers match. The dashboard and the `ployz` CLI
 share one draft per environment, so a change staged in one shows in the other. See
 [Deploy your changes](../deploy/deployments.md).
 
