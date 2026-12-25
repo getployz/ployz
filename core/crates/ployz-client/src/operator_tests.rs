@@ -836,6 +836,117 @@ async fn partial_open_streams_survive_until_parent_cancellation() {
     }
 }
 
+/// Opens the logs of Services c, a and b, named in that order, on one Server that takes 3, 2
+/// and 1 seconds to answer them, and refuses the ones in `gone`.
+async fn open_three_logs(gone: &'static [&'static str]) -> Result<Vec<String>, OperatorError> {
+    use ployz_core::{ContainerList, MachineList, RpcRequestBody, RpcResponse};
+    let machine = machine_observation(MACHINE_ONE, "machine-1");
+    let machine_id = machine.machine.id;
+    let container_id = |name: &str| name.repeat(64);
+    let containers = ["a", "b", "c"].map(|name| {
+        container_on(
+            &container_id(name),
+            &format!("{name}-1"),
+            ServiceId::parse(name.repeat(32)).unwrap(),
+            ContainerKind::ServiceContainer,
+            machine_id,
+            name,
+        )
+    });
+    let (mut client, server) = crate::connect::test_support::rpc_routes(
+        move |rpc: tonic::Request<OpaquePayload>| {
+            let (machine, containers) = (machine.clone(), containers.to_vec());
+            async move {
+                #[expect(
+                    clippy::wildcard_enum_match_arm,
+                    reason = "fixture answers only the log lookup"
+                )]
+                let response = match rpc.into_inner().decode_request().unwrap().body {
+                    RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
+                        enrollment: None,
+                        machines: vec![machine],
+                    }),
+                    RpcRequestBody::ListContainers(_) => {
+                        RpcResponse::from(ContainerList { containers })
+                    }
+                    other => panic!("unexpected log lookup RPC: {other:?}"),
+                };
+                Ok(tonic::Response::new(response.encode().unwrap()))
+            }
+        },
+        &[op::TailLogs::PATH],
+        move |rpc: tonic::Request<Streaming<OpaquePayload>>| async move {
+            let asked = rpc.into_inner().message().await?.unwrap();
+            let RpcRequestBody::TailLogs(TailLogsRequest {
+                target: LiveLogTarget::Container(asked),
+                ..
+            }) = asked.decode_request().unwrap().body
+            else {
+                panic!("expected a Container's logs");
+            };
+            let (name, seconds) = [("c", 3), ("a", 2), ("b", 1)]
+                .into_iter()
+                .find(|(name, _)| asked.as_str() == container_id(name))
+                .unwrap();
+            tokio::time::sleep(Duration::from_secs(seconds)).await;
+            if gone.contains(&name) {
+                return Err(tonic::Status::not_found("No such container"));
+            }
+            Ok(tonic::Response::new(stream::pending()))
+        },
+    )
+    .await;
+    client.enter_at(machine_id);
+    let scope = observe_service_logs(&mut client, &[]).await?;
+    let args = ["app/c", "app/a", "app/b"].map(|service| ServiceArg {
+        service: service_selector(service),
+        containers: Vec::new(),
+    });
+    let options = LogsOptions {
+        follow: true,
+        tail: 10,
+        since_nanos: None,
+        until_unix_seconds: None,
+    };
+    let started = tokio::time::Instant::now();
+    let opened = open_service_logs(
+        &mut client,
+        &scope,
+        &args,
+        None,
+        options,
+        CancellationToken::new(),
+        None,
+    )
+    .await;
+    server.abort();
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "one slow Container held up asking for the others: {:?}",
+        started.elapsed()
+    );
+    Ok(opened?.into_iter().map(|input| input.identity).collect())
+}
+
+#[tokio::test(start_paused = true)]
+async fn logs_open_together_and_keep_the_order_they_were_named_in() {
+    assert_eq!(
+        open_three_logs(&[]).await.unwrap(),
+        ["app/c/c-1", "app/a/a-1", "app/b/b-1"]
+    );
+    for (gone, told) in [
+        (&["a", "b"][..], "a-1"),
+        (&["a", "b", "c"], "c-1"),
+        (&["b"], "b-1"),
+    ] {
+        assert_eq!(
+            open_three_logs(gone).await.unwrap_err().to_string(),
+            format!("Could not open logs for {told} on machine-1."),
+            "gone: {gone:?}"
+        );
+    }
+}
+
 struct TrackedPending(Arc<AtomicBool>);
 
 impl Stream for TrackedPending {
