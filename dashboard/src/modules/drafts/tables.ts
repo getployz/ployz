@@ -28,6 +28,8 @@ export const draftPatch = pgTable("draft_patch", {
   patch: jsonb("patch").notNull().$type<Patch>(),
   /** Where staged new Services build from. One whose draft is gone may linger here: read them through `sourcesIn`. */
   sources: jsonb("sources").notNull().default({}).$type<StagedSources>(),
+  /** What the last Deploy from this staging tried to ship and why it didn't. Gone once it is tried again. */
+  unshipped: jsonb("unshipped").$type<{ readonly patch: Patch; readonly why: string }>(),
   revision: integer("revision").notNull().default(1),
   /** What made this proposal, once: a second import of the same Config Store Environment finds it here. */
   sourceKey: text("source_key"),
