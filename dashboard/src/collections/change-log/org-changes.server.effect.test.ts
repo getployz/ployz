@@ -12,6 +12,7 @@ interface FakePostgres {
   state: "healthy" | "silent" | "refusing" | "slow";
   /** Connections open, and no read is answered. */
   stalled: boolean;
+  opened: number;
   held: number;
   mostHeld: number;
 }
@@ -21,7 +22,7 @@ interface FakePostgres {
  * dropped, `refusing` fails at once, and `slow` answers each read after 15 seconds.
  */
 const makePostgres = Effect.gen(function* () {
-  const postgres: FakePostgres = { state: "healthy", stalled: false, held: 0, mostHeld: 0 };
+  const postgres: FakePostgres = { state: "healthy", stalled: false, opened: 0, held: 0, mostHeld: 0 };
   const rows = [{ cursor: "20", existing: [ACME], changes: [{ organizationId: ACME, sourceTable: "organization", xid: "15" }] }];
   const answers = Effect.succeed(asTestDouble<never[]>()(rows));
   const lost = new DatabaseQueryFailure({ cause: "connection lost" });
@@ -34,6 +35,7 @@ const makePostgres = Effect.gen(function* () {
   });
   const open = Effect.acquireRelease(
     Effect.sync(() => {
+      postgres.opened += 1;
       postgres.held += 1;
       postgres.mostHeld = Math.max(postgres.mostHeld, postgres.held);
     }),
@@ -61,7 +63,7 @@ it.effect("holds one connection however long Postgres is silent, and names the c
   yield* shutDown;
 }));
 
-it.effect("gives up a dead connection within 16 seconds after a run of quick failures", () => Effect.gen(function* () {
+it.effect("gives up a dead connection within 36 seconds after a run of quick failures", () => Effect.gen(function* () {
   const { postgres, watch, shutDown } = yield* makePostgres;
   postgres.state = "refusing";
   const heard = yield* firstChange(watch);
@@ -71,7 +73,7 @@ it.effect("gives up a dead connection within 16 seconds after a run of quick fai
   postgres.stalled = false;
   postgres.state = "healthy";
 
-  yield* TestClock.adjust("16 seconds");
+  yield* TestClock.adjust("36 seconds");
   assert.deepStrictEqual(heard.pollUnsafe(), Exit.succeed([["organization"]]));
   yield* shutDown;
 }));
@@ -90,21 +92,27 @@ it.effect("answers a new first tab at once, though the last tab left during a re
   yield* shutDown;
 }));
 
-it.effect("names a change though each read takes longer than the first timeout", () => Effect.gen(function* () {
+it.effect("names a change from a Postgres that takes 15 seconds a read, without dropping its connection", () => Effect.gen(function* () {
   const { postgres, watch, shutDown } = yield* makePostgres;
   postgres.state = "slow";
   const heard = yield* firstChange(watch);
-  yield* TestClock.adjust("30 seconds");
+  yield* TestClock.adjust("16 seconds");
   assert.deepStrictEqual(heard.pollUnsafe(), Exit.succeed([["organization"]]));
+  assert.strictEqual(postgres.opened, 1);
   yield* shutDown;
 }));
 
-it.effect("ends streams whose read outlasts every timeout, so they reconnect with less to scan", () => Effect.gen(function* () {
+it.effect("keeps a stream open while reads stall for 10 minutes, and names the change within 36 seconds of the next answer", () => Effect.gen(function* () {
   const { postgres, watch, shutDown } = yield* makePostgres;
   postgres.stalled = true;
   const heard = yield* firstChange(watch);
-  yield* TestClock.adjust("80 seconds");
-  assert.deepStrictEqual(heard.pollUnsafe(), Exit.succeed([]));
+  yield* TestClock.adjust("10 minutes");
+  assert.isUndefined(heard.pollUnsafe());
+  assert.strictEqual(postgres.mostHeld, 1);
+
+  postgres.stalled = false;
+  yield* TestClock.adjust("36 seconds");
+  assert.deepStrictEqual(heard.pollUnsafe(), Exit.succeed([["organization"]]));
   yield* shutDown;
 }));
 

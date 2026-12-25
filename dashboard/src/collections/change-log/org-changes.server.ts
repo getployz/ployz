@@ -1,27 +1,16 @@
 import "@tanstack/react-start/server-only";
-import { Array as Arr, Cause, Context, Effect, type Fiber, FiberSet, Latch, Layer, Option, Stream } from "effect";
+import { Array as Arr, Context, Effect, type Fiber, FiberSet, Latch, Layer, Option, Stream } from "effect";
 import type { ChangeSource } from "#/collections/change-log/change-log.sources";
 import { readLatestChanges } from "#/collections/change-log/change-log.server";
 import { DedicatedConnection, type DatabaseConnection } from "#/server/database.server";
 
 const POLL_INTERVAL = "250 millis";
 const CONNECT_TIMEOUT = "10 seconds";
-/**
- * How long a read may go unanswered. It doubles only after a read that timed out on a connection that did open, so a scan
- * that is only slow finishes, and stays short enough that a read sent into a dead connection is soon given up. A read
- * that outlasts the last step ends its streams: they reconnect with new cursors, which leave far less to scan.
- */
-const READ_TIMEOUT_MS = 10_000;
-const MAX_READ_TIMEOUT_MS = 40_000;
+/** How long a read may go unanswered: past any healthy read, and short enough that one sent into a dead connection is soon given up. */
+const READ_TIMEOUT = "30 seconds";
 
 /** How long the poll waits before it connects again after `failures` in a row: doubling from the poll interval, up to 5 s. */
 const retryMs = (failures: number) => Math.min(250 * 2 ** failures, 5_000);
-
-/** What one poll learned from its latest reads. A new poll starts afresh. */
-interface Pace {
-  failures: number;
-  readTimeoutMs: number;
-}
 
 /** One open stream. `changed` merges what its client has not taken yet, so a slow client holds at most every source table. */
 interface Watcher {
@@ -66,23 +55,14 @@ const makeOrganizationChanges = Effect.gen(function* () {
    * Answers only the streams open before the read starts: it may predate the cursor and Organization of one that joins
    * during it. A read that fails moves no cursor, so the next one covers it.
    */
-  const tick = Effect.fnUntraced(function* (connection: DatabaseConnection, pace: Pace) {
+  const tick = Effect.fnUntraced(function* (connection: DatabaseConnection) {
     const watching = [...watchers];
     const [first] = watching;
     if (first === undefined) return;
     const read = yield* readLatestChanges(connection, {
       organizationIds: [...new Set(watching.map((watcher) => watcher.organizationId))],
       since: watching.reduce((oldest, { cursor }) => (cursor < oldest ? cursor : oldest), first.cursor),
-    }).pipe(
-      Effect.timeout(pace.readTimeoutMs),
-      Effect.tapError((error) => Effect.sync(() => {
-        if (!Cause.isTimeoutError(error)) return;
-        if (pace.readTimeoutMs >= MAX_READ_TIMEOUT_MS) watching.forEach(end);
-        else pace.readTimeoutMs *= 2;
-      })),
-    );
-    pace.failures = 0;
-    pace.readTimeoutMs = READ_TIMEOUT_MS;
+    }).pipe(Effect.timeout(READ_TIMEOUT));
     const existing = new Set(read.existing);
     const changes = Arr.groupBy(read.changes, (change) => change.organizationId);
     const cursor = BigInt(read.cursor);
@@ -100,19 +80,20 @@ const makeOrganizationChanges = Effect.gen(function* () {
   });
 
   /** Polls on one connection until no stream is open. Any failure gives the connection up. */
-  const follow = Effect.fnUntraced(function* (pace: Pace) {
+  const follow = Effect.fnUntraced(function* (answered: () => void) {
     const connection = yield* open.pipe(Effect.timeout(CONNECT_TIMEOUT));
     while (watchers.size > 0) {
       yield* Effect.sleep(POLL_INTERVAL);
-      yield* tick(connection, pace);
+      yield* tick(connection);
+      answered();
     }
   }, Effect.scoped);
 
   const poll = Effect.gen(function* () {
-    const pace: Pace = { failures: 0, readTimeoutMs: READ_TIMEOUT_MS };
+    let failures = 0;
     while (watchers.size > 0) {
-      yield* follow(pace).pipe(Effect.catchCause((cause) => Effect.logError("Organization change log read failed.", cause).pipe(
-        Effect.andThen(Effect.sleep(retryMs(pace.failures++))),
+      yield* follow(() => { failures = 0; }).pipe(Effect.catchCause((cause) => Effect.logError("Organization change log read failed.", cause).pipe(
+        Effect.andThen(Effect.sleep(retryMs(failures++))),
       )));
     }
   });
