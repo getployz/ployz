@@ -154,7 +154,7 @@ pub(super) fn add(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
         let signer = super::deploy::run::signer(&config, &cleared)?;
         let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
         let cancellation = super::cancellation_on_ctrl_c();
-        let tidying_none = std::collections::BTreeSet::new();
+        let nothing_beside = ployz_client::patch::Beside::default();
         let deploying = ployz_client::patch::deploy(
             &mut authoring.client,
             &mounting,
@@ -162,7 +162,7 @@ pub(super) fn add(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
             &cancellation,
             Some(sender),
             &first_copies,
-            &tidying_none,
+            &nothing_beside,
         );
         let telling = async {
             let mut told = std::collections::BTreeSet::new();

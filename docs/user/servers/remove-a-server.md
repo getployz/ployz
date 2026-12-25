@@ -75,9 +75,9 @@ answer. For its volumes, see
 [When a volume's server goes down](../services/move-copy-or-restore-a-volume.md#when-a-volumes-server-goes-down).
 
 1. Open the server. While it shows as **Offline**, **Danger** offers **Forget server**.
-2. Click **Forget server**, type its name, then click **Forget** and verify with your passkey, as
-   for a removal.
-3. Deploy, so its services start on your other servers.
+2. Click **Forget server**, type its name, then click **Forget** and verify with your
+   passkey.
+3. [Bring services back](../services/scaling.md#when-a-server-goes-down).
 
 When the server still shows as up but doesn't answer, forget it from the CLI:
 
