@@ -63,6 +63,7 @@ Every command takes these flags:
 | [`ployz recover`](recover.md) | Open the Sealing Key with a recovery code |
 | [`ployz recovery`](recovery.md) | Back up the Sealing Key with a recovery code |
 | [`ployz region`](region.md) | List and rename regions |
+| [`ployz registry`](registry.md) | Save the logins your Servers pull private images with |
 | [`ployz schema`](schema.md) | Print every command as JSON |
 | [`ployz server`](server.md) | Manage Servers |
 | [`ployz service`](service.md) | Manage services |

@@ -27,21 +27,21 @@ were, and services that don't depend on it may have switched already.
 
 **Failed at pull**, with `Image nginx:1.27-alpne not found, or its registry needs credentials`
 
-The deploy stopped before any of its services changed. A registry answers the same way for a tag
-that doesn't exist and for a private image you have no access to.
+No service changed. A registry answers the same for a missing and a private image.
 
 - Check the service's **Image**, and that the tag is published.
-- A private image can't be pulled in this release. See
-  [Use a private image](../deploy/docker-image.md#use-a-private-image).
+- [Save a login](../deploy/docker-image.md#use-a-private-image) for a private image.
 - To go back to the version before, [roll back](../deploy/history-and-rollback.md#roll-back-a-service).
 
 **Failed at pull**, with `this Server won't pull the image with its registry login`, and why:
 
-- `Docker on this Server reaches … without TLS`: the registry is in the server's
-  `insecure-registries`. Serve it over TLS.
+- `Docker on this Server reaches … without TLS`: serve the registry over TLS, not in the
+  server's `insecure-registries`.
 - `Docker on this Server pulls Docker Hub images through a mirror`: remove `registry-mirrors` from
-  the server's Docker settings, or use a public image.
+  the server's Docker settings.
 - `write the image's registry in lowercase`: fix the image name, like `ghcr.io/acme/web`.
+- `goes through a Ployz name`: give the domain it names an A record.
+- `couldn't look up` or `didn't say where its logins go`: check the server's DNS.
 
 **Failed at pull**, with `Host registry.example.invalid does not resolve, so the image could not be pulled. Check the image's registry, or this Server's DNS`
 
