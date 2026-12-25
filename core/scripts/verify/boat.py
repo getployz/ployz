@@ -567,8 +567,12 @@ def forget_fingerprints(image):
             path.unlink(missing_ok=True)
 
 
+# Boat's own units and processes. Its platform updates add and drop them under a bake, whatever a run did.
+BOATS_OWN = "ascii-"
+
+
 def fingerprint(text):
-    """FINGERPRINT's output by section, without hold container names, ephemeral ports, or pids."""
+    """FINGERPRINT's output by section, without hold container names, ephemeral ports, pids, or Boat's own services."""
     fields, current = {}, None
     for line in text.splitlines():
         if line.startswith("== "):
@@ -576,7 +580,12 @@ def fingerprint(text):
         elif current is not None and line.strip():
             if line.count("|") == 3 and line.endswith("|1"):
                 line = "hold|" + line.split("|", 1)[1]
+            elif current is fields.get("enabled") and line.startswith(BOATS_OWN):
+                continue
             elif current is fields.get("listening"):
+                names = re.findall(r'\("([^"]+)"', line)
+                if names and all(name.startswith(BOATS_OWN) for name in names):
+                    continue
                 line = listener(line)
             current.append(line)
     return {name: sorted(lines) for name, lines in fields.items()}
@@ -607,7 +616,10 @@ def differences(expected, actual):
 
 
 # Bump when fingerprint() or listener() read FINGERPRINT's output differently, so no saved fingerprint outlives its reading.
-NORMALIZE = 1
+NORMALIZE = 2
+# A platform update also changes files every fresh clone holds, so a fingerprint older than this is taken again from the
+# next fresh clone. A stale one matches nothing, and every sandbox would be reset, rebooted and then deleted.
+FINGERPRINT_SECONDS = 86400
 
 
 def fingerprints(image):
@@ -615,6 +627,13 @@ def fingerprints(image):
     # The relay block's boot unit is part of every clone, so a fingerprint from before it starts over.
     script = hashlib.sha256(f"{NORMALIZE}\n{FINGERPRINT}\n{BLOCK_UNIT}".encode()).hexdigest()[:10]
     return REGISTRY / f"{image}.{script}.fingerprint"
+
+
+def fingerprint_due(image):
+    try:
+        return time.time() - fingerprints(image).stat().st_mtime > FINGERPRINT_SECONDS
+    except FileNotFoundError:
+        return True
 
 
 def bake_name():
@@ -899,8 +918,8 @@ ufw disable >/dev/null
 {relay_block(not self.run.get("cloud_relay"))}{REOPEN_DOCKER}
 {bake}""", "boot", *IMAGES], timeout=600)
         if (POOL_SIZE and not reused and self.run["image"] != SNAPSHOT and not self.run.get("cloud_relay")
-                and not fingerprints(self.run["image"]).exists()):
-            # The first fresh clone of a bake records what reset must return every later sandbox to.
+                and fingerprint_due(self.run["image"])):
+            # The day's first fresh clone of a bake records what reset must return every later sandbox to.
             captured = self.fingerprint(node)
             if "ssh" not in captured:
                 write(fingerprints(self.run["image"]), captured)

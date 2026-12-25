@@ -459,6 +459,16 @@ class Pool(unittest.TestCase):
         renamed = boat.fingerprint(clone.replace('("systemd",pid=1,fd=40),', ''))
         self.assertEqual(boat.differences(fresh, renamed), ["listening (-['tcp 0.0.0.0:22 sshd systemd'] +['tcp 0.0.0.0:22 sshd'])"])
 
+    def test_boats_own_services_come_and_go_but_a_runs_service_is_a_leftover(self):
+        fresh = boat.fingerprint('== enabled\nascii-fork-reid.service\ndocker.service\n== listening\n'
+                                 'tcp 0.0.0.0:22 users:(("sshd",pid=19,fd=3))\n')
+        parked = ('== enabled\nascii-file-cache-probe.timer\ndocker.service\n== listening\n'
+                  'udp 0.0.0.0:41000 users:(("ascii-capture",pid=7,fd=3))\ntcp 0.0.0.0:22 users:(("sshd",pid=20,fd=3))\n')
+        self.assertEqual(boat.differences(fresh, boat.fingerprint(parked)), [])
+        used = parked.replace("docker.service\n", "docker.service\nfakegh.service\n") + 'tcp 127.0.0.1:8099 users:(("python3",pid=9,fd=3))\n'
+        self.assertEqual(boat.differences(fresh, boat.fingerprint(used)),
+                         ["enabled (-[] +['fakegh.service'])", "listening (-[] +['tcp 127.0.0.1:8099 python3'])"])
+
     def test_a_run_claims_its_own_bake_newest_first_one_per_node_up_to_its_size(self):
         entries = [parked("bx_old", 1, at=1), parked("bx_new", 1, at=3), parked("bx_two", 2, at=2), parked("bx_three", 3, at=0),
                    parked("bx_other", 4, image="bake-b", at=9)]
@@ -770,6 +780,13 @@ class Pool(unittest.TestCase):
         provider.start(dict(name="machine-1"))
         self.assertEqual(boat.read(boat.fingerprints("bake-a")), {"containers": []})
         self.assertEqual([path.exists() for path in kept], [True, True, True])
+        # A Boat platform update changes what every fresh clone holds, so an old fingerprint gives way to the next clone's.
+        provider.fingerprint = lambda node: {"containers": [], "scratch": ["root/.new d"]}
+        provider.start(dict(name="machine-1"))
+        self.assertEqual(boat.read(boat.fingerprints("bake-a")), {"containers": []})
+        os.utime(boat.fingerprints("bake-a"), (0, 0))
+        provider.start(dict(name="machine-1"))
+        self.assertEqual(boat.read(boat.fingerprints("bake-a")), {"containers": [], "scratch": ["root/.new d"]})
 
     def test_a_bare_sandbox_opens_80_and_443_through_ufw(self):
         provider = self.provider("machine-1")
