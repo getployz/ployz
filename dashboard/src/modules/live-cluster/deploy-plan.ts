@@ -6,6 +6,7 @@
  */
 import type { Patch, PatchConflict, RequestedServiceSpec, SignedLine, Signed, StagedFile } from "@ployz/sdk";
 import { alreadyRuns, overlayPatch, signedLines, stagedFiles } from "@ployz/sdk/config";
+import { silentServers, secretWarnings, type LastKnown } from "./deploy-summary";
 import type { LiveNamespace } from "./live-cluster";
 
 const DIGEST = /@sha256:[0-9a-f]{64}$/u;
@@ -85,6 +86,37 @@ export function pinSpecs(specs: ReadonlyArray<RequestedServiceSpec>, pins: Reado
   }
   return { ok: true, specs: pinned, pins: [...byTag].map(([tag, image]) => ({ tag, image })) };
 }
+
+/** Staging as it stood when a person asked to deploy it or opened Details. Later edits wait for the next Deploy. */
+export type Review = {
+  /** What is signed: every staged change, or only a part such as the new Services that make a template's Volumes. */
+  readonly signs: Patch;
+  /** Staging's own copy of `signs`, which leaves staging once it runs. */
+  readonly staged: Patch;
+  readonly prepared: Prepared;
+  /** Each secret handed over or address hidden, in a sentence. */
+  readonly warnings: ReturnType<typeof secretWarnings>;
+  readonly silent: ReadonlyArray<string>;
+  readonly running: ReadonlySet<string>;
+};
+
+export function reviewOf({ signs, staged }: Pick<Review, "signs" | "staged">, live: LiveNamespace, sealedHere: Iterable<string>): Review {
+  const prepared = prepare(signs, live, sealedHere);
+  const silent = live.unanswered.map(({ name }) => name);
+  return {
+    signs, staged, prepared, silent, running: new Set(live.installed.map((spec) => spec.name)),
+    warnings: prepared.kind === "ready" ? secretWarnings(signs, prepared.lines, silent) : [],
+  };
+}
+
+/** What had to be asked before a Review can be signed: each tag's digest, and what each silent Server last held. */
+export type Checked = { readonly pinned: Pinned; readonly affected: string | null };
+
+export const checkedOf = ({ signs }: Review, pinned: Pinned, known: ReadonlyArray<LastKnown>): Checked => ({ pinned, affected: silentServers(signs, known) });
+
+/** Whether Deploy shows Details before it signs. A removal alone signs nothing, so no passkey would confirm it. */
+export const needsLook = ({ prepared, warnings }: Review, { pinned, affected }: Checked) =>
+  prepared.kind !== "ready" || prepared.specs.length === 0 || !pinned.ok || warnings.length > 0 || affected !== null;
 
 /**
  * Each Volume a new Service in the signed specs gives a birth naming its first Server, keyed by the name the Servers give it,

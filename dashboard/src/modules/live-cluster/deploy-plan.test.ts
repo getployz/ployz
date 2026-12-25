@@ -3,7 +3,7 @@ import type { Machine } from "@ployz/sdk/browser";
 import { environmentId } from "@ployz/sdk/config";
 import { containerFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import { describe, expect, it } from "vitest";
-import { firstCopiesOf, pinSpecs, prepare, ranOf } from "./deploy-plan";
+import { checkedOf, firstCopiesOf, needsLook, pinSpecs, prepare, ranOf, type Review } from "./deploy-plan";
 import { Fleet, readNamespace } from "./live-cluster";
 
 const DIGEST = `sha256:${"a".repeat(64)}`;
@@ -137,5 +137,31 @@ describe("ranOf", () => {
     expect(ranOf(staged, live)).toEqual(staged);
     expect(ranOf(toImage("web:3"), live)).toBeNull();
     expect(ranOf(staged, live)).toEqual(staged);
+  });
+});
+
+describe("needsLook", () => {
+  const WEB = "a".repeat(32) as ServiceId;
+  const signs: Patch = { namespace: "shop--prod", services: { [WEB]: { edit: { name: "web", edits: [{ command: { from: [], to: ["serve"] } }] } } } };
+  const ready = { kind: "ready", lines: [], files: [], specs: [spec("nginx:1.29")], removals: [], tags: [] } as const;
+  const plain: Review = { signs, staged: signs, prepared: ready, warnings: [], silent: [], running: new Set(["web"]) };
+  const pinned = pinSpecs([], []);
+  const off = (...held: string[]) => [{ name: "two", held: new Set(held) }];
+
+  it("asks for the passkey at once only when nothing is wrong", () => {
+    expect(needsLook(plain, checkedOf(plain, pinned, []))).toBe(false);
+    expect(needsLook(plain, checkedOf(plain, pinned, off("b".repeat(32))))).toBe(false);
+  });
+
+  it.each<[string, Partial<Review>, Parameters<typeof checkedOf>[1], Parameters<typeof checkedOf>[2]]>([
+    ["a conflict", { prepared: { kind: "conflicts", conflicts: [] } }, pinned, []],
+    ["nothing left to deploy", { prepared: { kind: "nothing" } }, pinned, []],
+    ["another Service's secret", { warnings: [[{ kind: "said", text: "web will be able to read db's TOKEN." }]] }, pinned, []],
+    ["a tag that can't be read", {}, { ok: false, why: "Couldn't read it." }, []],
+    ["a silent Server that runs it", {}, pinned, off(WEB)],
+    ["a removal alone, which no passkey confirms", { prepared: { ...ready, specs: [], removals: ["web"] } }, pinned, []],
+  ])("shows Details first for %s", (_name, change, pins, known) => {
+    const review = { ...plain, ...change };
+    expect(needsLook(review, checkedOf(review, pins, known))).toBe(true);
   });
 });

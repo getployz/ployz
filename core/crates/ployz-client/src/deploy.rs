@@ -1166,7 +1166,7 @@ pub enum PlanError {
     },
     #[error("Service {service} declares conflicting host socket publications")]
     ConflictingHostPublications { service: ServiceName },
-    #[error("Service {service} cannot fit because of known host socket conflicts")]
+    #[error("{service} can't start: not enough Servers have its port free.")]
     HostPortConflict { service: ServiceName },
     #[error("capacity unknown: an eligible Machine did not return fresh bridge telemetry")]
     CapacityUnknown,

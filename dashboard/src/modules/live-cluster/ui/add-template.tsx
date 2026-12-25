@@ -1,4 +1,4 @@
-import type { Patch, SealedIdentity } from "@ployz/sdk";
+import type { SealedIdentity } from "@ployz/sdk";
 import { environmentId, sealedDigest, volumeBirth } from "@ployz/sdk/config";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -12,13 +12,13 @@ import type { LiveNamespace } from "../live-cluster";
 import { useFleet, useLiveCluster } from "../live-cluster-provider";
 import { useStaging } from "../use-staging";
 import { generatedSecret, install, keepsData, TEMPLATES, type Template } from "../templates";
-import { DeployDialog } from "./deploy-bar";
+import type { Part } from "../use-deploy";
 
 /**
  * Services from the catalog, staged as new ones. Secrets are made and sealed here. A template that keeps data makes
  * its Volumes first, in a Deploy the passkey signs, on the Server the person picks, as `ployz volume add` does.
  */
-export function AddTemplate({ namespace, live, taken }: { namespace: string; live: LiveNamespace; taken: ReadonlySet<string> }) {
+export function AddTemplate({ namespace, live, taken, onMake }: { namespace: string; live: LiveNamespace; taken: ReadonlySet<string>; onMake: (part: Part) => void }) {
   const { sealed } = useLiveCluster();
   const fleet = useFleet();
   const { patch, stage } = useStaging(namespace);
@@ -26,7 +26,6 @@ export function AddTemplate({ namespace, live, taken }: { namespace: string; liv
   const [picked, setPicked] = useState<Template["id"]>(TEMPLATES[0]?.id ?? "");
   const [server, setServer] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [making, setMaking] = useState<{ readonly signs: Patch; readonly staged: Patch } | null>(null);
   const template = TEMPLATES.find((entry) => entry.id === picked);
   const servers = fleet?.reached ?? [];
   const home = server ?? (servers.length === 1 ? servers[0]?.id ?? null : null);
@@ -65,7 +64,7 @@ export function AddTemplate({ namespace, live, taken }: { namespace: string; liv
         if (mounting.size === 0) return toast.success(`${template.name} is staged. Deploy starts it.`);
         // Only the Services that mount a new Volume start now, each Volume on the server its birth names. They are the
         // specs made here, never Cloud's copy of them.
-        setMaking({
+        onMake({
           signs: { namespace, new: specs.filter((spec) => mounting.has(spec.name)) },
           // Staging's copy of the same drafts, which leave staging once they run.
           staged: { namespace, new: (saved.patch.new ?? []).filter((spec) => mounting.has(spec.name)) },
@@ -129,7 +128,6 @@ export function AddTemplate({ namespace, live, taken }: { namespace: string; liv
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      {making !== null ? <DeployDialog namespace={namespace} live={live} only={making.signs} shipped={making.staged} onClose={() => setMaking(null)} /> : null}
     </>
   );
 }
