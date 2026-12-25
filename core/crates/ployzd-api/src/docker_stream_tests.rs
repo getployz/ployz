@@ -4,73 +4,18 @@ use ployz_core::labels;
 use ployz_core::{ServiceId, ServiceName};
 use std::{sync::Arc, time::Duration};
 
-use futures_util::StreamExt;
 use ployz_core::{
-    ContainerId, ExecConfig, ExecOptions, ExecRequestFrame, ExecResponseFrame, LiveLogTarget,
-    LogBody, LogEntry, LogsOptions, MachineName, MachineRpcClient, OpaquePayload, TailLogsRequest,
-    op,
+    ContainerId, ExecConfig, ExecOptions, ExecRequestFrame, ExecResponseFrame, MachineRpcClient,
+    OpaquePayload,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio_stream::wrappers::{ReceiverStream, TcpListenerStream};
+use tokio_stream::wrappers::TcpListenerStream;
 use tonic::{Request, Status, transport::Server};
 
-use ployz_core::{ContainerKind, Namespace, ResolvedServiceSpec};
+use crate::machine_api::MachineApi;
+use ployz_core::ResolvedServiceSpec;
 use ployzd_core::docker::{ContainerRuntime, LocalDocker, MachineSpecStore};
 use ployzd_core::test_dir::TestDir;
-
-static DOCKER_NETWORK_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-const TEST_GATEWAY: ployz_core::MachineGateway =
-    ployz_core::MachineGateway(std::net::Ipv4Addr::new(10, 210, 0, 1));
-
-async fn ensure_ployz_network(docker: &bollard::Docker) -> bool {
-    match docker
-        .inspect_network(ployzd_core::network::DOCKER_NETWORK_NAME, None)
-        .await
-    {
-        Ok(_) => false,
-        Err(bollard::errors::Error::DockerResponseServerError {
-            status_code: 404, ..
-        }) => {
-            docker
-                .create_network(bollard::models::NetworkCreateRequest {
-                    name: ployzd_core::network::DOCKER_NETWORK_NAME.into(),
-                    ..Default::default()
-                })
-                .await
-                .unwrap();
-            true
-        }
-        Err(error) => panic!("failed to inspect Ployz Docker network: {error}"),
-    }
-}
-
-async fn cleanup_ployz_network(docker: &bollard::Docker, created: bool) {
-    if created {
-        docker
-            .remove_network(ployzd_core::network::DOCKER_NETWORK_NAME)
-            .await
-            .unwrap();
-    }
-}
-
-fn fixture_spec(service_id: &ServiceId, service_name: &ServiceName) -> ResolvedServiceSpec {
-    serde_json::from_value(serde_json::json!({
-        "service_id": service_id,
-        "name": service_name,
-        "mode": { "mode": "replicated", "replicas": 1 },
-        "container": {
-            "image": "alpine:3.23.3",
-            "environment": { "TOKEN": "service-secret" },
-            "pull_policy": "missing"
-        },
-        "pre_deploy": {
-            "command": ["true"],
-            "environment": { "TOKEN": "hook-secret" }
-        }
-    }))
-    .unwrap()
-}
-use crate::machine_api::MachineApi;
 
 #[tokio::test]
 async fn exec_forwards_output_while_docker_inspection_is_pending() {
@@ -1448,22 +1393,6 @@ async fn accept_docker_request(listener: &tokio::net::TcpListener) -> tokio::net
         .await
         .unwrap();
     reader.into_inner()
-}
-
-async fn exec_frames<const N: usize>(
-    client: &mut MachineRpcClient<tonic::transport::Channel>,
-    container_id: &ContainerId,
-    command: [&str; N],
-    detach: bool,
-) -> Result<Vec<ExecResponseFrame>, Status> {
-    let config = exec_config(container_id, command, detach);
-    let request = Request::new(tokio_stream::iter([config]));
-    let mut stream = client.exec(request).await?.into_inner();
-    let mut frames = Vec::new();
-    while let Some(frame) = stream.message().await? {
-        frames.push(ExecResponseFrame::decode(&frame).unwrap());
-    }
-    Ok(frames)
 }
 
 fn exec_config<const N: usize>(

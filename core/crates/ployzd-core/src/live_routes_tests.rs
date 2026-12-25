@@ -16,8 +16,8 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    Answer, AskError, Heard, LiveRoutes, POLL, Pool, Proxy, Question, READ_BOUND, READER_TTL,
-    REFRESH, Reading, Transport, WaitForChange, Waits, Watch,
+    Answer, AskError, Heard, LiveRoutes, POLL, Proxy, Question, READ_BOUND, READER_TTL, Reading,
+    Transport, WaitForChange, Waits, Watch,
 };
 use crate::ingress::PublishedRoutes;
 

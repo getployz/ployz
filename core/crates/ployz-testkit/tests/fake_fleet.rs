@@ -1,6 +1,6 @@
 //! The fake fleet's own checks: a scenario it refuses, and the bin the agent eval runs.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use ployz_testkit::fake_fleet::{FakeFleet, FakeFleetError, FleetFile, Scenario};
 use serde_json::{Value, json};

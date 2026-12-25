@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
-use super::{AgentRun, ServerClock, run};
+use super::{AgentRun, run};
 use crate::agent::probe::{ProbeConfig, Prober};
 use crate::domain::{AgentName, CheckId, Job, ProbeKey, ProbeKind, Region, Target, UnixMs};
 use crate::link::{ControlLink, LinkError, Pulled, ResultBatch};

@@ -84,8 +84,8 @@ pub(super) fn serving_local(
 mod tests {
     use tokio_util::sync::CancellationToken;
 
-    use super::{Participation, optional_plane, serving_local};
-    use crate::{machine_api::MachineApi, test_dir::TestDir};
+    use super::{Participation, serving_local};
+    use crate::test_dir::TestDir;
 
     fn gate_owner(name: &str) -> (TestDir, ployzd_core::machine::RecordOwner) {
         let root = TestDir::new(name);

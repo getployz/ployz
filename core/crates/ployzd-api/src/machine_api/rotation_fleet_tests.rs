@@ -383,11 +383,6 @@ impl Fleet {
         id
     }
 
-    /// A new copy of `name` on `index` brought In, whether or not the cluster has it yet.
-    async fn brought_in(&self, index: usize, key: &str, name: &str, r#gen: u64) -> ContainerId {
-        self.brought_in_as(index, key, spec(name), r#gen).await
-    }
-
     async fn brought_in_as(
         &self,
         index: usize,
@@ -409,17 +404,6 @@ impl Fleet {
         let reply = ensure(node, into(id, None, Some(CopyRotation::Pending))).await;
         assert_eq!(rotation_of(&reply), CopyRotation::In, "{reply:?}");
         id
-    }
-
-    async fn read_routes(&self, index: usize, service: &QualifiedService) -> RoutesRead {
-        let mut reader = self.node(index).service.clone();
-        let live = LiveRoutes::new(
-            self.id(index),
-            watch::channel(PublishedRoutes::default()).1,
-            Arc::new(Published(BTreeMap::new())),
-        );
-        reader.local = reader.local.clone().with_route_waits(Waits::new(live));
-        read_live_routes(&reader, service).await
     }
 
     /// `index`'s live routes read for `service`, through the proxies this fleet publishes.
@@ -447,16 +431,6 @@ impl Fleet {
             .mutate(move |store| store.set_assignments_for_test(members))
             .await
             .unwrap();
-    }
-
-    /// Give `index`'s reader a view whose profile of `profiled` no longer takes ingress.
-    fn without_ingress(&mut self, index: usize, profiled: usize) {
-        let mut machines: Vec<_> = self.nodes.iter().map(|node| node.row.clone()).collect();
-        machines[profiled].accepts_ingress = false;
-        let reader = &mut self.nodes[index].service;
-        *reader = reader
-            .clone()
-            .with_machines(MachineView::fixed(ViewedMachines::new(machines, vec![])));
     }
 }
 

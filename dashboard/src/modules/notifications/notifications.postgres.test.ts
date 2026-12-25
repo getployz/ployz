@@ -385,19 +385,3 @@ describe("notification store core operations", () => {
     expect(feed.active).toHaveLength(0);
   });
 });
-
-describe("listInboxNotifications performance (EXPLAIN ANALYZE)", () => {
-  type PlanNode = {
-    "Node Type": string;
-    "Relation Name"?: string;
-    Plans?: PlanNode[];
-  };
-
-  const collectSeqScans = (node: PlanNode, out: string[] = []): string[] => {
-    if (node["Node Type"] === "Seq Scan" && node["Relation Name"]) {
-      out.push(node["Relation Name"]);
-    }
-    for (const child of node.Plans ?? []) collectSeqScans(child, out);
-    return out;
-  };
-});

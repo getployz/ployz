@@ -2502,10 +2502,6 @@ mod commit_tests {
         Some(reqwest::Url::parse(text).unwrap())
     }
 
-    fn stored(store: &LocalMachineStore) -> LocalMachineRecord {
-        serde_json::from_slice(&fs::read(path(store.data_dir())).unwrap()).unwrap()
-    }
-
     #[test]
     fn member_removal_keeps_every_verified_key_across_import_and_restart() {
         use crate::machine::test_support::{ApprovingCluster, founder};

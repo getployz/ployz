@@ -383,7 +383,6 @@ fn walk(schema: &Value, path: &str, problems: &mut Vec<String>) {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
 
     use super::FieldPath;
 

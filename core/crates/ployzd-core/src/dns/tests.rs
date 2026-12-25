@@ -15,8 +15,8 @@ use hickory_server::{
 };
 use ployz_core::{
     Admission, ClusterName, ContainerAddress, ContainerId, ContainerKind, ContainerObservation,
-    ContainerRuntimeObservation, CopyRotation, DeploymentLogId, HealthObservation, MachineId,
-    Namespace, ResolvedServiceSpec, ServiceId, ServiceName, service_containers,
+    ContainerRuntimeObservation, CopyRotation, HealthObservation, MachineId, Namespace,
+    ResolvedServiceSpec, ServiceId, ServiceName, service_containers,
 };
 use serde_json::json;
 use tokio::{

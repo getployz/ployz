@@ -26,7 +26,7 @@ use super::{bridge::address::NoAddress, bridge::*, wireguard::*, *};
 use crate::network::{
     DOCKER_NETWORK_NAME, MeshPeer, NetworkError, WIREGUARD_INTERFACE_NAME,
     WIREGUARD_KEEPALIVE_SECONDS, WIREGUARD_PORT, WireGuardPrivateKey, attach_peer_selections,
-    docker_firewall::Ipv6Off, peers_for,
+    peers_for,
 };
 use crate::owners::ViewedMachines;
 

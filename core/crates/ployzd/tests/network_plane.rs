@@ -5,13 +5,10 @@ use std::{
 
 use ipnet::IpNet;
 use ployz_core::{
-    AdvertisedEndpoint, Machine, MachineId, MachineName, MachineSubnet, ManagementAddress,
-    PublicIpDiscovery, SelectedEndpoint, WaypostPublicKey, WireGuardPublicKey,
+    AdvertisedEndpoint, Machine, MachineId, MachineName, PublicIpDiscovery, SelectedEndpoint,
+    WaypostPublicKey, WireGuardPublicKey,
 };
-use ployzd::network::{
-    EndpointSelection, PeerStatus, allocate_machine_subnet, discover_network, management_address,
-    peers_for,
-};
+use ployzd::network::{EndpointSelection, PeerStatus, discover_network, peers_for};
 
 #[test]
 fn every_machine_table_rebuild_is_a_complete_directed_mesh() {

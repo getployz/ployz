@@ -1,6 +1,6 @@
 //! Tests for the Machine RPC boundary.
 
-use super::{MachineService, local_failure, store_error, withhold_opened};
+use super::{MachineService, local_failure, withhold_opened};
 use ployz_core::labels::CREATION_KEY;
 use ployz_core::{
     ContainerId, ContainerKind, ContainerObservation, ContainerRuntimeObservation, ForgetRequest,
@@ -9,7 +9,7 @@ use ployz_core::{
     RuntimeChangesRequest, ServiceId, op,
 };
 use ployzd_core::machine::local_machine::names_content;
-use ployzd_core::machine::{LocalMachineStore, RecordOwner, StoreError};
+use ployzd_core::machine::{LocalMachineStore, RecordOwner};
 use ployzd_core::progress::Answered as _;
 use std::{
     collections::{BTreeMap, BTreeSet},

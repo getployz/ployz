@@ -5,7 +5,6 @@ use std::{
     fs,
     net::{Ipv6Addr, TcpListener},
     os::unix::fs::{MetadataExt, PermissionsExt},
-    time::Duration,
 };
 
 use bollard::{

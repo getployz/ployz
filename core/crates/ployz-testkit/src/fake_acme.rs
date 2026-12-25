@@ -633,7 +633,7 @@ mod tests {
     use base64::Engine;
     use serde_json::{Value, json};
 
-    use super::{CertificateParams, FakeCa, KeyPair, URL_SAFE_NO_PAD};
+    use super::{FakeCa, URL_SAFE_NO_PAD};
 
     struct Acme {
         http: reqwest::Client,

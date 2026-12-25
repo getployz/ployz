@@ -2,8 +2,8 @@ use super::support::*;
 use ployz_core::{
     ContainerKind, CopyRole, DependencyCondition, DockerVolume, DockerVolumeStorageObservation,
     HttpProtocol, IngressHost, MachineFailure, MachineStorageObservation, PortPublication,
-    PreDeployHook, PreservedVolume, ProvisionedVolumeMaximumBytes, PruneRefusal, RpcError,
-    RpcErrorCode, ServiceAttempt, ServiceDependency, ServiceName, VolumeObservationFailure,
+    PreDeployHook, ProvisionedVolumeMaximumBytes, PruneRefusal, RpcError, RpcErrorCode,
+    ServiceAttempt, ServiceDependency, ServiceName, VolumeObservationFailure,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},

@@ -33,6 +33,5 @@ mod support {
     pub(crate) mod inspect_telemetry;
     pub(crate) mod memory;
 }
-mod version_cli;
 mod volume_layer3;
 mod workflow_layer3;

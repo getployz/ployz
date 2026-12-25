@@ -1,12 +1,7 @@
 //! The fake fleet as the eval sees it: through the SDK's unix `Connection` seam.
 
 use ployz::connect::Call;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::BTreeSet, path::Path, sync::Arc, time::Duration};
 
 use ployz::{
     cluster::Routes,
@@ -15,11 +10,8 @@ use ployz::{
     sdk::{self, ContainerLogInput, SealedNames},
 };
 use ployz_core::{
-    Asked, ContainerLocator, ContainerRefusalReason, ContainerWant, CopyRotation, DeploymentLogId,
-    Drain, EnsureContainerRequest, EnsuredContainer, InspectRequest, MachineName, MachineRelease,
-    MachineTarget, MachineUpgradeAttemptId, MachineVersion, QualifiedService,
-    ReadLiveRoutesRequest, RequestMachineUpgradeRequest, RouteQuestion, Routed, RpcError,
-    RpcErrorCode, RunRotation, RunTarget, StopOptions, op,
+    ContainerLocator, ContainerWant, Drain, EnsureContainerRequest, MachineName, MachineTarget,
+    RpcError, RpcErrorCode, StopOptions, op,
 };
 use ployz_testkit::fake_fleet::{FakeFleet, FleetFile, LedgerEntry, Scenario, container_id};
 use serde_json::{Value, json};

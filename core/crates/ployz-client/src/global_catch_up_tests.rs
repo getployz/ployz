@@ -2,11 +2,11 @@
 
 use ployz_core::error_chain;
 
+use ployz_core::MachineFailure;
 use ployz_core::{
     Ciphertext, ContainerObservation, ContainerRuntimeObservation, MachineId, Placement,
     PrivateAccessSet, ResolvedUpdateConfig, ServiceMode, ServiceObservation,
 };
-use ployz_core::{CopyRotation, MachineFailure};
 
 use super::*;
 use crate::enrollment::catch_up::joined_catch_up_error;

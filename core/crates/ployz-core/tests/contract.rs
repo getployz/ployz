@@ -18,7 +18,6 @@ use ployz_core::{
     RpcRequestBody, RpcResponse, RpcResponseBody, RunRotation, ServiceId, ServiceName,
     VolumeSource, grpc_frame_length, labels, op,
 };
-use prost::Message;
 use serde_json::{Value, json};
 
 const MACHINE_ID: &str = "0123456789abcdef0123456789abcdef";

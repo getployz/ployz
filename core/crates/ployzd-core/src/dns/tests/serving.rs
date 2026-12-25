@@ -27,7 +27,7 @@ use crate::{
         forward::{Handler, Upstreams, served_at},
         process::{Follower, adopt, bind, serve_on},
         projection::Answers,
-        publication::{Admission, Binding, Publication, PublicationFile, Refused, Table},
+        publication::{Binding, Publication, PublicationFile, Table},
         service::DnsService,
     },
     machine::test_support::founder,

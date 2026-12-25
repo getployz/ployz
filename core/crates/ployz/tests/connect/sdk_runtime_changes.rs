@@ -5,15 +5,14 @@ use std::time::Duration;
 use ployz::sdk;
 use ployz_core::{
     CapabilityName, ContractDescription, DESCRIBE_CONTRACT_CAPABILITY, DockerVolume,
-    DockerVolumeId, DockerVolumeName, MachineId, MachineRpcClient, PROTOCOL_MAJOR,
-    RUNTIME_CHANGES_CAPABILITY, Row, RowKind, RowOp, RpcErrorCode, RuntimeChange,
-    RuntimeChangesRequest, RuntimeRows, op,
+    DockerVolumeId, DockerVolumeName, MachineId, PROTOCOL_MAJOR, RUNTIME_CHANGES_CAPABILITY, Row,
+    RowKind, RowOp, RpcErrorCode, RuntimeChange, RuntimeChangesRequest, RuntimeRows,
 };
 use tokio::time::timeout;
-use tonic::{Request, Status, codec::CompressionEncoding};
+use tonic::Status;
 
 use super::sdk::advertised_description;
-use super::support::{DescribeOutcome, DiscoveryService, serve_discovery};
+use super::support::{DescribeOutcome, DiscoveryService};
 use super::unix_session::{self, FakeMachine, UnixSession};
 
 const FROZEN_ROWS: &str =

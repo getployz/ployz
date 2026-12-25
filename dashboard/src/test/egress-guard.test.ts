@@ -1,11 +1,8 @@
 import type { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
 import http, { createServer, type Server } from "node:http";
 import https from "node:https";
 import type { AddressInfo } from "node:net";
 import net from "node:net";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import tls from "node:tls";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { allowsHost } from "#/test/egress-guard";
@@ -60,20 +57,6 @@ describe("the test egress guard", () => {
 
     it("lets http.get reach localhost", async () => {
       expect(await answer(http.get(`http://localhost:${port}/`))).toBe("ok");
-    });
-  });
-
-  describe("on a Unix socket", () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "egress-guard-"));
-    const socketPath = path.join(dir, "http.sock");
-    let server: Server;
-    beforeAll(async () => {
-      server = createServer((_, response) => response.end("ok"));
-      await new Promise<void>((resolve) => server.listen(socketPath, resolve));
-    });
-    afterAll(async () => {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-      rmSync(dir, { recursive: true, force: true });
     });
   });
 

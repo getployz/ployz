@@ -382,7 +382,6 @@ fn publish(published: &watch::Sender<Arc<LocalMachineRecord>>, record: &LocalMac
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
 
     use ployz_core::{AdvertisedEndpoint, LocalMachinePhase, MachineName};
 

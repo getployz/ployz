@@ -132,15 +132,10 @@ fn connection(id: char) -> Connection {
         .with_machine_id(machine_id(id))
 }
 
-struct Pinned {
-    client: Client,
-    fleet: Arc<Fleet>,
-}
-
 /// Machines `a`, `b` and `c` as daemons, entered through `a`. The client holds a Full
 /// connection to `b` when `full` says so; none reaches `c`. The log starts after the entry's
 /// confirmation, which it keeps in `confirmed`.
-async fn pinned(full: bool) -> (Pinned, Vec<Seen>) {
+async fn pinned(full: bool) -> (Client, Vec<Seen>) {
     let log = Log::default();
     let mut channels = BTreeMap::new();
     for id in ['a', 'b', 'c'] {
@@ -150,7 +145,7 @@ async fn pinned(full: bool) -> (Pinned, Vec<Seen>) {
         channels,
         dials: Mutex::default(),
     });
-    let connector: Arc<dyn Connector> = fleet.clone();
+    let connector: Arc<dyn Connector> = fleet;
     let mut client = crate::connect::connect_one(
         &connection('a'),
         &ConnectionSource::Direct,
@@ -164,10 +159,8 @@ async fn pinned(full: bool) -> (Pinned, Vec<Seen>) {
         client = client.with_routes(Routes::chosen(vec![connection('b')], false));
     }
     let confirmed = std::mem::take(&mut *log.lock().unwrap());
-    (Pinned { client, fleet }, confirmed)
+    (client, confirmed)
 }
-
-impl Pinned {}
 
 /// A daemon that answers `ListMachines` with no Machines after `delay`, and anything else with
 /// an error.
@@ -341,19 +334,19 @@ fn failed_ids<T>(result: &PartialResult<T, RpcError>) -> Vec<MachineId> {
 /// the others in the order the list gave them, whichever answered first.
 #[tokio::test]
 async fn a_read_fan_out_omits_machines_that_do_not_invite_it_and_reports_the_rest_in_list_order() {
-    let (pinned, _) = pinned(false).await;
+    let (client, _) = pinned(false).await;
     let machines = [
         observed('c', MembershipObservation::Up),
         observed('b', MembershipObservation::Down),
         observed('a', MembershipObservation::Up),
     ];
 
-    let storage = pinned.client.inspect_storage(&machines).await;
+    let storage = client.inspect_storage(&machines).await;
     assert!(storage.successes.is_empty());
     assert_eq!(failed_ids(&storage), [machine_id('c'), machine_id('a')]);
     assert_eq!(storage.omissions, [machine_id('b')]);
 
-    let volumes = pinned.client.list_volumes(&machines).await;
+    let volumes = client.list_volumes(&machines).await;
     assert!(volumes.successes.is_empty());
     assert_eq!(failed_ids(&volumes), [machine_id('c'), machine_id('a')]);
     assert_eq!(volumes.omissions, [machine_id('b')]);
@@ -364,7 +357,7 @@ async fn a_read_fan_out_omits_machines_that_do_not_invite_it_and_reports_the_res
         machines[1].machine.clone(),
         machines[2].machine.clone(),
     ];
-    let images = pinned.client.list_images(None, &targets).await;
+    let images = client.list_images(None, &targets).await;
     assert!(images.successes.is_empty());
     assert_eq!(
         failed_ids(&images),

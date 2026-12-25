@@ -2335,39 +2335,6 @@ esac
         std::env::temp_dir().join(format!("{prefix}-{}", ployz_core::MachineId::random()))
     }
 
-    /// A Docker whose names are the lines of `store`, each `<name> <digest>`. A digest's
-    /// content exists while any name holds it, so removing its last name frees it.
-    fn docker_with_a_store(root: &std::path::Path) -> PathBuf {
-        std::fs::create_dir(root).unwrap();
-        std::fs::write(root.join("store"), "").unwrap();
-        let docker = root.join("docker");
-        crate::docker::test_support::write_script(
-            &docker,
-            r#"#!/bin/sh
-cd "$(dirname "$0")"
-[ "$1" = --host ] && shift 2
-printf '%s\n' "$*" >> calls
-digest() { awk -v name="$1" '$1 == name { print $2 }' store; }
-drop() { awk -v name="$1" '$1 != name' store > store.new; mv store.new store; }
-case "$1 $2" in
-  'image inspect')
-    held=$(digest "$3")
-    if [ -z "$held" ]; then echo "No such image: $3" >&2; exit 1; fi
-    case "$5" in
-      '{{json'*) echo "{\"digest\":\"$held\"}" ;;
-      *) awk -v held="$held" '$2 == held { print $1 }' store ;;
-    esac ;;
-  'image rm')
-    if [ -z "$(digest "$3")" ]; then echo "No such image: $3" >&2; exit 1; fi
-    drop "$3" ;;
-  'pull --platform') echo "$4 ${4##*@}" >> store ;;
-  'tag --') held=$(digest "$3"); drop "$4"; echo "$4 $held" >> store ;;
-esac
-"#,
-        );
-        docker
-    }
-
     /// A ledger that won't parse, such as one an append tore, is set aside, and the next
     /// staging name is recorded in a new one, whole. Once Docker holds that name beside
     /// its retention name, the sweep removes it.

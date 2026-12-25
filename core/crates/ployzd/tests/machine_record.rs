@@ -8,14 +8,13 @@ use std::{
 };
 
 use ployz_core::{
-    AdvertisedEndpoint, ClientKey, EnrollAs, EnrollRequest, Enrolled, InspectRequest, LeaveRequest,
-    Left, LeftPhase, LocalMachinePhase, Machine, MachineId, MachineName, MachineRuntime,
-    MachineUpdate, ManagementClientLabel, PublicIpUpdate, SelectedEndpoint,
-    SetManagementClientRequest,
+    AdvertisedEndpoint, ClientKey, EnrollAs, EnrollRequest, Enrolled, InspectRequest,
+    LocalMachinePhase, Machine, MachineId, MachineName, MachineRuntime, MachineUpdate,
+    ManagementClientLabel, PublicIpUpdate, SelectedEndpoint, SetManagementClientRequest,
 };
 use ployzd::machine::{
-    LocalMachine, LocalMachineBody, LocalMachineError, LocalMachinePrior, LocalMachineRecord,
-    LocalMachineStore, ParticipationOrigin, RecordOwner, RosterIdentity, StoreError,
+    LocalMachine, LocalMachineBody, LocalMachineError, LocalMachineRecord, LocalMachineStore,
+    ParticipationOrigin, RecordOwner, RosterIdentity, StoreError,
     test_support::{self, ApprovingCluster},
 };
 use ployzd::network::WireGuardPrivateKey;
