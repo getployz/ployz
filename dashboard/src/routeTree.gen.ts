@@ -54,6 +54,9 @@ import { Route as ApiGithubWebhookRouteImport } from './routes/api/github/webhoo
 import { Route as ApiMailUnsubscribeRouteImport } from './routes/api/mail/unsubscribe'
 import { Route as ApiOrgChangesRouteImport } from './routes/api/org/changes'
 import { Route as ApiRuntimeEventsRouteImport } from './routes/api/runtime/events'
+import { Route as ApiRuntimeLogHistoryServicesRouteImport } from './routes/api/runtime/log-history-services'
+import { Route as ApiRuntimeLogHistoryStatusRouteImport } from './routes/api/runtime/log-history-status'
+import { Route as ApiRuntimeLogsRouteImport } from './routes/api/runtime/logs'
 import { Route as DotwellKnownOauthAuthorizationServerApiAuthRouteImport } from './routes/[.]well-known/oauth-authorization-server/api/auth'
 import { Route as ProtectedCloudOrganizationSlugIndexRouteImport } from './routes/_protected/cloud/$organizationSlug/index'
 import { Route as ProtectedCloudOrganizationSlugOrgRouteRouteImport } from './routes/_protected/cloud/$organizationSlug/_org/route'
@@ -325,6 +328,23 @@ const ApiOrgChangesRoute = ApiOrgChangesRouteImport.update({
 const ApiRuntimeEventsRoute = ApiRuntimeEventsRouteImport.update({
   id: '/api/runtime/events',
   path: '/api/runtime/events',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiRuntimeLogHistoryServicesRoute =
+  ApiRuntimeLogHistoryServicesRouteImport.update({
+    id: '/api/runtime/log-history-services',
+    path: '/api/runtime/log-history-services',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiRuntimeLogHistoryStatusRoute =
+  ApiRuntimeLogHistoryStatusRouteImport.update({
+    id: '/api/runtime/log-history-status',
+    path: '/api/runtime/log-history-status',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiRuntimeLogsRoute = ApiRuntimeLogsRouteImport.update({
+  id: '/api/runtime/logs',
+  path: '/api/runtime/logs',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DotwellKnownOauthAuthorizationServerApiAuthRoute =
@@ -647,6 +667,9 @@ export interface FileRoutesByFullPath {
   '/api/mail/unsubscribe': typeof ApiMailUnsubscribeRoute
   '/api/org/changes': typeof ApiOrgChangesRoute
   '/api/runtime/events': typeof ApiRuntimeEventsRoute
+  '/api/runtime/log-history-services': typeof ApiRuntimeLogHistoryServicesRoute
+  '/api/runtime/log-history-status': typeof ApiRuntimeLogHistoryStatusRoute
+  '/api/runtime/logs': typeof ApiRuntimeLogsRoute
   '/.well-known/oauth-authorization-server/': typeof DotwellKnownOauthAuthorizationServerIndexRoute
   '/.well-known/oauth-protected-resource/': typeof DotwellKnownOauthProtectedResourceIndexRoute
   '/cloud/': typeof ProtectedCloudIndexRoute
@@ -731,6 +754,9 @@ export interface FileRoutesByTo {
   '/api/mail/unsubscribe': typeof ApiMailUnsubscribeRoute
   '/api/org/changes': typeof ApiOrgChangesRoute
   '/api/runtime/events': typeof ApiRuntimeEventsRoute
+  '/api/runtime/log-history-services': typeof ApiRuntimeLogHistoryServicesRoute
+  '/api/runtime/log-history-status': typeof ApiRuntimeLogHistoryStatusRoute
+  '/api/runtime/logs': typeof ApiRuntimeLogsRoute
   '/.well-known/oauth-authorization-server': typeof DotwellKnownOauthAuthorizationServerIndexRoute
   '/.well-known/oauth-protected-resource': typeof DotwellKnownOauthProtectedResourceIndexRoute
   '/cloud': typeof ProtectedCloudIndexRoute
@@ -818,6 +844,9 @@ export interface FileRoutesById {
   '/api/mail/unsubscribe': typeof ApiMailUnsubscribeRoute
   '/api/org/changes': typeof ApiOrgChangesRoute
   '/api/runtime/events': typeof ApiRuntimeEventsRoute
+  '/api/runtime/log-history-services': typeof ApiRuntimeLogHistoryServicesRoute
+  '/api/runtime/log-history-status': typeof ApiRuntimeLogHistoryStatusRoute
+  '/api/runtime/logs': typeof ApiRuntimeLogsRoute
   '/.well-known/oauth-authorization-server/': typeof DotwellKnownOauthAuthorizationServerIndexRoute
   '/.well-known/oauth-protected-resource/': typeof DotwellKnownOauthProtectedResourceIndexRoute
   '/_protected/cloud/': typeof ProtectedCloudIndexRoute
@@ -909,6 +938,9 @@ export interface FileRouteTypes {
     | '/api/mail/unsubscribe'
     | '/api/org/changes'
     | '/api/runtime/events'
+    | '/api/runtime/log-history-services'
+    | '/api/runtime/log-history-status'
+    | '/api/runtime/logs'
     | '/.well-known/oauth-authorization-server/'
     | '/.well-known/oauth-protected-resource/'
     | '/cloud/'
@@ -993,6 +1025,9 @@ export interface FileRouteTypes {
     | '/api/mail/unsubscribe'
     | '/api/org/changes'
     | '/api/runtime/events'
+    | '/api/runtime/log-history-services'
+    | '/api/runtime/log-history-status'
+    | '/api/runtime/logs'
     | '/.well-known/oauth-authorization-server'
     | '/.well-known/oauth-protected-resource'
     | '/cloud'
@@ -1079,6 +1114,9 @@ export interface FileRouteTypes {
     | '/api/mail/unsubscribe'
     | '/api/org/changes'
     | '/api/runtime/events'
+    | '/api/runtime/log-history-services'
+    | '/api/runtime/log-history-status'
+    | '/api/runtime/logs'
     | '/.well-known/oauth-authorization-server/'
     | '/.well-known/oauth-protected-resource/'
     | '/_protected/cloud/'
@@ -1165,6 +1203,9 @@ export interface RootRouteChildren {
   ApiMailUnsubscribeRoute: typeof ApiMailUnsubscribeRoute
   ApiOrgChangesRoute: typeof ApiOrgChangesRoute
   ApiRuntimeEventsRoute: typeof ApiRuntimeEventsRoute
+  ApiRuntimeLogHistoryServicesRoute: typeof ApiRuntimeLogHistoryServicesRoute
+  ApiRuntimeLogHistoryStatusRoute: typeof ApiRuntimeLogHistoryStatusRoute
+  ApiRuntimeLogsRoute: typeof ApiRuntimeLogsRoute
   DotwellKnownOauthAuthorizationServerIndexRoute: typeof DotwellKnownOauthAuthorizationServerIndexRoute
   DotwellKnownOauthProtectedResourceIndexRoute: typeof DotwellKnownOauthProtectedResourceIndexRoute
   ApiCheckinIndexRoute: typeof ApiCheckinIndexRoute
@@ -1500,6 +1541,27 @@ declare module '@tanstack/react-router' {
       path: '/api/runtime/events'
       fullPath: '/api/runtime/events'
       preLoaderRoute: typeof ApiRuntimeEventsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/runtime/log-history-services': {
+      id: '/api/runtime/log-history-services'
+      path: '/api/runtime/log-history-services'
+      fullPath: '/api/runtime/log-history-services'
+      preLoaderRoute: typeof ApiRuntimeLogHistoryServicesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/runtime/log-history-status': {
+      id: '/api/runtime/log-history-status'
+      path: '/api/runtime/log-history-status'
+      fullPath: '/api/runtime/log-history-status'
+      preLoaderRoute: typeof ApiRuntimeLogHistoryStatusRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/runtime/logs': {
+      id: '/api/runtime/logs'
+      path: '/api/runtime/logs'
+      fullPath: '/api/runtime/logs'
+      preLoaderRoute: typeof ApiRuntimeLogsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/.well-known/oauth-authorization-server/api/auth': {
@@ -2054,6 +2116,9 @@ const rootRouteChildren: RootRouteChildren = {
   ApiMailUnsubscribeRoute: ApiMailUnsubscribeRoute,
   ApiOrgChangesRoute: ApiOrgChangesRoute,
   ApiRuntimeEventsRoute: ApiRuntimeEventsRoute,
+  ApiRuntimeLogHistoryServicesRoute: ApiRuntimeLogHistoryServicesRoute,
+  ApiRuntimeLogHistoryStatusRoute: ApiRuntimeLogHistoryStatusRoute,
+  ApiRuntimeLogsRoute: ApiRuntimeLogsRoute,
   DotwellKnownOauthAuthorizationServerIndexRoute:
     DotwellKnownOauthAuthorizationServerIndexRoute,
   DotwellKnownOauthProtectedResourceIndexRoute:

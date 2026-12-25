@@ -182,6 +182,6 @@ it("sends a Machine's error as fixed copy, never its text", async () => {
       { type: "source_error", machineId: "m", containerId: "c", message: "Container logs are unavailable." },
     ]);
     expect(body).not.toContain("7351908642");
-    expect(error).toHaveBeenCalledWith("A container log source failed.", expect.objectContaining({ message: "boom: TOKEN=73519086427351908642" }));
+    expect(error).toHaveBeenCalledWith("A container log source failed.", { machineId: "m", containerId: "c", code: undefined });
   } finally { error.mockRestore(); }
 });
