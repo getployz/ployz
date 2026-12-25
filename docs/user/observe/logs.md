@@ -20,7 +20,8 @@ shows them.
 and shows the matches in time order, newest at the bottom. Scroll up for older ones. Clear the search to follow live logs again. Without log
 history, it filters only the lines loaded in the page.
 
-To see one service's lines, pick it in **All services**.
+To see one service's lines, pick it in **All services**, or click **Logs** beside one of its
+deploys in **History**.
 
 ![The Logs page, with service and server filters](../images/logs-page.png)
 
@@ -87,19 +88,9 @@ Ployz hides your Sealed values before a line leaves the server. See
 ## When logs are off
 
 Live output always streams from your servers. Older lines and search come from Ployz Cloud's log
-history. The Logs page says when Cloud has none, and a service's **Logs** tab says the rest:
-
-- **Log history isn’t set up.** This Cloud has no ClickHouse. On a
-  [self-hosted](../self-hosting.md#keep-logs-and-metrics-in-cloud-optional) Cloud, its operator
-  turns on the `observe` profile. Live output still works, and search covers only the lines loaded
-  in the page.
-- **This service isn’t sending logs yet.** A container started before this release still uses
-  Docker's old log settings, so its logs never reach Cloud. Deploy it again with `ployz deploy`
-  to replace it.
-- **A server hasn’t sent logs for 5 minutes.** Its log collector may be stopped or unable to reach
-  Cloud, or the service may just be quiet. The page links to the server. Cloud can't tell a quiet
-  service from a stopped collector yet, so a server that prints little can show this too. It goes
-  away when the server sends a line.
+history. **Log history isn’t set up** on the Logs page means this Cloud has no ClickHouse. On a
+[self-hosted](../self-hosting.md#keep-logs-and-metrics-in-cloud-optional) Cloud, its operator
+turns on the `observe` profile. Until then, search covers only the lines loaded in the page.
 
 A removed service keeps its logs in Cloud history for 30 days, with each Sealed value shown as
 `[secret NAME]`. Open them from **Logs** with the service selected. Cloud history holds only what
@@ -146,13 +137,11 @@ server's logs to Cloud until you redeploy or remove that container. The lines wa
 - **Levels come from the line.** A JSON `level`, `lvl` or `severity` field, a logfmt `level=`, or
   a leading `ERROR`, `WARN`, `INFO` or `DEBUG` (or a tag such as `[error]`), after any
   timestamp, sets it. A line without one counts as **Info**, stderr included.
-- **The dashboard never shows a Sealed value.** It replaces each one with `[secret NAME]`, and a
-  variable you seal while you watch is scrubbed from the next lines on. A variable whose `${{ … }}`
+- **The dashboard never shows a Sealed value.** Your server replaces each one with
+  `[secret NAME]`. A variable whose `${{ … }}`
   reads a Sealed value is scrubbed whole too; one that reads only plain values shows as it is. A container a deploy
   removed is still checked against the variables it ran with, which its server kept beside its
-  logs. The server replaces the Sealed values it holds before a line leaves it, so lines always
-  show: if Cloud can't read which variables are Sealed yet, it replaces every variable's value
-  until it can. When a server fails, the banner says **Container logs are unavailable.** instead
+  logs. When a server fails, the banner says **Container logs are unavailable.** instead
   of quoting the server's error.
 - **A server that doesn't answer is named** in a banner above the log, and the other servers'
   lines still show.
@@ -166,4 +155,5 @@ server's logs to Cloud until you redeploy or remove that container. The lines wa
 - **Lines name where they came from** when that varies in view: the service, the server, and the
   container's short id when a deploy replaced a container on the same server, so the old copy's
   shutdown reads apart from the new one's start.
-- **Leaving a log closes its stream.** Coming back reopens it and shows the latest lines.
+- **Leaving a log closes its stream.** Coming back reopens it and shows the latest lines. Someone
+  you remove from the organization stops getting lines within about 5 seconds.

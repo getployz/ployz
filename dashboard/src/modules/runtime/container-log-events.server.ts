@@ -1,5 +1,5 @@
 import { projectContainerLog } from "./container-log.collection";
-import type { LogEvent } from "@ployz/sdk";
+import type { LogEvent, LogSourceError } from "@ployz/sdk";
 import { eventStreamResponse, sseEvent } from "#/server/event-stream";
 
 // A stream that ends, however it ends, is retried by the browser after `retry`; the viewer never sees it drop.
@@ -12,7 +12,7 @@ const HELD_MAX = 1_000;
 
 type ContainerLogStreamEvent = LogEvent | { type: "live" } | { type: "hidden" };
 
-/** How often an open stream rereads what the Organization shows Ployz support. */
+/** How often an open stream checks that its reader may still read the logs, so the longest it outlives their access. */
 const RECHECK_MS = 5_000;
 
 /**
@@ -71,8 +71,9 @@ export async function* backfillThenFollow(tail: AsyncIterable<LogEvent>, follow:
 }
 
 /**
- * Support's stream, closed once the Organization hides its container logs: what it shows is read again every
- * RECHECK_MS while lines flow. A failed read ends the stream, and the browser's reconnect authorizes afresh.
+ * A stream that lasts only while its reader may read the logs: `shown` authorizes again every RECHECK_MS. It fails once
+ * they're signed out or lose access, which ends the stream, and the browser's reconnect is refused. False, for Ployz
+ * support once the Organization hides its logs, says so first.
  */
 export async function* whileLogsShown(events: AsyncIterable<ContainerLogStreamEvent>, shown: () => Promise<boolean>, recheckMs = RECHECK_MS): AsyncIterable<ContainerLogStreamEvent> {
   const reader = events[Symbol.asyncIterator]();
@@ -106,11 +107,11 @@ export async function* whileLogsShown(events: AsyncIterable<ContainerLogStreamEv
   }
 }
 
-/** What the viewer says for a source that failed. A Machine's error can quote its output, so its text stays in the server log. */
+/** What the viewer says for a source that failed. A Machine's error can quote its output, so its text goes nowhere. */
 export const LOGS_UNAVAILABLE = "Container logs are unavailable.";
 
-export function withheld<Failure extends { message: string }>(failure: Failure): Failure {
-  console.error("A container log source failed.", failure);
+export function withheld(failure: LogSourceError): LogSourceError {
+  console.error("A container log source failed.", { machineId: failure.machineId, containerId: failure.containerId, code: failure.code });
   return { ...failure, message: LOGS_UNAVAILABLE };
 }
 

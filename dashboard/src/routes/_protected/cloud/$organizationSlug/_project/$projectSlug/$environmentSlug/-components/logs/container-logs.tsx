@@ -25,13 +25,14 @@ const LOG_HISTORY_DOCS = selfHostGuideUrl("keep-logs-and-metrics-in-cloud-option
 const LEVELS = ["error", "warn", "info", "debug"] as const;
 const levelTone = { error: "text-destructive", warn: "text-warning", info: null, debug: "text-muted-foreground" } as const;
 
-export function ContainerLogs({ selection }: { selection: ContainerLogSelection }) {
+/** `service` is the one it opens on, which the reader can then change. */
+export function ContainerLogs({ selection, service = "" }: { selection: ContainerLogSelection; service?: string | undefined }) {
   const scope = useCollectionScope();
-  const key = JSON.stringify([scope.sessionId, scope.userId, selection]);
-  return <LogViewer key={key} selection={selection} />;
+  const key = JSON.stringify([scope.sessionId, scope.userId, selection, service]);
+  return <LogViewer key={key} selection={selection} openedOn={service} />;
 }
 
-function LogViewer({ selection }: { selection: ContainerLogSelection }) {
+function LogViewer({ selection, openedOn }: { selection: ContainerLogSelection; openedOn: string }) {
   const scope = useCollectionScope();
   const stream = getContainerLogStream(selection, scope);
   const { collection } = stream;
@@ -53,7 +54,7 @@ function LogViewer({ selection }: { selection: ContainerLogSelection }) {
     return () => clearTimeout(wait);
   }, [stream, historyOn, search]);
   const [machine, setMachine] = useState("");
-  const [service, setService] = useState("");
+  const [service, setService] = useState(openedOn);
   useEffect(() => {
     if (historyOn) stream.focus(service);
   }, [stream, historyOn, service]);
@@ -81,9 +82,9 @@ function LogViewer({ selection }: { selection: ContainerLogSelection }) {
   const machines = new Map(loaded.map(row => [row.machineId, row.machineName]));
   // Cloud's history knows Services whose lines aren't loaded, such as a removed one, so the picker offers them too.
   const stored = useQuery(logHistoryServicesQueryOptions(selection, historyOn && !selection.serviceId)).data ?? [];
-  const services = [...new Set([...loaded.map(row => row.serviceName), ...stored])].sort();
+  const services = [...new Set([...loaded.map(row => row.serviceName), ...stored, ...(openedOn ? [openedOn] : [])])].sort();
   // A filter shows only with something to pick.
-  const servicesVary = !selection.serviceId && services.length > 1;
+  const servicesVary = !selection.serviceId && (services.length > 1 || openedOn !== "");
   const machinesVary = machines.size > 1;
   const tag = sourceTag(loaded, selection);
   const linkClass = "underline underline-offset-4";
@@ -163,9 +164,7 @@ function LogViewer({ selection }: { selection: ContainerLogSelection }) {
         {rows.length > 0 && !virtual.isAtEnd() ? <LatestButton onClick={() => virtual.scrollToEnd()} /> : null}
       </div>
     </div>
-    {status && !status.history ? <ObserveOffState title="Log history isn’t set up" action={<a href={LOG_HISTORY_DOCS} target="_blank" rel="noreferrer" className={linkClass}>Set up log history</a>}>
-      Live output still works. Add ClickHouse to keep logs and search them.
-    </ObserveOffState> : null}
+    {status && !status.history ? <p className="text-muted-foreground">Log history isn’t set up. <a href={LOG_HISTORY_DOCS} target="_blank" rel="noreferrer" className={linkClass}>Set it up</a></p> : null}
     {off.onLocal ? <ObserveOffState title="This service isn’t sending logs yet">
       It started before logs were kept. Redeploy it to start sending them.
     </ObserveOffState> : null}
