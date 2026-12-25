@@ -8,7 +8,7 @@ publish = false
 description = "Model checks of Ployz protocols that tests cannot reach"
 
 [dev-dependencies]
-ployz = { path = "../ployz" }
+ployz-client.workspace = true
 ployz-core.workspace = true
 ployz-decide = { workspace = true, features = ["verify-mutations"] }
 serde = { version = "1.0.229", features = ["derive"] }
