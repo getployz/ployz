@@ -6,7 +6,8 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { AppConfig } from "#/server/config.server";
 import { testConfigLayer } from "#/test/config-environment";
 import { DISK_METRIC, HOST_METRICS, SERVICE_METRICS, VOLUME_METRICS, hostHistory, serviceHistory } from "./metrics-history";
-import { countCrashEvents, latestReading, readCrashEvents, readDiskRows, readHostRows, readMachineServiceRows, readServiceRows, readVolumeRows } from "./metrics-store.server";
+import { countCrashEvents, latestReading, readCrashEvents, readDiskRows, readHostRows, readMachineServiceRows, readOrganizationHostMeterReadings, readServiceRows, readVolumeRows } from "./metrics-store.server";
+import { stepFor } from "./metrics-series";
 import { serviceUses } from "./metrics-summary";
 
 const execFile = promisify(execFileCallback);
@@ -22,6 +23,7 @@ async function send(body: string, query = "") {
   const response = await fetch(`${clickhouse}/${query}`, { method: "POST", headers: { authorization }, body });
   const text = await response.text();
   if (!response.ok) throw new Error(text);
+  return text;
 }
 
 /** ClickHouse reads a DateTime64 as text in its server's zone, which the container keeps at UTC. */
@@ -81,6 +83,15 @@ const SHARED_SERVICE = "api";
 const SHARED_MEMORY = { [NAMESPACE]: 300, [OTHER_NAMESPACE]: 700 } as const;
 
 const DISK_MACHINE = "machine-disk";
+
+/** A Server and its Service that both Organizations run, sampled every ten seconds for four days up to `LONG_END`. */
+const LONG_MACHINE = "machine-long";
+const LONG_SERVICE = "long";
+const LONG_VOLUME = "vol-long";
+const LONG_SAMPLES = 4 * 8640;
+const LONG_END = Math.floor(NOW / 10) * 10;
+/** What the long Server's gauges read, and its counters grow by each second. */
+const LONG_LEVEL = { "org-a": 1000, "org-b": 7000 } as const;
 
 /** Each Organization's CPU counter grows by its own amount, so a leaked row changes the sum. */
 const GROWTH = { "org-a": 10, "org-b": 500 } as const;
@@ -148,6 +159,26 @@ async function seed() {
     ResourceAttributes: { "ployz.org": org, "ployz.machine": SHARED_MACHINE, "ployz.namespace": namespace, "ployz.service.name": SHARED_SERVICE, "container.id": `${org}-${namespace}` },
     MetricName: metric, Attributes: {}, TimeUnix: clickhouseTime(time), Value: org === "org-b" ? value * 2 : value, IsMonotonic: monotonic,
   }))))));
+  const long = (org: (typeof ORGANIZATIONS)[number], series: ReadonlyArray<{ metric: string; attributes?: string; container?: string; value: string; counter: boolean }>, table = "otel_metrics_sum") =>
+    Promise.all(series.map(({ metric, attributes = "map()", container, value, counter }) => send(`
+      INSERT INTO otel.${table} (ResourceAttributes, MetricName, Attributes, TimeUnix, Value${table === "otel_metrics_sum" ? ", IsMonotonic" : ""})
+      WITH ${LONG_END} - number * 10 AS at, ${LONG_LEVEL[org]} AS level
+      SELECT map('ployz.org', '${org}', 'ployz.machine', '${LONG_MACHINE}'${container === undefined ? "" : `, 'ployz.namespace', '${NAMESPACE}', 'ployz.service.name', '${LONG_SERVICE}', 'container.id', '${container}'`}),
+        '${metric}', ${attributes}, toDateTime64(at, 9), ${value}${table === "otel_metrics_sum" ? `, ${counter}` : ""}
+      FROM numbers(${LONG_SAMPLES})`)));
+  for (const org of ORGANIZATIONS) {
+    await long(org, [
+      { metric: HOST_METRICS.cpu, attributes: "map('cpu', 'cpu0', 'state', 'user')", value: "at * 0.25", counter: true },
+      { metric: HOST_METRICS.cpu, attributes: "map('cpu', 'cpu0', 'state', 'idle')", value: "at * 0.75", counter: true },
+      { metric: HOST_METRICS.memoryTotal, value: "level * 10", counter: false },
+      { metric: HOST_METRICS.memoryAvailable, value: "level + if(number % 2 = 0, 1, -1)", counter: false },
+      { metric: SERVICE_METRICS.memory, container: "long-1", value: "level + if(number % 2 = 0, 1, -1)", counter: false },
+      { metric: SERVICE_METRICS.memoryLimit, container: "long-1", value: "if(number % 2 = 0, 0, level * 2)", counter: false },
+      { metric: SERVICE_METRICS.rx, container: "long-1", attributes: "map('interface', 'eth0')", value: "at * level", counter: true },
+      { metric: VOLUME_METRICS.write, attributes: `map('ployz.namespace', '${NAMESPACE}', 'ployz.volume', '${LONG_VOLUME}')`, value: "at * level", counter: true },
+    ]);
+    await long(org, [{ metric: DISK_METRIC, attributes: "map('kind', 'total')", value: "level * 10", counter: false }, { metric: DISK_METRIC, attributes: "map('kind', 'free')", value: "level", counter: false }], "otel_metrics_gauge");
+  }
   // One replica exiting 1 every 6 s for the last hour, newest 10 s ago.
   await insert("otel_logs", Array.from({ length: LOOP_EVENTS }, (_, index) => ({
     Timestamp: clickhouseTime(NOW - 10 - index * 6), Body: "container exited", ResourceAttributes: { "ployz.org": "org-a", "ployz.machine": FAN_MACHINE },
@@ -256,10 +287,10 @@ it("reads a rollout with no overlap as one replica's memory, and a limit that is
 
 it("reads when a Machine or Service last sent a reading, for the session's Organization alone", async () => {
   const since = (NOW - 300) * 1000;
-  expect(await asOrganization(latestReading("org-a", { machine: FAN_MACHINE }, since))).toBe(TIMES[1] * 1000);
-  expect(await asOrganization(latestReading("org-b", { namespace: NAMESPACE, service: SERVICE }, since))).toBe(TIMES[1] * 1000);
-  expect(await asOrganization(latestReading("org-c", { machine: MACHINE }, since))).toBeNull();
-  expect(await asOrganization(latestReading("org-a", { machine: MACHINE }, (NOW - 30) * 1000))).toBeNull();
+  expect(await asOrganization(latestReading("org-a", { machine: FAN_MACHINE }, since, range.stepMs))).toBe(TIMES[1] * 1000);
+  expect(await asOrganization(latestReading("org-b", { namespace: NAMESPACE, service: SERVICE }, since, range.stepMs))).toBe(TIMES[1] * 1000);
+  expect(await asOrganization(latestReading("org-c", { machine: MACHINE }, since, range.stepMs))).toBeNull();
+  expect(await asOrganization(latestReading("org-a", { machine: MACHINE }, (NOW - 30) * 1000, range.stepMs))).toBeNull();
 }, 60_000);
 
 it("reads a Server's Services in the Namespaces the caller may read alone, and none of another Organization's", async () => {
@@ -271,4 +302,46 @@ it("reads a Server's Services in the Namespaces the caller may read alone, and n
   expect(await read("org-a", [])).toEqual([]);
   expect(await read("org-a", ["elsewhere"])).toEqual([]);
   expect(await read("org-c", null)).toEqual([]);
+}, 60_000);
+
+it("reads a long range from ten-minute aggregates, whole at both edges and for the session's Organization alone", async () => {
+  // Both ends sit inside a ten-minute slot.
+  const window = { from: LONG_END * 1000 - 3 * 86_400_000 - 123_456, to: LONG_END * 1000 + 4321 };
+  const stepMs = stepFor(window);
+  const reading = { window, stepMs, at: window.to };
+  const first = Math.floor(window.from / stepMs) * stepMs;
+  const read = <A, E>(org: string, effect: (org: string) => Effect.Effect<A, E, AppConfig>) => asOrganization(effect(org));
+  const started = await send("SELECT toUnixTimestamp64Micro(now64(6))");
+  for (const org of ORGANIZATIONS) {
+    const level = LONG_LEVEL[org];
+    const rows = [
+      ...await read(org, (id) => readServiceRows(id, reading, NAMESPACE, LONG_SERVICE)),
+      ...await read(org, (id) => readVolumeRows(id, reading, [`${NAMESPACE}_${LONG_VOLUME}`])),
+    ];
+    expect(Math.max(...rows.map((row) => row.sampledAt))).toBe(LONG_END * 1000);
+    const { points, servers } = serviceHistory(rows, [], reading);
+    expect(points[0]?.at).toBe(first);
+    expect(servers[0]?.gaps).toEqual([]);
+    for (const point of points.slice(0, -1)) {
+      expect(point).toEqual({ at: point.at, memory: level, memoryLimit: level, netIn: expect.closeTo(level, 6), diskWrite: expect.closeTo(level, 6) });
+    }
+    const host = await read(org, (id) => readHostRows(id, reading, LONG_MACHINE));
+    const disk = await read(org, (id) => readDiskRows(id, reading, LONG_MACHINE));
+    const hostPoints = hostHistory(host, disk, reading).points;
+    expect(hostPoints[0]?.at).toBe(first);
+    for (const point of hostPoints.slice(0, -1)) {
+      expect(point).toEqual({ at: point.at, cpuBusy: expect.closeTo(0.25, 9), memory: { total: level * 10, available: level }, disk: { total: level * 10, free: level } });
+    }
+    const uses = serviceUses(await read(org, (id) => readMachineServiceRows(id, reading, LONG_MACHINE, null)), window, stepMs, false, new Map());
+    expect(uses.map((use) => [use.namespace, use.service])).toEqual([[NAMESPACE, LONG_SERVICE]]);
+    expect(await read(org, (id) => latestReading(id, { machine: LONG_MACHINE }, window.from, stepMs))).toBe(LONG_END * 1000);
+    const meters = await read(org, (id) => readOrganizationHostMeterReadings(id, { window: { ...window, to: window.to - 3_600_000 }, stepMs }, window.to));
+    expect(meters.latestByMachine.get(LONG_MACHINE)).toBe(LONG_END * 1000);
+  }
+  expect(await read("org-c", (id) => readServiceRows(id, reading, NAMESPACE, LONG_SERVICE))).toEqual([]);
+  // A read whose expressions drift from the projection's still answers, but from every Server's raw samples.
+  await send("SYSTEM FLUSH LOGS");
+  const raw = await send(`SELECT DISTINCT substring(query, 1, 200) FROM system.query_log WHERE type = 'QueryFinish' AND query_start_time_microseconds >= fromUnixTimestamp64Micro(${started.trim()})
+    AND has(tables, 'otel.otel_metrics_sum') + has(tables, 'otel.otel_metrics_gauge') > 0 AND Settings['readonly'] = '2' AND read_rows > 8192 AND empty(projections)`);
+  expect(raw).toBe("");
 }, 60_000);

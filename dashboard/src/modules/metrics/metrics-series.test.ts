@@ -157,7 +157,9 @@ describe("buckets", () => {
   it("widens the step to about 300 buckets in whole sampling periods", () => {
     expect(stepFor({ from: 0, to: 5 * 60_000 })).toBe(10_000);
     expect(stepFor({ from: 0, to: 24 * 3600_000 })).toBe(290_000);
-    expect(stepFor({ from: 0, to: 90 * 24 * 3600_000 }) % 10_000).toBe(0);
+    // From ten minutes up, whole ten-minute slots.
+    expect(stepFor({ from: 0, to: 7 * 24 * 3600_000 })).toBe(1_800_000);
+    expect(stepFor({ from: 0, to: 30 * 24 * 3600_000 })).toBe(8_400_000);
   });
 
   it("reports the spans no bucket covers, not the present", () => {
