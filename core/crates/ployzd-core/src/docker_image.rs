@@ -634,13 +634,11 @@ async fn registry_digest(
     Ok(answered.descriptor.digest.unwrap_or_default())
 }
 
-/// How long a tag's lookup may take, and how long every failed one does.
+/// How long a tag's lookup may take.
 pub(crate) const RESOLVE_WAIT: Duration = Duration::from_secs(10);
 
-/// The digest `image`, a tag, has on its registry now, asked with `login` alone. Ployz Cloud
-/// may ask, so a failure says nothing: its cause goes to this Server's log, and `None` always
-/// comes after `wait`, since how soon a registry failed would tell what this Server
-/// reached.
+/// The digest `image`, a tag, has on its registry now, asked with `login` alone, or
+/// `None` within `wait`, with the cause in this Server's log.
 pub(crate) async fn resolve(
     docker: &Docker,
     sealing: &crate::sealed_env::SealingKeyStore,
@@ -648,14 +646,13 @@ pub(crate) async fn resolve(
     login: &ployz_core::SealedLogin,
     wait: Duration,
 ) -> Option<ployz_core::ImageDigest> {
-    let give_up = tokio::time::Instant::now() + wait;
     let asked = async {
         let auth = open_login(docker, sealing, image, login).await?;
         registry_digest(docker, &tagged(image), Some(&auth))
             .await
             .map_err(crate::docker::Error::ImagePull)
     };
-    match tokio::time::timeout_at(give_up, asked).await {
+    match tokio::time::timeout(wait, asked).await {
         Ok(Ok(answered)) => {
             if let Ok(digest) = ployz_core::ImageDigest::parse(answered) {
                 return Some(digest);
@@ -667,7 +664,6 @@ pub(crate) async fn resolve(
         }
         Err(_) => tracing::warn!(image, "the registry didn't answer the tag's lookup in time"),
     }
-    tokio::time::sleep_until(give_up).await;
     None
 }
 
@@ -1182,10 +1178,10 @@ mod tests {
         server.abort();
     }
 
-    // Ployz Cloud may ask for any tag of any host it saves a login for, so neither the words
-    // nor the time of a failure may tell it what this Server reached.
+    // Catches a tag asked for without its login, a registry's own words taken for a digest,
+    // and a silent registry holding up a Deploy.
     #[tokio::test]
-    async fn a_tag_resolves_with_the_kept_login_and_every_failure_looks_the_same() {
+    async fn a_tag_resolves_with_the_kept_login_or_not_at_all() {
         const FOUND: &str =
             "sha256:1111111111111111111111111111111111111111111111111111111111111111";
         let app = Router::new().fallback(
@@ -1241,10 +1237,8 @@ mod tests {
             // The login is another registry's, so nothing is asked.
             "evil.example/acme/web:1.4",
         ] {
-            let asked = tokio::time::Instant::now();
             let found = resolve(&docker, &store, image, &login, wait).await;
             assert_eq!(found, None, "{image}");
-            assert!(asked.elapsed() >= wait, "{image} failed early");
         }
         server.abort();
     }

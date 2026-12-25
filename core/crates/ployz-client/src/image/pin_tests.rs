@@ -286,7 +286,7 @@ async fn a_private_tag_no_server_can_read_says_what_to_do() {
         (Some(ImageResolved::NoLogin), ["Save one with", &login]),
         (
             Some(ImageResolved::Unread),
-            ["refused the saved login", &login],
+            ["with the saved login", &login],
         ),
         (None, ["ployz server upgrade", "by digest"]),
     ] {
