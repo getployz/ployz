@@ -6,16 +6,15 @@
 # and checksums.txt.minisig. The real release key never leaves CI, so a throwaway
 # key made here signs it; install with PLOYZ_RELEASE_PUBLIC_KEYS="$(tail -1 <out-dir>/release.pub)". Only install.sh reads
 # that override: a daemon verifies upgrades with its compiled-in key, so a Machine can't upgrade to this build.
-# Needs cargo-zigbuild, zig and minisign. With PLOYZ_BUILD_LOCK set, it builds under that lock.
+# Needs cargo-zigbuild, zig and minisign. It builds in one of the machine's build slots.
 set -euo pipefail
 
 if [ $# -ne 1 ]; then
   echo "usage: release-build <out-dir>" >&2
   exit 2
 fi
-# flock -o keeps the lock out of anything the build leaves running.
-if [ -n "${PLOYZ_BUILD_LOCK:-}" ]; then exec flock -o "$PLOYZ_BUILD_LOCK" env -u PLOYZ_BUILD_LOCK "$0" "$@"; fi
 core=$(cd "$(dirname "$0")/../../../../core" && pwd)
+if [ -z "${PLOYZ_BUILD_SLOT:-}" ]; then exec python3 "$core/scripts/artifacts.py" slot "$0" "$@"; fi
 source "$core/scripts/release-archives.sh"
 cli=$(release_archive ployz linux amd64)
 daemon=$(release_archive ployzd linux amd64)

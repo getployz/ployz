@@ -218,7 +218,13 @@ BUILD_SLOTS = 2  # concurrent harness builds per machine; worktrees beyond that 
 
 @contextmanager
 def build_slot():
-    """Hold one of the machine's BUILD_SLOTS until the block ends, waiting for one to free up."""
+    """Hold one of the machine's BUILD_SLOTS until the block ends, waiting for one to free up.
+
+    A command `slot` runs already holds one, so a harness build inside it takes no second: two such commands would
+    each wait for the other's."""
+    if os.environ.get("PLOYZ_BUILD_SLOT"):
+        yield
+        return
     slots = CACHE.parent / "build-slots"
     slots.mkdir(parents=True, exist_ok=True)
     waiting = False
@@ -259,6 +265,14 @@ def harness_build(args, commands=run, **kwargs):
     # The group's lock comes first, so a build holding a slot never waits on it.
     with build_lock(), build_slot():
         return commands(["nice", "-n", "10", *args], env={**os.environ, **HARNESS_ENV}, **kwargs)
+
+
+def in_slot(args):
+    """Run any compile as the harness runs its own, under PLOYZ_BUILD_LOCK and in a build slot at low priority, but with
+    the caller's cargo settings: HARNESS_ENV would rebuild a test's or clippy's whole target directory."""
+    environment = {name: value for name, value in os.environ.items() if name != "PLOYZ_BUILD_LOCK"}
+    with build_lock(), build_slot():
+        return subprocess.run(["nice", "-n", "10", *args], env={**environment, "PLOYZ_BUILD_SLOT": "1"})
 
 
 def for_packages(cargo_args, packages, elsewhere):
@@ -514,6 +528,8 @@ def main():
     command.add_argument("kinds", nargs="+", choices=["ployz", "ployzd"])
     command = actions.add_parser("build", help="Run a harness build: in one of the machine's build slots, at low priority")
     command.add_argument("command", nargs=argparse.REMAINDER)
+    command = actions.add_parser("slot", help="Run any other compile, such as cargo nextest or clippy, in one of the machine's build slots")
+    command.add_argument("command", nargs=argparse.REMAINDER)
     actions.add_parser("prune")
     args = parser.parse_args()
     if args.action == "prune":
@@ -521,6 +537,8 @@ def main():
         return 0
     if args.action == "build":
         return harness_build(args.command, subprocess.run).returncode
+    if args.action == "slot":
+        return in_slot(args.command).returncode
     if args.action == "binaries":
         binaries(args.directory, args.kinds)
         return 0
