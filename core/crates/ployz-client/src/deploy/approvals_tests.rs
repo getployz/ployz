@@ -633,3 +633,52 @@ async fn a_leased_run_sends_no_change_to_a_server_it_holds_no_lease_on() {
         .collect();
     assert_eq!(carried, [Some(serde_json::to_value(lease_id).unwrap())]);
 }
+
+/// A drain over SSH reads the kept versions of each Service it moves, and a Server that
+/// takes the call and never answers it once held the drain.
+#[tokio::test(start_paused = true)]
+async fn silent_servers_hold_a_read_of_kept_versions_once_and_hide_no_other_server_s() {
+    let namespace = ployz_core::Namespace::parse("app").unwrap();
+    let spec = requested(ServiceMode::Global)
+        .to_resolved(service_id('a'), ResolvedUpdateConfig::default())
+        .unwrap();
+    let digest = PayloadDigest::of(&spec.to_requested(), &namespace).unwrap();
+    let row = ployz_core::KeptServiceVersion {
+        digest,
+        namespace: namespace.clone(),
+        spec: spec.clone(),
+        signed: vec![version(digest)],
+        source_built: None,
+        source_tag: None,
+        kept_at: Timestamp::from_millis(1).unwrap(),
+    };
+    let servers = [1, 2, 3].map(machine);
+    let kept = row.clone();
+    let client = crate::connect::test_support::fleet_client(
+        crate::context::Connection::tcp("127.0.0.1:1".parse().unwrap()),
+        &servers,
+        move |target, _: tonic::Request<ployz_core::OpaquePayload>| {
+            let kept = kept.clone();
+            async move {
+                if target != machine(3) {
+                    std::future::pending::<()>().await;
+                }
+                let answer = ployz_core::RpcResponse::from(ployz_core::ServiceVersions {
+                    versions: vec![kept],
+                });
+                Ok(tonic::Response::new(answer.encode().unwrap()))
+            }
+        },
+    )
+    .await;
+
+    let kept = super::KeptVersions::new(client, servers.to_vec());
+    let read = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        kept.of(&namespace, &spec),
+    );
+    assert_eq!(
+        read.await.expect("two silent Servers held the read"),
+        Some(row)
+    );
+}

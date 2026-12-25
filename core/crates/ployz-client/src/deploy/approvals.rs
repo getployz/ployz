@@ -6,6 +6,7 @@ use std::{
 };
 
 use crate::cluster::{Call, Carried, Client};
+use futures_util::{StreamExt as _, stream};
 use ployz_core::{
     AnswerWhen, ContainerKind, ContainerLocator, ContainerWant, CreationKey, DeployLease,
     FORBIDDEN_CODE, Gen, KeptServiceVersion, ListServiceVersionsRequest, MachineId, MachineTarget,
@@ -18,6 +19,9 @@ use ployz_core::{
     },
     op,
 };
+
+/// How many Servers are asked for their kept versions at once.
+const READ_AT_ONCE: usize = 8;
 
 /// The signatures a client hands each Server with a Container change.
 #[derive(Clone, Debug, Default)]
@@ -91,26 +95,31 @@ impl KeptVersions {
     /// What the Servers keep of exactly `spec` in `namespace`: every Server that answers is
     /// asked, and the signatures of each row it keeps for the spec are joined, the newest
     /// row's first, so a row one Server kept under a key since removed doesn't hide another
-    /// Server's. A Server that can't be read is passed over. `None` when none keeps a
+    /// Server's. Rows kept at the same time stay in the Servers' order. A Server that can't
+    /// be read, or doesn't answer in time, is passed over. `None` when none keeps a
     /// signature.
     pub async fn of(
         &self,
         namespace: &Namespace,
         spec: &ResolvedServiceSpec,
     ) -> Option<KeptServiceVersion> {
+        let mut reads = stream::iter(self.servers.clone())
+            .map(|server| {
+                let mut client = self.client.clone();
+                async move {
+                    let request = ListServiceVersionsRequest {
+                        service_id: spec.service_id,
+                    };
+                    let target = MachineTarget::from(&server);
+                    let read = client
+                        .call::<op::ListServiceVersions>(request, Call::target_read(&target))
+                        .await;
+                    (server, read)
+                }
+            })
+            .buffered(READ_AT_ONCE);
         let mut rows = Vec::new();
-        for server in &self.servers {
-            let request = ListServiceVersionsRequest {
-                service_id: spec.service_id,
-            };
-            let read = self
-                .client
-                .clone()
-                .call::<op::ListServiceVersions>(
-                    request,
-                    Call::read().to(&MachineTarget::from(server)),
-                )
-                .await;
+        while let Some((server, read)) = reads.next().await {
             match read {
                 Ok(kept) => rows.extend(
                     kept.versions

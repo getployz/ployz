@@ -15,3 +15,10 @@
 !dashboard/src/server/schema-compatibility.ts
 **/.env
 **/.env.*
+# Build state, different in every build.
+dashboard/node_modules/.nitro
+dashboard/node_modules/.modules.yaml
+dashboard/node_modules/.pnpm-workspace-state-v1.json
+# Nothing reads source maps or type declarations at run time.
+dashboard/node_modules/**/*.map
+dashboard/node_modules/**/*.d.*ts
