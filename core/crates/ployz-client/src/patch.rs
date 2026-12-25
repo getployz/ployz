@@ -287,18 +287,6 @@ impl Observed {
         self.replaced.get(namespace).cloned().unwrap_or_default()
     }
 
-    /// The Services of `namespace` a Deploy may place again as they run: [`Base::placeable`]
-    /// ones, unless the copies one is short of may still run on a Server that didn't answer.
-    #[must_use]
-    pub fn placeable(&self, namespace: &Namespace) -> BTreeMap<ServiceId, ServiceName> {
-        (self.base(namespace).placeable())
-            .map(|(id, name)| (id, name.clone()))
-            .filter(|(id, name)| {
-                self.complete() || !(self.short).contains(&(namespace.clone(), *id, name.clone()))
-            })
-            .collect()
-    }
-
     /// What runs in `namespace`: nothing when no Server that answered runs it.
     #[must_use]
     pub fn base(&self, namespace: &Namespace) -> Base {
