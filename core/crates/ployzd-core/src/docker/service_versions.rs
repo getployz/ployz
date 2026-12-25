@@ -388,8 +388,8 @@ mod tests {
         };
         let app = app();
         for (newer, asked, replaced) in [
-            (("web", "c"), ("web", "c"), true),
-            (("api", "b"), ("web", "b"), true),
+            (("web", "c"), ("web", "d"), true),
+            (("api", "c"), ("site", "c"), true),
             (("api", "b"), ("site", "d"), true),
             (("api", "c"), ("web", "b"), false),
         ] {
