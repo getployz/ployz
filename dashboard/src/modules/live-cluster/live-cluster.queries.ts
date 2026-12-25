@@ -1,7 +1,6 @@
 /** @data-source runtime: read by this browser straight from each Server over the relay once the visit connects, never from Cloud; an open canvas reads its Namespace again every 5 seconds and the Projects page every 15, a Service's kept versions and deploy history are read when its inspector or the History page opens, and what a silent Server last held when a Deploy's review opens */
 import { queryOptions, skipToken } from "@tanstack/react-query";
 import type { ResolvedServiceSpec, RowOp, RuntimeChange, Signed } from "@ployz/sdk";
-import { lastKnown } from "./deploy-summary";
 import { ANSWER_MS, ask, type Fleet, readNamespace, readNamespaces, within } from "./live-cluster";
 
 const READ_EVERY_MS = 5_000;
@@ -109,7 +108,7 @@ async function readRows(server: Fleet["reached"][number]) {
 export const lastKnownQuery = (fleet: Fleet | null, silent: ReadonlyArray<string>) => queryOptions({
   queryKey: ["live-last-known", silent, fleet] as const,
   queryFn: fleet === null || silent.length === 0 ? skipToken : async () => {
-    const records = await Promise.all(fleet.reached.map(readRows));
+    const [{ lastKnown }, records] = await Promise.all([import("./deploy-summary"), Promise.all(fleet.reached.map(readRows))]);
     return lastKnown(records.filter((rows) => rows !== null), fleet.servers.filter(({ name }) => silent.includes(name)));
   },
   staleTime: READ_EVERY_MS,

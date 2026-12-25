@@ -13,8 +13,9 @@ import { stagedCount } from "./environment-model";
 import type { LiveNamespace } from "./live-cluster";
 import { handOffDeployServerFn } from "./live-cluster.functions";
 import { lastKnownQuery } from "./live-cluster.queries";
-import { stagingKey, useFleet, useLiveCluster, useStaging } from "./live-cluster-provider";
+import { useFleet, useLiveCluster } from "./live-cluster-provider";
 import { stagingQueryOptions, tagPinsQueryOptions } from "./staging.queries";
+import { stagingKey, useStaging } from "./use-staging";
 
 /** Whether a passkey prompt may open now: Safari allows one only soon after a click. */
 const clickStillCounts = () => navigator.userActivation?.isActive !== false;

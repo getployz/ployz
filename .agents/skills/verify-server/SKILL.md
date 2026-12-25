@@ -104,6 +104,13 @@ Use `cli` for product actions; it isolates ambient Ployz credentials and runs in
 
 `cli` gives the command no TTY and prints its output only when it exits. A deploy whose plan needs a yes, such as a new managed Volume, refuses without one, so pass `--yes`: `cli --timeout 900 "$run" -- deploy --project <p> --env <e> --yes`. On a `--cloud` run the dashboard's Deploy of an Environment that needs a signature asks for a passkey the Servers trust, which the seeded owner's isn't, so drive those deploys through `cli`. `cli` acts as the seeded owner's approved device, which signs them.
 
+Wait for a state with `wait`, never with `sleep N` or your own loop. It repeats a `ployz` command, or with `--machine` a command on that Machine, every half second until it exits 0 and its stdout matches `--match`, then prints that output and the seconds it took. It exits 1 at `--timeout`, 300 seconds by default, with the last output:
+
+```bash
+scripts/verify-cluster wait --match '"membership": ?"up"' "$run" -- --json server ls
+scripts/verify-cluster wait --machine machine-1 --timeout 60 "$run" -- systemctl is-active ployz
+```
+
 Select checks that can expose the feature's failures. For a ZFS migration, run a stateful workload with durable numbered writes and an external request trace, trigger the actual migration, then compare acknowledged writes with destination data and measure the outage. Exercise relevant transfer interruption, destination capacity, startup and retry cases against the intended contract. Report observed downtime; a migration that finishes does not alone prove minimal downtime. A recipe for a feature still being implemented comes from its requirements and current interface.
 
 ## Faults and the ack probe

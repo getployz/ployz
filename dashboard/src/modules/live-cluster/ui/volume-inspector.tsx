@@ -2,7 +2,7 @@ import type { DockerVolume } from "@ployz/sdk";
 import { CanvasInspectorHeader } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorHeader";
 import { volumeName } from "../environment-model";
 import type { LiveService } from "../live-cluster";
-import { useServerName } from "./live-environment";
+import { useServerName } from "../live-cluster-provider";
 
 const GIB = 1024 ** 3;
 

@@ -10,9 +10,9 @@ import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import { CanvasInspectorHeader } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorHeader";
 import { type Checked, firstCopiesOf, type Review } from "../deploy-plan";
 import { type ServiceSummary, summarizeDeploy } from "../deploy-summary";
+import { useServerName } from "../live-cluster-provider";
 import type { Deploy } from "../use-deploy";
 import { ConfigContents } from "./config-contents";
-import { useServerName } from "./live-environment";
 import { SignedLines, Warning } from "./signed-lines";
 
 const isVarField = Schema.is(Schema.Struct({ var: Schema.Struct({ key: Schema.String }) }));

@@ -7,9 +7,10 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { containerFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import { Fleet, readNamespace } from "./live-cluster";
-import { LiveClusterContext, useStaging } from "./live-cluster-provider";
+import { LiveClusterContext } from "./live-cluster-provider";
 import { liveNamespaceQuery } from "./live-cluster.queries";
 import { ranStagingQueryOptions, stagingQueryOptions } from "./staging.queries";
+import { useStaging } from "./use-staging";
 
 const NAMESPACE = "shop--prod";
 const WEB = "a".repeat(32) as ServiceId;

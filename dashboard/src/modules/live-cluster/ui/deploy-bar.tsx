@@ -2,8 +2,9 @@ import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import { stagedCount } from "../environment-model";
-import { useLiveCluster, useStaging } from "../live-cluster-provider";
+import { useLiveCluster } from "../live-cluster-provider";
 import type { Deploy } from "../use-deploy";
+import { useStaging } from "../use-staging";
 
 /** The bottom bar: what is staged in the inbox, Details, Discard, and the one Deploy that signs it. */
 export function DeployBar({ namespace, deploy }: { namespace: string; deploy: Deploy }) {

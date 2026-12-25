@@ -2,7 +2,7 @@
 //! change region, join, leave and stop taking new starts, and as the Environment's region,
 //! a Service's counts and its version change between Deploys.
 //!
-//! Each Deploy calls the real planner, `ployz::deploy::preview_deploy`, with the runner's
+//! Each Deploy calls the real planner, `ployz_client::deploy::preview_deploy`, with the runner's
 //! options (`block_unmountable`), on a `DeploySnapshot` built from the model's world. The
 //! world then takes the operations it returns, each as one completed step, as an executor
 //! that never fails would run them: each new Container is made from the spec in its
@@ -30,7 +30,7 @@ use std::{
     num::{NonZeroU8, NonZeroU32, NonZeroU64},
 };
 
-use ployz::deploy::{
+use ployz_client::deploy::{
     DeployIntent, DeployOperation, DeployPreview, DeploySnapshot, PlanOptions,
     ReplacementOperation, VolumeSnapshot, preview_deploy,
 };
@@ -783,7 +783,10 @@ impl RegionPlacement {
     }
 
     /// What one Deploy plans on `state`.
-    pub(crate) fn plan(&self, state: &State) -> Result<DeployPreview, ployz::deploy::PlanError> {
+    pub(crate) fn plan(
+        &self,
+        state: &State,
+    ) -> Result<DeployPreview, ployz_client::deploy::PlanError> {
         let specs: Vec<_> = (0..self.scenario.services())
             .map(|service| self.requested_now(&state.config, service))
             .collect();
