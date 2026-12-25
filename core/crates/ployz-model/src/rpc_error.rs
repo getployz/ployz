@@ -455,13 +455,6 @@ impl CapabilityRefusal {
 
 impl fmt::Display for CapabilityRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.capability == crate::SET_REGISTRY_LOGIN_CAPABILITY {
-            let target = &self.target;
-            return write!(
-                f,
-                "Server {target} needs a newer Ployz. It can't read registry logins."
-            );
-        }
         write!(
             f,
             "Server {} needs a newer Ployz. It cannot serve {}.",

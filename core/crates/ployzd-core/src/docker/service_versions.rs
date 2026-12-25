@@ -1,8 +1,6 @@
 //! The `machine.db` tables behind each Service's kept versions and deploy history. Both are
 //! keyed by [`ServiceId`], not by a Container, so they outlive the Service's last copy here.
 
-use std::collections::BTreeSet;
-
 use ployz_core::{
     CreationOutcome, DeployRecord, KEPT_PER_SERVICE, KeptServiceVersion, Namespace,
     ResolvedServiceSpec, ServiceId,
@@ -145,20 +143,6 @@ pub(super) fn versions(
         "SELECT kept FROM kept_versions WHERE service_id = ?1 ORDER BY seq DESC",
         service_id,
     )
-}
-
-/// Every domain a spec this Machine holds publishes: of each Container here, and of each kept
-/// version, so removing a Service's last copy hides none.
-pub(super) fn domains(connection: &Connection) -> Result<BTreeSet<String>, Error> {
-    let mut statement = connection.prepare(
-        "SELECT DISTINCT json_extract(port.value, '$.hostname') FROM \
-         (SELECT json_extract(kept, '$.spec.ports') AS ports FROM kept_versions \
-          UNION ALL SELECT json_extract(service_spec, '$.ports') FROM containers) AS spec, \
-         json_each(spec.ports) AS port \
-         WHERE json_extract(port.value, '$.hostname') IS NOT NULL",
-    )?;
-    let names = statement.query_map([], |row| row.get(0))?;
-    Ok(names.collect::<Result<_, _>>()?)
 }
 
 pub(super) fn record(
@@ -377,24 +361,13 @@ mod tests {
     #[tokio::test]
     async fn versions_outlive_the_services_last_copy() {
         let store = store().await;
-        let mut spec = spec(1);
-        spec.ports = serde_json::from_value(json!([
-            { "mode": "ingress", "hostname": "web.acme.test", "load_balancer_port": 443,
-              "container_port": 80, "http_protocol": "https" },
-            { "mode": "host", "bind": { "kind": "all" }, "published_port": 5000,
-              "container_port": 5000, "transport_protocol": "tcp" },
-        ]))
-        .unwrap();
-        let id = create(&store, &spec, 1).await;
+        let id = create(&store, &spec(1), 1).await;
         assert!(store.remove_keeping(&id, Vec::new()).await.unwrap());
-        let kept = store.kept_versions(spec.service_id).await.unwrap();
+        let kept = store.kept_versions(spec(1).service_id).await.unwrap();
         let [kept] = kept.as_slice() else {
             panic!("one version kept: {kept:?}");
         };
-        assert_eq!(kept.spec, spec);
-        // A registry stays known as this Server's own, so it gets no login while it is gone.
-        let domains = store.domains().await.unwrap();
-        assert_eq!(domains.iter().collect::<Vec<_>>(), ["web.acme.test"]);
+        assert_eq!(kept.spec, spec(1));
         let signed: Vec<_> = kept
             .signed
             .iter()

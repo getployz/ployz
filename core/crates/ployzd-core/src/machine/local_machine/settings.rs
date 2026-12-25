@@ -3,12 +3,11 @@
 use ployz_core::{
     CertificateHost, ClusterName, IngressDoors, RegistryLoginChange,
     authority::{BucketApproval, bucket},
-    explicit_ingress_hosts,
 };
 
 use super::{Error, LocalMachine, backup::BackupError};
 use crate::{
-    docker_image::Logins,
+    docker_image::Served,
     machine::waypost::setting::{CertificateFingerprint, Value},
     owners::{MachineView, ViewedMachines},
 };
@@ -78,8 +77,7 @@ impl LocalMachine {
     ///
     /// # Errors
     /// Refuses a login no Server of this Cluster could use, and any login while a listed
-    /// Server can't read one, since that Server would miss every later join and removal too,
-    /// or while this one doesn't know what a listed Server runs.
+    /// Server can't read one: that Server would miss every later join and removal too.
     pub async fn set_registry_login(&self, change: RegistryLoginChange) -> Result<bool, Error> {
         let host = ployz_core::registry_host(change.host())?;
         if host != change.host() {
@@ -88,18 +86,17 @@ impl LocalMachine {
         match &change {
             RegistryLoginChange::Save(login) => {
                 let record = self.record();
-                let Some(live) = self.machines.as_ref().and_then(MachineView::current) else {
-                    return Err(Error::Unavailable(
-                        "This Server hasn't heard from its Cluster yet. Nothing was saved. Try again in a minute.",
-                    ));
-                };
+                let live = self.machines.as_ref().and_then(MachineView::current);
+                let view = ViewedMachines::reproject(&record, live.as_deref());
                 let (mut older, mut unheard) = (Vec::new(), Vec::new());
-                let view = ViewedMachines::reproject(&record, Some(&live));
                 for server in (view.observations.iter()).filter(|row| row.id != record.id()) {
-                    match live.supports(&server.id, ployz_core::SET_REGISTRY_LOGIN_CAPABILITY) {
-                        Some(true) if live.read_containers(server) => {}
+                    let supports = live.as_ref().and_then(|live| {
+                        live.supports(&server.id, ployz_core::SET_REGISTRY_LOGIN_CAPABILITY)
+                    });
+                    match supports {
+                        Some(true) => {}
                         Some(false) => older.push(server.name.clone()),
-                        Some(true) | None => unheard.push(server.name.clone()),
+                        None => unheard.push(server.name.clone()),
                     }
                 }
                 if !older.is_empty() {
@@ -108,14 +105,24 @@ impl LocalMachine {
                 if !unheard.is_empty() {
                     return Err(Error::ServersNotHeard(unheard));
                 }
-                let logins = self.logins()?;
-                (self.docker()?.require_usable_login(login, &logins).await).map_err(|error| {
-                    if let crate::docker::Error::RegistryLogin(refused) = error {
-                        Error::LoginNotSaved(refused)
-                    } else {
-                        error.into()
+                let served = live.as_ref().map_or_else(Served::default, |live| {
+                    let copies =
+                        (record.assignments().iter()).flat_map(|row| live.containers(row).0);
+                    let addresses = view.observations.iter().flat_map(|row| {
+                        let endpoints = row.advertised_endpoints.iter().map(|at| at.0.ip());
+                        row.public_ip.into_iter().chain(endpoints)
+                    });
+                    Served {
+                        domains: copies
+                            .flat_map(|copy| {
+                                ployz_core::explicit_ingress_hosts(&copy.resolved_spec.ports)
+                            })
+                            .map(ToString::to_string)
+                            .collect(),
+                        servers: addresses.collect(),
                     }
-                })?;
+                });
+                self.docker()?.require_usable_login(login, &served).await?;
             }
             RegistryLoginChange::Remove(host) => {
                 if !self.record().registries().contains_key(host.as_str()) {
@@ -124,30 +131,6 @@ impl LocalMachine {
             }
         }
         self.write_setting(Value::RegistryLogin(change)).await
-    }
-
-    /// What this Server opens a registry login with. The domains its Cluster serves come
-    /// from every Server's copies, each Server's own record of what it ran, and the rules a
-    /// person signed: Cloud alone can remove a copy, but not that it ran.
-    pub(super) fn logins(&self) -> Result<Logins, Error> {
-        let (docker, record) = (self.docker()?, self.record());
-        let mut heard = record.rule_domains();
-        if let Some(live) = self.machines.as_ref().and_then(MachineView::current) {
-            for server in record.assignments() {
-                let copies = live.containers(server).0.iter();
-                heard.extend(
-                    copies
-                        .flat_map(|copy| explicit_ingress_hosts(&copy.resolved_spec.ports))
-                        .map(ToString::to_string),
-                );
-            }
-            heard.extend(live.domains().map(ToOwned::to_owned));
-        }
-        Ok(Logins {
-            sealing: docker.sealing().clone(),
-            specs: docker.specs().clone(),
-            heard,
-        })
     }
 
     /// The registries this Cluster keeps a login for now.

@@ -655,9 +655,10 @@ impl ContainerRuntime {
     pub(crate) async fn require_usable_login(
         &self,
         login: &ployz_core::SealedLogin,
-        logins: &crate::docker_image::Logins,
+        served: &crate::docker_image::Served,
     ) -> Result<(), Error> {
-        crate::docker_image::require_usable(&self.docker.client, logins, login).await
+        crate::docker_image::require_usable(&self.docker.client, self.sealing(), login, served)
+            .await
     }
 
     /// Pull a registry rule's image by its digest, with `credential`, as
@@ -1841,7 +1842,6 @@ impl Error {
     #[must_use]
     pub const fn rpc_code(&self) -> RpcErrorCode {
         match self {
-            Self::RegistryLogin(refused) => refused.rpc_code(),
             Self::ContainerNotFound(_)
             | Self::SpecNotFound(_)
             | Self::LimitsSpecNotFound(_)
@@ -1893,6 +1893,11 @@ impl Error {
             | Self::PeerPull(_)
             | Self::UnregistryNotReady { .. }
             | Self::Sealed(crate::sealed_env::OpenError::KeyMissing)
+            | Self::RegistryLogin(
+                crate::docker_image::LoginRefused::Unread(_)
+                | crate::docker_image::LoginRefused::Unresolved(..)
+                | crate::docker_image::LoginRefused::Unanswered(..),
+            )
             | Self::AdmissionUnavailable(_)
             | Self::AddressFence(_)
             | Self::SlotNameStillCreating(_) => {
@@ -1913,6 +1918,7 @@ impl Error {
             | Self::TunnelOriginNotRunning
             | Self::UnrecognizedNetwork
             | Self::Unsigned
+            | Self::RegistryLogin(_)
             | Self::NotAdmitted
             | Self::Unadmitted(_)
             | Self::PreviewRefused(_)

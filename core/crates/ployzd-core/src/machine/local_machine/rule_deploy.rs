@@ -84,12 +84,12 @@ impl Registry for LocalMachine {
         pin: &RegistryPin,
         login: Option<&SealedLogin>,
     ) -> Result<ImageDigest, Error> {
-        let (docker, record, logins) = (self.docker()?, self.record(), self.logins()?);
+        let (docker, record) = (self.docker()?, self.record());
         let credential = crate::docker_image::Credential::of(
             login,
             None,
             record.image_login(&pin.reference()),
-            &logins,
+            docker.sealing(),
         );
         docker
             .pull_registry_pin(pin, credential)

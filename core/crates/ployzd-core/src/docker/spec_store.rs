@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, HashSet},
     fs::{self, File, OpenOptions},
     io::Write as _,
     os::unix::fs::{self as unix_fs, OpenOptionsExt, PermissionsExt},
@@ -994,12 +994,6 @@ impl MachineSpecStore {
         service_id: ServiceId,
     ) -> Result<Vec<KeptServiceVersion>, Error> {
         self.run(move |connection| service_versions::versions(connection, service_id))
-            .await
-    }
-
-    /// Every domain a spec this Machine holds publishes, running or not.
-    pub(crate) async fn domains(&self) -> Result<BTreeSet<String>, Error> {
-        self.run(|connection| service_versions::domains(connection))
             .await
     }
 

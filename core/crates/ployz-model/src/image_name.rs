@@ -225,10 +225,7 @@ pub fn registry_host(typed: &str) -> Result<String, NotARegistry> {
         return Ok(DOCKER_HUB.to_owned());
     }
     let image = format!("{host}/image");
-    let port = host.strip_prefix(without_port(host)).unwrap_or_default();
     if host.len() > MAX_REGISTRY_HOST
-        || (port.strip_prefix(':'))
-            .is_some_and(|port| !port.parse().is_ok_and(|port: u16| port > 0))
         || image_registry(&image) != Some(host)
         || !is_image_reference(&image)
     {
@@ -679,8 +676,6 @@ mod tests {
             "http://ghcr.io",
             "a b.io",
             "ghcr.io?x",
-            "ghcr.io:99999",
-            "ghcr.io:0",
         ] {
             assert!(
                 matches!(registry_host(typed), Err(NotARegistry::Unreadable(_))),

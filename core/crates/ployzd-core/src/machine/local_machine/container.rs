@@ -1306,12 +1306,12 @@ impl LocalMachine {
         self.finish_shared_with_caller(move |local, gone| async move {
             let request = local.pull_as(local.scope(), request)?;
             let docker = local.docker()?;
-            let (record, logins) = (local.record(), local.logins()?);
+            let record = local.record();
             let credential = Credential::of(
                 request.registry_login.as_ref(),
                 request.registry_auth.as_ref(),
                 record.image_login(&request.image),
-                &logins,
+                docker.sealing(),
             );
             let exposed_ports = gone
                 .run_until_cancelled(docker.images().pull_image(
@@ -2285,7 +2285,8 @@ impl LocalMachine {
                 {
                     return Ok(Made::Refused(handoff::refusal(run)));
                 }
-                let (record, logins) = (local.record(), local.logins()?);
+                let sealing = local.docker()?.sealing().clone();
+                let record = local.record();
                 let created = local
                     .create_container_admitted(CreationFacts {
                         kind: new.slot.kind,
@@ -2302,7 +2303,7 @@ impl LocalMachine {
                                 new.registry_login.as_ref(),
                                 new.registry_auth.as_ref(),
                                 record.image_login(&new.resolved_spec.container.image),
-                                &logins,
+                                &sealing,
                             )),
                         },
                         admitted,
@@ -3137,12 +3138,8 @@ fn create_refusal(error: Error) -> Result<ContainerRefusal, Error> {
                 LoginRefused::Uppercase(_)
                 | LoginRefused::OtherHost { .. }
                 | LoginRefused::Insecure(_)
-                | LoginRefused::InsecureTokens(_)
-                | LoginRefused::Ployz
-                | LoginRefused::TokensFromPloyz
-                | LoginRefused::Redirects(_)
-                | LoginRefused::TokensRedirect(_)
-                | LoginRefused::Unreadable(_)
+                | LoginRefused::Ployz(_)
+                | LoginRefused::Hidden(_)
                 | LoginRefused::Mirrored,
             ),
         ) => ContainerRefusalReason::ImagePullFailed,

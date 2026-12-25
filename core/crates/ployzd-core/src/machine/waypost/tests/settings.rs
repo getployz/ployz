@@ -1103,8 +1103,7 @@ async fn a_registry_login_is_not_saved_until_every_server_can_read_it() {
         let saved = local.set_registry_login(RegistryLoginChange::Save(ghcr(1)));
         saved.await.unwrap_err()
     };
-    let unread = || ViewedMachines::from_assignments(&a.local.record());
-    let view = || unread().heard_for_test(&[]);
+    let view = || ViewedMachines::from_assignments(&a.local.record());
     let node = |n: u8| MachineName::parse(format!("node-{n}")).unwrap();
 
     let refused = save(view().heard_from(b_id, &now).heard_from(c_id, &[])).await;
@@ -1117,18 +1116,6 @@ async fn a_registry_login_is_not_saved_until_every_server_can_read_it() {
         matches!(&refused, Refused::ServersNotHeard(silent) if *silent == [node(1)]),
         "{refused:?}"
     );
-    // What one runs, a registry perhaps, isn't known, or this Server heard from none.
-    let refused = save(unread().heard_from(b_id, &now).heard_from(c_id, &now)).await;
-    assert!(
-        matches!(&refused, Refused::ServersNotHeard(silent)
-            if silent.len() == 2 && silent.contains(&node(1)) && silent.contains(&node(2))),
-        "{refused:?}"
-    );
-    let saved = a
-        .local
-        .set_registry_login(RegistryLoginChange::Save(ghcr(1)));
-    let refused = saved.await.unwrap_err();
-    assert!(matches!(refused, Refused::Unavailable(_)), "{refused:?}");
     // Every Server reads it, so only what this one needs to check the login is missing.
     let refused = save(view().heard_from(b_id, &now).heard_from(c_id, &now)).await;
     assert!(matches!(refused, Refused::DockerUnavailable), "{refused:?}");

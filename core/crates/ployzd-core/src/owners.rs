@@ -11,7 +11,7 @@ use crate::certificates::peer::Public;
 use crate::machine::{LocalMachineRecord, RecordOwner, profile::Profile};
 use ployz_core::{
     ContainerObservation, DockerVolume, Machine, MachineId, MachineObservation,
-    MembershipObservation, authority::Member, is_ployz_host,
+    MembershipObservation, authority::Member,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -36,11 +36,6 @@ struct Report {
     inspection: Inspection,
     #[serde(default, skip_serializing_if = "no_hints")]
     certificates: Public,
-    /// Every domain a spec this Machine holds publishes, its removed Containers' included.
-    /// `None` until it read them, and while the Cluster never saved a registry login: before
-    /// that a Server that can't read this field may be in it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    domains: Option<BTreeSet<String>>,
 }
 
 fn no_hints(public: &Public) -> bool {
@@ -87,21 +82,6 @@ fn read_profile(assigned: &Machine, pinned: &Pinned) -> Option<(Profile, Announc
     ))
 }
 
-/// Fold what each of `assigned` last said it publishes into `known`. One that says nothing,
-/// as after its daemon restarts, keeps what it said before.
-fn learn_domains(
-    known: &mut BTreeMap<MachineId, BTreeSet<String>>,
-    assigned: &[Machine],
-    pinned: &Pinned,
-) {
-    known.retain(|id, _| assigned.iter().any(|row| row.id == *id));
-    for row in assigned {
-        if let Some(domains) = last_report(row, pinned).and_then(|(report, _)| report.domains) {
-            known.insert(row.id, domains);
-        }
-    }
-}
-
 pub type MachinesSnapshot = Option<Arc<ViewedMachines>>;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -115,8 +95,6 @@ pub struct ViewedMachines {
     pub(crate) heard: crate::runtime_probe::Heard,
     /// What each Machine last said it supports since this daemon started, connected or not.
     capabilities: BTreeMap<MachineId, BTreeSet<String>>,
-    /// What each other Machine last said it publishes, connected or not.
-    domains: BTreeMap<MachineId, BTreeSet<String>>,
 }
 
 impl ViewedMachines {
@@ -132,7 +110,6 @@ impl ViewedMachines {
             volumes: BTreeMap::new(),
             heard: Default::default(),
             capabilities: BTreeMap::new(),
-            domains: BTreeMap::new(),
         }
     }
 
@@ -147,11 +124,6 @@ impl ViewedMachines {
     /// heard from it.
     pub(crate) fn supports(&self, id: &MachineId, capability: &str) -> Option<bool> {
         Some(self.capabilities.get(id)?.contains(capability))
-    }
-
-    /// Every domain another Machine's specs publish, as each last said.
-    pub(crate) fn domains(&self) -> impl Iterator<Item = &str> {
-        self.domains.values().flatten().map(String::as_str)
     }
 
     #[must_use]
@@ -288,7 +260,6 @@ impl MachineView {
         tokio::spawn(async move {
             let mut published = None;
             let mut next = None;
-            let mut domains = BTreeMap::new();
             loop {
                 let snapshot = match next.take() {
                     Some(snapshot) => snapshot,
@@ -311,10 +282,6 @@ impl MachineView {
                         profile: Profile::from(&machine),
                         inspection: Inspection::of(&scans),
                         certificates,
-                        domains: (scans.domains.as_ref())
-                            .filter(|_| record.ever_kept_a_login())
-                            .map(|names| names.iter().filter(|name| !is_ployz_host(name)))
-                            .map(|names| names.cloned().collect()),
                     });
                 if published.as_ref() != Some(&own) {
                     published = replace(&node, own.as_ref()).then_some(own.clone());
@@ -344,8 +311,6 @@ impl MachineView {
                         Some((assigned.id, report.profile.capabilities().clone()))
                     })
                     .collect();
-                learn_domains(&mut domains, record.assignments(), &pinned);
-                view.domains.clone_from(&domains);
                 if reports.borrow().as_deref() != Some(&view) {
                     reports.send_replace(Some(Arc::new(view)));
                 }
@@ -469,13 +434,11 @@ pub(super) mod tests {
             profile: Profile::from(&machine),
             inspection: Inspection::default(),
             certificates: Public::default(),
-            domains: None,
         };
         let value = serde_json::to_value(&report).unwrap();
-        assert!(value.get("certificates").is_none() && value.get("domains").is_none());
+        assert!(value.get("certificates").is_none());
         let with = Report {
             certificates: hints(3),
-            domains: Some(BTreeSet::from(["reg.acme.test".to_owned()])),
             ..report
         };
         let read: Report = serde_json::from_str(&serde_json::to_string(&with).unwrap()).unwrap();
@@ -534,7 +497,6 @@ pub(super) mod tests {
             profile: Profile::from(&machine),
             inspection: Inspection::default(),
             certificates: hints(1),
-            domains: Some(BTreeSet::from(["reg.acme.test".to_owned()])),
         };
         let change = waypost::Change {
             owner: machine.id.to_string(),
@@ -549,14 +511,8 @@ pub(super) mod tests {
             read_profile(&machine, &pinned).map(|p| (p.0, p.1.certificates)),
             Some((report.profile.clone(), hints(1)))
         );
-        let row = std::slice::from_ref(&machine);
-        let mut known = BTreeMap::new();
-        learn_domains(&mut known, row, &pinned);
-        let said = BTreeMap::from([(machine.id, report.domains.clone().unwrap())]);
-        assert_eq!(known, said);
         let faulty = Report {
             certificates: oversized(),
-            domains: None,
             ..report.clone()
         };
         let entry = pinned.get_mut(machine.id.as_str()).unwrap();
@@ -565,11 +521,6 @@ pub(super) mod tests {
             read_profile(&machine, &pinned).map(|p| (p.0, p.1.certificates)),
             Some((report.profile, Public::default()))
         );
-        // Restarted, it hasn't read its specs yet, and still ran them.
-        learn_domains(&mut known, row, &pinned);
-        assert_eq!(known, said);
-        learn_domains(&mut known, &[], &pinned);
-        assert!(known.is_empty());
         pinned.get_mut(machine.id.as_str()).unwrap().1 = None;
         assert_eq!(read_profile(&machine, &pinned), None);
         // Off for now, it still said what its release supports.
