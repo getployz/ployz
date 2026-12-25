@@ -491,19 +491,37 @@ fn spec(service_id: &ServiceId, name: &str, version: &str) -> ResolvedServiceSpe
 #[ignore = "informing: requires the privileged Ployz testkit image"]
 async fn a_dead_servers_services_start_elsewhere_once_and_whole() {
     use ployz_client::lost::{self, Held};
-    use ployz_client::patch::{self, Beside, read_live};
-    use ployz_core::authority::Signer;
+    use ployz_client::patch::{Beside, read_live};
     use ployz_core::patch::{Edit, Patch};
     use ployz_core::{DeployOutcome, EnvValue, ServiceName};
 
     let plan = ClusterPlan::new(&format!("l3-lost-{}", process::id()), 2).unwrap();
     let cluster = Cluster::create(plan).unwrap();
     let machines = cluster.initialize_two().await.unwrap();
-    let direct = cluster.api_address(0).unwrap();
-    let config = std::path::Path::new("/missing-ployz-test-config");
-    let mut client = ployz::connect::connect(config, Some(&direct), None)
-        .await
-        .unwrap();
+    let to = |index: usize| {
+        ployz::context::Connection::tcp(cluster.api_socket_address(index).unwrap())
+            .with_machine_id(machines[index].id)
+    };
+    let mut client = ployz::connect::connect_selected_with(
+        ployz::context::SelectedConnections {
+            source: ployz::context::ConnectionSource::Direct,
+            connections: vec![to(0)],
+        },
+        std::sync::Arc::new(ployz::connect::SystemConnector::default()),
+    )
+    .await
+    .unwrap()
+    .with_routes(ployz::cluster::Routes::chosen(vec![to(0), to(1)], false));
+    for machine in &machines {
+        let key = shipping_key().public().into();
+        client
+            .call::<op::SetDevice>(
+                ployz_core::SetDeviceRequest::Approve { key },
+                Call::once().to(&MachineTarget::from(&machine.id)),
+            )
+            .await
+            .unwrap();
+    }
     let sealing = (client.confirm_entry().await.unwrap())
         .and_then(ployz_core::Sealing::held_key)
         .unwrap();
@@ -517,9 +535,10 @@ async fn a_dead_servers_services_start_elsewhere_once_and_whole() {
     let image = ployz_client::pin_public("alpine:3.23.3").await.unwrap();
     let bind = "/srv/files";
     cluster.prepare_bind(1, bind, "kept").unwrap();
-    let service = |name: &str, data: bool| {
+    let mut first = Patch::empty(namespace.clone());
+    for (name, data) in [("api", false), ("web", false), ("db", true)] {
         let mut spec = serde_json::json!({
-            "service_id": ServiceId::random(), "name": name,
+            "name": name,
             "mode": {"mode": "replicated", "replicas": 1},
             "configs": [{"name": "app.conf", "content": b"greeting = hi"}],
             "container": {
@@ -533,21 +552,21 @@ async fn a_dead_servers_services_start_elsewhere_once_and_whole() {
             spec["volumes"] = serde_json::json!([{"reference": "files", "source": {"kind": "bind", "machine_path": bind}}]);
             spec["mounts"] = serde_json::json!([{"volume": "files", "target": "/files"}]);
         }
-        serde_json::from_value::<ResolvedServiceSpec>(spec).unwrap()
-    };
-    let [api, web, db] =
-        [("api", false), ("web", false), ("db", true)].map(|(name, data)| service(name, data));
-    for spec in [&api, &web, &db] {
-        containers::run_routed(
-            &client,
-            machines[1].id,
-            ContainerKind::ServiceContainer,
-            namespace.clone(),
-            spec.clone(),
-        )
-        .await
-        .unwrap();
+        first.put_new(serde_json::from_value(spec).unwrap());
     }
+    accept_services(&client, &machines[0], false).await;
+    poll_until(Duration::from_secs(60), "both answer", async || {
+        read_live(&mut client)
+            .await
+            .is_ok_and(|live| live.complete())
+    })
+    .await
+    .unwrap();
+    let began = ship(&mut client, &first, &Beside::default()).await.unwrap();
+    let DeployOutcome::Success { .. } = began.outcome else {
+        panic!("{:?}", began.outcome)
+    };
+    accept_services(&client, &machines[0], true).await;
     poll_until(Duration::from_secs(90), "copies kept", async || {
         let target = MachineTarget::from(&machines[0].id);
         let kept = client
@@ -578,19 +597,12 @@ async fn a_dead_servers_services_start_elsewhere_once_and_whole() {
         ]
     );
 
-    let signer = Signer::from_seed(&[7; 32]);
-    let stop = tokio_util::sync::CancellationToken::new();
+    let [api, db, web] = &gone[..] else {
+        panic!("{gone:?}")
+    };
+    let [api, db, web] = [&api.spec, &db.spec, &web.spec];
     let nothing = Patch::empty(namespace.clone());
-    let declined = patch::deploy(
-        &mut client,
-        &nothing,
-        &signer,
-        &stop,
-        None,
-        &Beside::default(),
-    )
-    .await
-    .unwrap();
+    let declined = ship(&mut client, &nothing, &Beside::default()).await;
     assert!(declined.is_none(), "{declined:?}");
 
     let agreed = Beside {
@@ -607,18 +619,13 @@ async fn a_dead_servers_services_start_elsewhere_once_and_whole() {
             to: Some(EnvValue::Text("hello".into())),
         },
     );
-    let deployed = patch::deploy(&mut client, &changed, &signer, &stop, None, &agreed)
-        .await
-        .unwrap()
-        .unwrap();
+    let deployed = ship(&mut client, &changed, &agreed).await.unwrap();
     assert!(
         matches!(deployed.outcome, DeployOutcome::Success { .. }),
         "{:?}",
         deployed.outcome
     );
-    let again = patch::deploy(&mut client, &nothing, &signer, &stop, None, &agreed)
-        .await
-        .unwrap();
+    let again = ship(&mut client, &nothing, &agreed).await;
     assert!(again.is_none(), "{again:?}");
 
     let started = |live: &ployz_core::LiveServices<_>| {
@@ -665,10 +672,7 @@ async fn a_dead_servers_services_start_elsewhere_once_and_whole() {
         returning: vec![api.clone(), web.clone()],
         ..Default::default()
     };
-    patch::deploy(&mut client, &nothing, &signer, &stop, None, &tidy)
-        .await
-        .unwrap()
-        .unwrap();
+    ship(&mut client, &nothing, &tidy).await.unwrap();
     let after = started(&client.live_services(values).await.unwrap());
     let mut on: Vec<_> = after.iter().map(|copy| (copy.0, copy.1)).collect();
     let mut wanted = vec![
@@ -686,4 +690,42 @@ async fn a_dead_servers_services_start_elsewhere_once_and_whole() {
     let kept = lost::drop_copies(&client, &live, &namespace, db.service_id).await;
     assert_eq!(kept.into_keys().collect::<Vec<_>>(), [machines[1].id]);
     assert!(lost::read(&client, &live).await.is_empty());
+}
+
+/// Deploy `patch` and `beside` with the test's own approved key.
+async fn ship(
+    client: &mut ployz::connect::Client,
+    patch: &ployz_core::patch::Patch,
+    beside: &ployz_client::patch::Beside,
+) -> Option<ployz_client::patch::Deployed> {
+    Box::pin(ployz_client::patch::deploy(
+        client,
+        patch,
+        &shipping_key(),
+        &tokio_util::sync::CancellationToken::new(),
+        None,
+        &ployz_client::patch::FirstCopies::new(),
+        beside,
+    ))
+    .await
+    .unwrap()
+}
+
+fn shipping_key() -> ployz_core::authority::Signer {
+    ployz_core::authority::Signer::from_seed(&[7; 32])
+}
+
+/// Let `on` take Services or not.
+async fn accept_services(client: &ployz::connect::Client, on: &ployz_core::Machine, accept: bool) {
+    let update = ployz_core::MachineUpdate {
+        accepts_services: Some(accept),
+        ..Default::default()
+    };
+    client
+        .call_shared::<op::UpdateMachine>(
+            ployz_core::UpdateMachineRequest { update },
+            Call::once().to(&MachineTarget::from(&on.id)),
+        )
+        .await
+        .unwrap();
 }
