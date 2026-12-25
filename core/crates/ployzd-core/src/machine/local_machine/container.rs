@@ -24,12 +24,12 @@ use ployz_core::{
     ContainerRuntimeObservation, ContainerWant, CopyRotation, DeployHistory, DockerVolumeName,
     Drain, EnsuredContainer, ImageIngestOpened, ImageIngestReason, ImagePulled, ImagesRemoved,
     KeptVolumeRemoval, KeptVolumeRemovalOutcome, KeptVolumes, KeptVolumesRemoved,
-    ListDeployHistoryRequest, ListKeptVolumesRequest, ListServiceVersionsRequest,
-    LocalMachinePhase, MachineStorageObservation, Namespace, NewContainer, PeerPullSent,
-    PruneImagesRequest, PullImageFromMachineRequest, PullImageRequest, QualifiedService,
-    RecallVersionsRequest, RemoveKeptVolumesRequest, ReservedKind, ResolvedServiceSpec,
-    RotationTarget, RpcError, RunRotation, RunTarget, ServiceVersions, StopOptions,
-    VersionsRecalled, VolumeRemoved,
+    ListDeployHistoryRequest, ListKeptVolumesRequest, ListPeerSpecsRequest,
+    ListServiceVersionsRequest, LocalMachinePhase, MachineStorageObservation, Namespace,
+    NewContainer, PeerPullSent, PeerSpecs, PruneImagesRequest, PullImageFromMachineRequest,
+    PullImageRequest, QualifiedService, RecallVersionsRequest, RemoveKeptVolumesRequest,
+    ReservedKind, ResolvedServiceSpec, RotationTarget, RpcError, RunRotation, RunTarget,
+    ServiceVersions, StopOptions, VersionsRecalled, VolumeRemoved,
 };
 use ployz_core::{
     AnswerWhen, ContainerRun, DeploymentLogId, Gen, HealthFailure, HealthPoll, HealthVerdict,
@@ -1187,6 +1187,18 @@ impl LocalMachine {
         Ok(DeployHistory {
             deploys: (specs.deploy_history(request.service_id).await)
                 .map_err(crate::docker::Error::from)?,
+        })
+    }
+
+    /// The Service specs this Machine keeps for the other Servers.
+    ///
+    /// # Errors
+    ///
+    /// Returns when Docker is unavailable or the record can't be read.
+    pub async fn list_peer_specs(&self, _: ListPeerSpecsRequest) -> Result<PeerSpecs, Error> {
+        let specs = self.docker()?.specs();
+        Ok(PeerSpecs {
+            specs: (specs.peer_specs().await).map_err(crate::docker::Error::from)?,
         })
     }
 

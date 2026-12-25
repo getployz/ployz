@@ -511,6 +511,17 @@ impl Daemon {
                     )
                 },
             );
+            let keeping_specs = optional_plane(link.clone(), &shutdown, |machines| {
+                let kept = ployzd_core::owners::peer_specs::run(
+                    serving_local.clone(),
+                    machines,
+                    shutdown.clone(),
+                );
+                async move {
+                    kept.await;
+                    Ok(())
+                }
+            });
             let certifying = optional_plane(
                 link.as_ref().zip(containers.as_ref()).zip(exchange),
                 &shutdown,
@@ -596,6 +607,7 @@ impl Daemon {
                 login_gate,
                 publishing,
                 certifying,
+                keeping_specs,
                 serving_dns.run(records.clone(), shutdown.clone()),
                 boot_pass,
                 helper_image,

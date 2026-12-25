@@ -246,7 +246,7 @@ impl Observed {
             let mut copies: Vec<_> = (service.containers.iter())
                 .map(ServiceContainer::as_observation)
                 .collect();
-            copies.sort_by_key(|copy| newest_first(copy));
+            copies.sort_by_key(|copy| copy.newest_first());
             (seen.entry(namespace.clone()).or_default())
                 .extend(copies.iter().map(|copy| (*copy).clone()));
             if runs_a_replaced_copy(&copies) {
@@ -403,7 +403,7 @@ pub(crate) fn short(
                 .map(ServiceContainer::as_observation)
                 .filter(|copy| crate::deploy::is_active_runtime(&copy.runtime))
                 .collect();
-            let newest = &(running.iter().min_by_key(|copy| newest_first(copy))?).resolved_spec;
+            let newest = &(running.iter().min_by_key(|copy| copy.newest_first())?).resolved_spec;
             let ServiceMode::Replicated { replicas } = newest.mode else {
                 return None;
             };
@@ -413,12 +413,6 @@ pub(crate) fn short(
             })
         })
         .collect()
-}
-
-/// Orders a Service's copies newest first, one out of routing after every routed one.
-fn newest_first(copy: &ContainerObservation) -> impl Ord + use<> {
-    let routed = copy.rotation == Some(CopyRotation::In);
-    std::cmp::Reverse((routed, copy.copy_gen(), copy.created_at_unix_nanos))
 }
 
 /// The copies whose specs say what their Service is now. A copy that stopped for good keeps

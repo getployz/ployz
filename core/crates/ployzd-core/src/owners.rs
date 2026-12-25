@@ -2,6 +2,7 @@
 
 pub(crate) mod inspection;
 mod live;
+pub mod peer_specs;
 mod refresh;
 pub use inspection::matching;
 use inspection::{Inspection, Loaded};
