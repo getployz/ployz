@@ -123,11 +123,13 @@ test("RuntimeRows.machines() answers what view() does of the Machines", () => {
       machine(joined, { joined_at: 1796048785637 }),
       { op: "incomplete", kind: "machine", key: unread },
       { op: "put", kind: "container", row: container },
+      { op: "incomplete", kind: "container", key: container.container_id },
     ],
   });
   rows.apply({ t: "ready" });
-  const { machines, effective_build_concurrency, joined_at } = rows.view();
+  const { machines, effective_build_concurrency, joined_at, incomplete } = rows.view();
   assert.equal(machines.length, 2);
+  assert.equal(incomplete.length, 2);
   assert.equal(joined_at[joined], 1796048785637);
   assert.ok(effective_build_concurrency[joined] > 1);
   assert.deepEqual(rows.machines(), {
