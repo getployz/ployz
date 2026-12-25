@@ -256,14 +256,17 @@ jobs:
               connections:
                 - tcp: 127.0.0.1:1
           EOF
+      # Tests start thousands of Machines, and each syncs its records to disk. The path is short because it also
+      # holds sockets, whose paths the kernel caps at 108 bytes.
+      - name: Keep the tests' files in memory
+        run: sudo mkdir /t && sudo mount -t tmpfs -o mode=1777 tmpfs /t
       - name: Test in a coding agent's shell with a hostile ambient Ployz context
         env:
           PLOYZ_CONFIG: ${{ runner.temp }}/hostile-ployz-config.yaml
           CLAUDECODE: '1'
           # Built above with `eval`; the SDK tests would otherwise rebuild it with other features.
           PLOYZ_SDK_ADDON: ${{ github.workspace }}/core/target/debug/libployz_sdk.so
-          # Tests start thousands of Machines, and each syncs its records to disk. Memory makes that free.
-          TMPDIR: /dev/shm
+          TMPDIR: /t
         run: cargo nextest run ${{ matrix.packages }} --partition hash:${{ matrix.part }}/${{ matrix.parts }} --all-features --locked --no-fail-fast
       - name: Check every nextest override still names a test of this group
         if: matrix.part == 1 && !cancelled()

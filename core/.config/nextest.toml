@@ -16,9 +16,9 @@ binary_id(ployz::integration) & (
 """
 priority = 100
 
-# Each starts hundreds of Machines. Two at once on a 4-core runner make one time out.
+# Each starts hundreds of Machines. More than two at once on a 4-core runner can make one time out.
 [test-groups]
-every-coverage-case = { max-threads = 1 }
+every-coverage-case = { max-threads = 2 }
 
 [[profile.default.overrides]]
 filter = """
