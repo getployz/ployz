@@ -188,9 +188,7 @@ async fn listed(client: &mut Client) -> Result<Vec<Listed>, RpcError> {
     let machines = client.machines().await.map_err(crate::connect::rpc_error)?;
     let mut rules: BTreeMap<RuleId, Listed> = BTreeMap::new();
     let mut answered = false;
-    // In the Cluster's order: Servers that hold different bodies of one generation tie, and
-    // the first one listed wins.
-    let mut answers = stream::iter(machines)
+    let mut answers_in_cluster_order = stream::iter(machines)
         .map(|machine| {
             let mut client = client.clone();
             async move {
@@ -205,7 +203,7 @@ async fn listed(client: &mut Client) -> Result<Vec<Listed>, RpcError> {
             }
         })
         .buffered(READ_AT_ONCE);
-    while let Some((machine, answer)) = answers.next().await {
+    while let Some((machine, answer)) = answers_in_cluster_order.next().await {
         let held = match answer {
             Ok(held) => held,
             Err(error) => {
