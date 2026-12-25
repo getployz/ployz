@@ -699,6 +699,10 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
         (ployz_core::SET_CLUSTER_DOORS_CAPABILITY, _) => {
             unary::<op::SetClusterDoors>(json!({"doors": ["public"]}))
         }
+        // Removing one nobody saved needs no Docker and changes nothing.
+        (ployz_core::SET_REGISTRY_LOGIN_CAPABILITY, _) => {
+            unary::<op::SetRegistryLogin>(json!({"change": {"remove": "ghcr.io"}}))
+        }
         (ployz_core::HOLD_RULE_CAPABILITY, branch) => {
             let signer = Signer::from_seed(if branch == "signed" {
                 &[7; 32]

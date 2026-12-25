@@ -155,6 +155,19 @@ const CALLS: &[Call] = &[
     ),
     call("region ls", &["region", "ls"]),
     call("region rename", &["region", "rename", "default", "Home"]),
+    call(
+        "registry login",
+        &[
+            "registry",
+            "login",
+            "ghcr.io",
+            "--username",
+            "octo",
+            "--password-stdin",
+        ],
+    ),
+    call("registry logout", &["registry", "logout", "ghcr.io"]),
+    call("registry ls", &["registry", "ls"]),
     call("schema", &["schema"]),
     call("server add", &["server", "add"]),
     call(

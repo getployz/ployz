@@ -9,15 +9,16 @@ use ployz_core::{
     HealthVerdict, ImageIngestReason, ImagePulled, ImageRemovalOutcome, ImageSummary,
     ImagesRemoved, IngressDoors, IngressDoorsSet, IngressStage, InspectContainerRequest,
     InspectStorageRequest, JoinApproved, LeaveRequest, Left, LimitsRefusal, ListContainersRequest,
-    ListImagesRequest, ListMachinesRequest, ListVolumesRequest, LiveLogTarget, LiveRoutesRead,
-    LocalMachineRemoved, LogsOptions, MachineImages, MachineList, PeerImagePull, PendingJoins,
-    PendingJoinsRequest, PlacementRefusal, PrepareVolumesRequest, PreparedVolumes,
-    PrivateAccessProblem, PrivateAccessSet, PruneImagesRequest, PublishCertificateMaterialRequest,
-    PullImageRequest, PushTargetSet, ReadClusterNameRequest, ReadLiveRoutesRequest,
-    ReadRoutedAddressesRequest, ReadRoutedCopiesRequest, RemoveVolumeRequest, RoutedAddresses,
-    RoutedCopies, RpcError, RpcErrorCode, RuntimeChangesRequest, SetDeviceRequest,
-    SetManagementClientRequest, SetManagementClientResponse, SetPrivateAccessRequest,
-    SetPushTargetRequest, TailLogsRequest, VolumeInventory, VolumeObservationFailure,
+    ListImagesRequest, ListMachinesRequest, ListRegistryLoginsRequest, ListVolumesRequest,
+    LiveLogTarget, LiveRoutesRead, LocalMachineRemoved, LogsOptions, MachineImages, MachineList,
+    PeerImagePull, PendingJoins, PendingJoinsRequest, PlacementRefusal, PrepareVolumesRequest,
+    PreparedVolumes, PrivateAccessProblem, PrivateAccessSet, PruneImagesRequest,
+    PublishCertificateMaterialRequest, PullImageRequest, PushTargetSet, ReadClusterNameRequest,
+    ReadLiveRoutesRequest, ReadRoutedAddressesRequest, ReadRoutedCopiesRequest, RegistryLoginSet,
+    RegistryLogins, RemoveVolumeRequest, RoutedAddresses, RoutedCopies, RpcError, RpcErrorCode,
+    RuntimeChangesRequest, SetDeviceRequest, SetManagementClientRequest,
+    SetManagementClientResponse, SetPrivateAccessRequest, SetPushTargetRequest,
+    SetRegistryLoginRequest, TailLogsRequest, VolumeInventory, VolumeObservationFailure,
     VolumeRemoved,
 };
 use serde_json::{Value, json};
@@ -67,6 +68,13 @@ fn membership_and_machine_dtos_keep_their_wire_text() {
         });
         ReadClusterNameRequest => json!({});
         ClusterNamed => json!({ "name": null });
+        SetRegistryLoginRequest => json!({
+            "change": { "save": { "host": "ghcr.io", "sealed": "A".repeat(64) } },
+        });
+        SetRegistryLoginRequest => json!({ "change": { "remove": "ghcr.io" } });
+        RegistryLoginSet => json!({ "host": "ghcr.io", "changed": true });
+        ListRegistryLoginsRequest => json!({});
+        RegistryLogins => json!({ "hosts": ["docker.io", "ghcr.io"] });
         SetPushTargetRequest => json!({ "url": "https://cloud.example/observe" });
         PushTargetSet => json!({ "url": null });
         SetManagementClientRequest => json!({ "kind": "set", "label": "cloud" });

@@ -325,7 +325,7 @@ pub(super) fn nameservers_from_resolv_conf(text: &str, listen: Ipv4Addr) -> Vec<
         .collect()
 }
 
-async fn forward_udp(request: &[u8], upstream: SocketAddr) -> io::Result<Message> {
+pub(super) async fn forward_udp(request: &[u8], upstream: SocketAddr) -> io::Result<Message> {
     let bind = if upstream.is_ipv4() {
         "0.0.0.0:0"
     } else {
@@ -340,7 +340,7 @@ async fn forward_udp(request: &[u8], upstream: SocketAddr) -> io::Result<Message
     decode_message(&response)
 }
 
-async fn forward_tcp(request: &[u8], upstream: SocketAddr) -> io::Result<Message> {
+pub(super) async fn forward_tcp(request: &[u8], upstream: SocketAddr) -> io::Result<Message> {
     let length = u16::try_from(request.len()).map_err(|_| {
         io::Error::new(
             io::ErrorKind::InvalidInput,

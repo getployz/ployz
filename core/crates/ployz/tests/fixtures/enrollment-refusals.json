@@ -32,6 +32,10 @@
     "error": "This Server's Ployz can't keep the Cluster's Doors. Upgrade ployz on it and rerun the join command."
   },
   {
+    "reason": "cannot_read_logins",
+    "error": "This Cluster has a registry login that this Server's Ployz can't read. Upgrade ployz on it and rerun the join command."
+  },
+  {
     "reason": "identity_conflict",
     "error": "The Cluster already lists a Server with this one's ID or address under another key. Find it in `ployz server ls`, remove it with `ployz server rm`, then add this Server again."
   },

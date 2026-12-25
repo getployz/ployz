@@ -770,6 +770,8 @@ async fn removal_sent(anonymous_volumes: ployz_core::AnonymousVolumes) -> Vec<Co
                     | RpcRequestBody::ReadClusterName(_)
                     | RpcRequestBody::SetClusterName(_)
                     | RpcRequestBody::SetClusterDoors(_)
+                    | RpcRequestBody::SetRegistryLogin(_)
+                    | RpcRequestBody::ListRegistryLogins(_)
                     | RpcRequestBody::MetricsLive(_)
                     | RpcRequestBody::TailLogs(_)
                     | RpcRequestBody::RuntimeChanges(_)) => {

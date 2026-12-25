@@ -1306,13 +1306,13 @@ impl LocalMachine {
         self.finish_shared_with_caller(move |local, gone| async move {
             let request = local.pull_as(local.scope(), request)?;
             let docker = local.docker()?;
-            let credential = match &request.registry_login {
-                Some(login) => Credential::Sealed {
-                    login,
-                    sealing: docker.sealing(),
-                },
-                None => Credential::Auth(request.registry_auth.as_ref()),
-            };
+            let record = local.record();
+            let credential = Credential::of(
+                request.registry_login.as_ref(),
+                request.registry_auth.as_ref(),
+                record.image_login(&request.image),
+                docker.sealing(),
+            );
             let exposed_ports = gone
                 .run_until_cancelled(docker.images().pull_image(
                     &request.image,
@@ -2286,6 +2286,7 @@ impl LocalMachine {
                     return Ok(Made::Refused(handoff::refusal(run)));
                 }
                 let sealing = local.docker()?.sealing().clone();
+                let record = local.record();
                 let created = local
                     .create_container_admitted(CreationFacts {
                         kind: new.slot.kind,
@@ -2298,13 +2299,12 @@ impl LocalMachine {
                             (Runs::Pinned(pin), _) => ImagePull::Pinned(pin),
                             (Runs::Spec, true) => ImagePull::Prepared,
                             // A sealed login opens only if this pull reaches a registry.
-                            (Runs::Spec, false) => ImagePull::Policy(match &new.registry_login {
-                                Some(login) => Credential::Sealed {
-                                    login,
-                                    sealing: &sealing,
-                                },
-                                None => Credential::Auth(new.registry_auth.as_ref()),
-                            }),
+                            (Runs::Spec, false) => ImagePull::Policy(Credential::of(
+                                new.registry_login.as_ref(),
+                                new.registry_auth.as_ref(),
+                                record.image_login(&new.resolved_spec.container.image),
+                                &sealing,
+                            )),
                         },
                         admitted,
                         replaces: new.replaces,
@@ -3138,6 +3138,8 @@ fn create_refusal(error: Error) -> Result<ContainerRefusal, Error> {
                 LoginRefused::Uppercase(_)
                 | LoginRefused::OtherHost { .. }
                 | LoginRefused::Insecure(_)
+                | LoginRefused::Ployz(_)
+                | LoginRefused::Hidden(_)
                 | LoginRefused::Mirrored,
             ),
         ) => ContainerRefusalReason::ImagePullFailed,
