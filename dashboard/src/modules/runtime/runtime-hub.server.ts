@@ -143,9 +143,8 @@ export const makeRuntimeHubs = Effect.fnUntraced(function* (deps: HubDeps) {
       if (change.t === "rows") at = change.at;
       if (change.t === "ready") reached = true;
       if (reached && at !== null) hub.at = at;
-      // Read at most once a message: each read copies every Machine row out of the SDK on the web process's one thread.
-      let read: MachinesView | undefined;
-      const machines = () => read ??= fold.machines();
+      let readOnce: MachinesView | undefined;
+      const machines = () => readOnce ??= fold.machines();
       if (ops.length > 0) opened.observe(ops, machines, () => !hub.closed && hub.status.status === "live");
       const browser = rowOpsForBrowser(ops, machines);
       applyBrowserOps(hub.rows, browser);

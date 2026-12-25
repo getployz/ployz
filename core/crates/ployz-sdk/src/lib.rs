@@ -1596,12 +1596,12 @@ impl RuntimeRows {
     }
 
     /// The Machine rows of `view()` with what they derive, and the incomplete Machine keys.
-    /// It never copies the Containers, so it stays cheap on a large Cluster.
+    /// It never copies the Containers, so it stays cheap on a large Cluster. The answer is JSON text, which
+    /// index.js parses: a third of the cost of building each JS value through Node-API.
     ///
     /// # Errors
     ///
     /// Returns when the rows do not serialize.
-    // JSON text, which index.js parses: a third of the cost of building each JS value through Node-API.
     #[napi(ts_return_type = "MachinesView")]
     pub fn machines(&self) -> Result<String> {
         #[derive(serde::Serialize)]
