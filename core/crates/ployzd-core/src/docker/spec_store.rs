@@ -776,7 +776,9 @@ impl MachineSpecStore {
             connection.execute("DELETE FROM handoffs WHERE id = ?1", [container_id])?;
             Ok(())
         })
-        .await
+        .await?;
+        self.republish();
+        Ok(())
     }
 
     pub async fn end_handoff(
@@ -792,7 +794,9 @@ impl MachineSpecStore {
             )?;
             Ok(())
         })
-        .await
+        .await?;
+        self.republish();
+        Ok(())
     }
 
     pub async fn get(
@@ -872,6 +876,12 @@ impl MachineSpecStore {
         self.rotations.send_replace(());
     }
 
+    /// Republish after a change to which copy replaces another. It shows on the replaced
+    /// copy, which no Docker event names.
+    fn republish_replaced_copy(&self) {
+        self.republish();
+    }
+
     /// The in-place update turn, held until the guard drops.
     pub(super) async fn update_turn(&self) -> OwnedMutexGuard<()> {
         Arc::clone(&self.updates).lock_owned().await
@@ -938,7 +948,7 @@ impl MachineSpecStore {
         let replaced = replaced.map(ContainerId::to_string);
         let (namespace, spec, kept) = (namespace.clone(), spec.clone(), kept.cloned());
         let (built, repeated) = (admitted_by.rule_build(), repeated.clone());
-        self
+        let replaces = self
             .write(move |connection| {
                 let transaction =
                     connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -964,6 +974,7 @@ impl MachineSpecStore {
                         (Timestamp::now(), repeated.since),
                     )?;
                 }
+                let mut replaces = false;
                 if let Some(replaced) = replaced {
                     let rotation: Option<String> = transaction
                         .query_row(
@@ -976,16 +987,20 @@ impl MachineSpecStore {
                         .map(|rotation| serde_json::from_str::<CopyRotation>(&rotation))
                         .transpose()?;
                     if rotation.as_ref().is_some_and(slotted) {
-                        transaction.execute(
+                        replaces = transaction.execute(
                             "INSERT INTO replacements (id, replaces) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
                             params![row.id, replaced],
-                        )?;
+                        )? > 0;
                     }
                 }
                 transaction.commit()?;
-                Ok(())
+                Ok(replaces)
             })
-            .await
+            .await?;
+        if replaces {
+            self.republish_replaced_copy();
+        }
+        Ok(())
     }
 
     /// The versions this Machine kept for `service_id`, newest first.
@@ -1117,34 +1132,39 @@ impl MachineSpecStore {
         &self,
         listed: Vec<(ContainerId, Option<CreationSlot>)>,
     ) -> Result<Vec<(String, ContainerId)>, Error> {
-        self.write(move |connection| {
-            let mut moved = Vec::new();
-            reconcile_creations(connection, &listed, |transaction, restored| {
-                for table in ID_TABLES {
+        let moved = self
+            .write(move |connection| {
+                let mut moved = Vec::new();
+                reconcile_creations(connection, &listed, |transaction, restored| {
+                    for table in ID_TABLES {
+                        transaction.execute(
+                            &format!("UPDATE {table} SET id = ?2 WHERE id = ?1"),
+                            params![restored.old, restored.new.as_str()],
+                        )?;
+                    }
+                    // A replacement record names the copy it replaced by ID too.
                     transaction.execute(
-                        &format!("UPDATE {table} SET id = ?2 WHERE id = ?1"),
+                        "UPDATE replacements SET replaces = ?2 WHERE replaces = ?1",
                         params![restored.old, restored.new.as_str()],
                     )?;
-                }
-                // A replacement record names the copy it replaced by ID too.
-                transaction.execute(
-                    "UPDATE replacements SET replaces = ?2 WHERE replaces = ?1",
-                    params![restored.old, restored.new.as_str()],
-                )?;
-                transaction.execute(
-                    "UPDATE creations SET id = ?2 WHERE slot = ?1",
-                    params![restored.slot, restored.new.as_str()],
-                )?;
-                transaction.execute(
+                    transaction.execute(
+                        "UPDATE creations SET id = ?2 WHERE slot = ?1",
+                        params![restored.slot, restored.new.as_str()],
+                    )?;
+                    transaction.execute(
                     "INSERT INTO restored_copies (id, old) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
                     params![restored.new.as_str(), restored.old],
                 )?;
-                moved.push((restored.old.clone(), restored.new));
-                Ok(())
-            })?;
-            Ok(moved)
-        })
-        .await
+                    moved.push((restored.old.clone(), restored.new));
+                    Ok(())
+                })?;
+                Ok(moved)
+            })
+            .await?;
+        if !moved.is_empty() {
+            self.republish_replaced_copy();
+        }
+        Ok(moved)
     }
 
     /// The Kept Volume `name`, as this Machine recorded it.
@@ -1244,7 +1264,7 @@ impl MachineSpecStore {
     ) -> Result<bool, Error> {
         let (path, pins) = (self.path.clone(), Arc::clone(&self.pins));
         let container_id = container_id.to_string();
-        self
+        let (removed, replaced) = self
             .write(move |connection| {
                 let transaction = connection.transaction()?;
                 match named_volumes(&transaction) {
@@ -1283,13 +1303,14 @@ impl MachineSpecStore {
                         "could not read which volumes this machine's specs mount by name; the removed container's volumes are kept but not recorded"
                     ),
                 }
-                let mut removed = false;
+                let (mut removed, mut replaced) = (false, false);
                 for table in ID_TABLES.iter().rev() {
                     let rows = transaction.execute(
                         &format!("DELETE FROM {table} WHERE id = ?1"),
                         [&container_id],
                     )?;
                     removed |= *table == SPEC_TABLE && rows > 0;
+                    replaced |= *table == "replacements" && rows > 0;
                 }
                 transaction.execute("DELETE FROM creations WHERE id = ?1", [&container_id])?;
                 // Nothing replaces a Container that is gone.
@@ -1304,9 +1325,13 @@ impl MachineSpecStore {
                         error = ployz_core::error_chain::inline(&error),
                     );
                 }
-                Ok(removed)
+                Ok((removed, replaced))
             })
-            .await
+            .await?;
+        if replaced {
+            self.republish_replaced_copy();
+        }
+        Ok(removed)
     }
 }
 

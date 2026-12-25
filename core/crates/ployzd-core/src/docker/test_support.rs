@@ -149,6 +149,9 @@ pub struct FakeDocker {
     pub private: Arc<Mutex<BTreeSet<String>>>,
     /// The registry mirrors `/info` reports Docker is configured with.
     pub mirrors: Arc<Mutex<Vec<String>>>,
+    /// Each open stream of Container events. Cleared, they end, as when Docker restarts.
+    /// The Volume watch's stream stays open and silent.
+    pub container_events: Arc<Mutex<Vec<tokio::sync::mpsc::UnboundedSender<Bytes>>>>,
 }
 
 impl FakeDocker {
@@ -295,9 +298,19 @@ async fn answer(fake: FakeDocker, method: Method, uri: Uri, body: Bytes) -> Resp
         return fake.logs.lock().unwrap().clone().into_response();
     }
     if method == Method::GET && path.ends_with("/events") {
-        return axum::body::Body::from_stream(futures_util::stream::pending::<
-            Result<Bytes, std::io::Error>,
-        >())
+        let (events, sent) = tokio::sync::mpsc::unbounded_channel();
+        let keep = if uri.query().is_some_and(|query| query.contains("container")) {
+            fake.container_events.lock().unwrap().push(events);
+            None
+        } else {
+            Some(events)
+        };
+        return axum::body::Body::from_stream(
+            tokio_stream::wrappers::UnboundedReceiverStream::new(sent).map(move |event| {
+                let _open = &keep;
+                Ok::<_, std::io::Error>(event)
+            }),
+        )
         .into_response();
     }
     let gated = method == Method::GET
