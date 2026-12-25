@@ -25,7 +25,7 @@ const names = (metrics: Readonly<Record<string, string>>) => Object.values(metri
  * The ten-minute slot a sample falls in. The `ten_minutes` projections group by this exact expression, and ClickHouse
  * uses them only for a query that touches `TimeUnix` through it or through an aggregate they hold.
  */
-const SLOT = `intDiv(toUnixTimestamp(TimeUnix), ${SLOT_MS / 1000})`;
+const SLOT = `intDiv(toUnixTimestamp64Second(TimeUnix), ${SLOT_MS / 1000})`;
 
 type TimeSql = {
   /** Seconds since the epoch of the bucket a sample falls in. The same arithmetic as `Math.floor(at / stepMs) * stepMs`. */
@@ -41,16 +41,24 @@ const BY_SAMPLE: TimeSql = {
 };
 
 const DAY_MS = 86_400_000;
-/** The UTC day of a sample, which leads the projections' key, so a read skips the days outside its range. */
-const DAY = `intDiv(toUnixTimestamp(TimeUnix), ${DAY_MS / 1000})`;
 
-const fromSlot = (bound: "from" | "since") => `${DAY} >= intDiv({${bound}:Int64}, ${DAY_MS}) AND ${SLOT} >= intDiv({${bound}:Int64}, ${SLOT_MS})`;
+/**
+ * The slots of a range, and the days they can be on. The tables are partitioned by the sample's date and the projections'
+ * key starts with it, so a read skips other days whether or not a part has its projection. A date is in the server's time
+ * zone, at most a day from the UTC date, so the days have one of slack and the slots cut the edges. ClickHouse dates wrap
+ * outside 1970 to 2149, so the days stop there. The slots stay integers: ClickHouse skips no part by comparing with a float.
+ */
+const slotBound = (bound: "from" | "to" | "since") => {
+  const [operator, slack] = bound === "to" ? ["<=", "+ 1"] : [">=", "- 1"];
+  return `toDate(TimeUnix) ${operator} toDate(toUInt16(least(65535, greatest(0, floor({${bound}:Int64} / ${DAY_MS}) ${slack}))))
+      AND ${SLOT} ${operator} toInt64(floor({${bound}:Int64} / ${SLOT_MS}))`;
+};
 
 /** Whole slots: a range that starts or ends inside a slot reads all of it. */
 const BY_SLOT: TimeSql = {
   bucket: `intDiv(${SLOT} * ${SLOT_MS / 1000}, {step:UInt32}) * {step:UInt32}`,
-  inRange: `${fromSlot("from")} AND ${DAY} <= intDiv({to:Int64}, ${DAY_MS}) AND ${SLOT} <= intDiv({to:Int64}, ${SLOT_MS})`,
-  since: fromSlot("since"),
+  inRange: `${slotBound("from")} AND ${slotBound("to")}`,
+  since: slotBound("since"),
 };
 
 const timeSql = (stepMs: number) => stepMs % SLOT_MS === 0 ? BY_SLOT : BY_SAMPLE;
