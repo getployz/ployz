@@ -262,6 +262,8 @@ jobs:
           CLAUDECODE: '1'
           # Built above with `eval`; the SDK tests would otherwise rebuild it with other features.
           PLOYZ_SDK_ADDON: ${{ github.workspace }}/core/target/debug/libployz_sdk.so
+          # Tests start thousands of Machines, and each syncs its records to disk. Memory makes that free.
+          TMPDIR: /dev/shm
         run: cargo nextest run ${{ matrix.packages }} --partition hash:${{ matrix.part }}/${{ matrix.parts }} --all-features --locked --no-fail-fast
       - name: Check every nextest override still names a test of this group
         if: matrix.part == 1 && !cancelled()
