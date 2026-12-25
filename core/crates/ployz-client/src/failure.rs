@@ -626,7 +626,7 @@ mod code_table_tests;
 
 #[cfg(test)]
 mod tests {
-    use std::{error::Error as StdError, io};
+    use std::io;
 
     use ployz_core::{MachineTarget, RpcError, RpcErrorCode, op};
     use serde_json::Value;

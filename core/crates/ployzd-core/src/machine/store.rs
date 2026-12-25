@@ -2490,7 +2490,7 @@ mod device_slot_tests {
 mod commit_tests {
     use std::fs;
 
-    use super::{LocalMachineRecord, LocalMachineStore, StoreError, TEMPORARY_FILE_NAME, path};
+    use super::{LocalMachineStore, StoreError, TEMPORARY_FILE_NAME, path};
 
     fn opened() -> (tempfile::TempDir, LocalMachineStore) {
         let dir = tempfile::tempdir().unwrap();

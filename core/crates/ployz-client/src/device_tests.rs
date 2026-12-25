@@ -274,7 +274,7 @@ fn join_summary_names_the_server_subnet_and_endpoints_before_signing() {
         "joiner".to_owned(),
         "10.210.7.0/24".to_owned(),
         "[2001:db8::7]:51820".to_owned(),
-        body.code().to_string(),
+        body.code(),
     ] {
         assert!(summary.contains(&expected), "{summary}");
     }
