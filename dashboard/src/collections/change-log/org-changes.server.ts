@@ -42,12 +42,15 @@ const makeOrganizationChanges = Effect.gen(function* () {
     watcher.ready.openUnsafe();
   };
 
+  /**
+   * Answers only the streams open before the read starts: it may predate the cursor and Organization of one that joins
+   * during it. A read that times out moves no cursor, so the next one covers it. The read is detached, since interrupting
+   * a pooled query later cancels whatever its connection runs next.
+   */
   const tick = Effect.gen(function* () {
-    // Only streams open before the read starts: its answer may predate the cursor and Organization of one that joins during it.
     const watching = [...watchers];
     const [first] = watching;
     if (first === undefined) return;
-    // Detached, since interrupting a pooled query later cancels whatever its connection runs next.
     const reading = yield* Effect.forkDetach(readLatestChanges({
       organizationIds: [...new Set(watching.map((watcher) => watcher.organizationId))],
       since: watching.reduce((oldest, { cursor }) => (cursor < oldest ? cursor : oldest), first.cursor),
@@ -57,7 +60,6 @@ const makeOrganizationChanges = Effect.gen(function* () {
       Effect.catchCause((cause) => Effect.logError("Organization change log read failed.", cause).pipe(Effect.as(null))),
     );
     if (read === null) return watching.forEach(end);
-    // The cursors have not moved, so the next read covers this one.
     if (Option.isNone(read)) return yield* Effect.logWarning("Organization change log read timed out.");
     const existing = new Set(read.value.existing);
     const changes = Arr.groupBy(read.value.changes, (change) => change.organizationId);
@@ -75,6 +77,7 @@ const makeOrganizationChanges = Effect.gen(function* () {
     }
   });
 
+  /** Ends every stream still open when it stops, by shutdown, a defect or a stream joining just then: each reconnects. */
   const poll = Effect.gen(function* () {
     while (watchers.size > 0) {
       yield* Effect.sleep(POLL_INTERVAL);
@@ -82,7 +85,6 @@ const makeOrganizationChanges = Effect.gen(function* () {
     }
   }).pipe(Effect.ensuring(Effect.sync(() => {
     polling = false;
-    // Shutdown or a defect stopped the poll, or a stream joined as it stopped: each reconnects.
     watchers.forEach(end);
   })));
 

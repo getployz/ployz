@@ -577,7 +577,7 @@
 "dashboard/src/routes/api/github/-webhook.handler.ts": 2,
 "dashboard/src/routes/api/health.ts": 2,
 "dashboard/src/routes/api/machines/-handlers.ts": 1,
-"dashboard/src/routes/api/org/-changes.handler.ts": 7,
+"dashboard/src/routes/api/org/-changes.handler.ts": 5,
 "dashboard/src/routes/auth/github.ts": 4,
 "dashboard/src/routes/claim/$secret.tsx": 4,
 "dashboard/src/routes/connect.tsx": 1,
