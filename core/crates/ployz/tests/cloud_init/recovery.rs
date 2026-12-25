@@ -67,7 +67,17 @@ async fn found(
     show_code: bool,
     extra: &[&str],
 ) -> std::process::Output {
-    found_with(TOKEN, machine_addr, enroll_url, json, show_code, extra).await
+    let mut cli = harness::cli();
+    found_with(
+        TOKEN,
+        machine_addr,
+        enroll_url,
+        json,
+        show_code,
+        extra,
+        &mut cli,
+    )
+    .await
 }
 
 async fn found_with(
@@ -77,8 +87,8 @@ async fn found_with(
     json: bool,
     show_code: bool,
     extra: &[&str],
+    command: &mut tokio::process::Command,
 ) -> std::process::Output {
-    let mut command = harness::cli();
     command.env("PLOYZ_ENROLL_TOKEN", token);
     if json {
         command.arg("--json");
@@ -180,21 +190,28 @@ async fn back_up_without_a_matching_echo_exits_without_a_code() {
 
 #[tokio::test]
 async fn back_up_with_a_dropped_echo_retries_then_exits_without_a_code() {
-    back_up_without_an_echo(CallbackReply::Drop).await;
+    back_up_without_an_echo(CallbackReply::Drop, 5).await;
 }
 
 #[tokio::test]
 async fn back_up_with_a_hanging_echo_retries_then_exits_without_a_code() {
-    back_up_without_an_echo(CallbackReply::Hang).await;
+    // Past the client's 15s request timeout, so a second try starts.
+    back_up_without_an_echo(CallbackReply::Hang, 20).await;
 }
 
-async fn back_up_without_an_echo(reply: CallbackReply) {
+/// The CLI gives up on Cloud after `wait_secs`, not its real minute.
+async fn back_up_without_an_echo(reply: CallbackReply, wait_secs: u64) {
     let enroll = EnrollListen::script([initialize(Some(json!({ "kind": "back_up" })))]).await;
     enroll.set_callback_reply(reply);
     let daemon = founder_daemon().with_recovery_rpcs();
     let machine_addr = serve_machine(daemon.clone()).await;
 
-    let output = found(&machine_addr, &enroll.url, true, true, &[]).await;
+    let mut cli = harness::cli();
+    cli.env(
+        "PLOYZ_FAULT_CALLBACK_WAIT_MS",
+        (wait_secs * 1000).to_string(),
+    );
+    let output = found_with(TOKEN, &machine_addr, &enroll.url, true, true, &[], &mut cli).await;
 
     refused_without_a_code(&output);
     let callbacks = enroll.callbacks();
@@ -537,6 +554,7 @@ async fn a_start_over_rerun_whose_token_cloud_spent_points_at_a_rotate() {
         true,
         true,
         &["--abandon-sealing-key", &abandoned()],
+        &mut harness::cli(),
     )
     .await;
 
