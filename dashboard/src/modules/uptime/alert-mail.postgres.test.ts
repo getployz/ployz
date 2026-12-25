@@ -5,18 +5,15 @@ import { sql, type SQL } from "drizzle-orm";
 import { Effect } from "effect";
 import { Inngest } from "inngest";
 import { expect, vi } from "vitest";
-import type { Polar } from "#/modules/billing/polar-provider.server";
-import type { InngestClient } from "#/modules/inngest/client";
 import { user } from "#/modules/identity/tables";
 import { member } from "#/modules/organization/tables";
 import type { MailMessage } from "#/modules/mail/mail.events";
 import { notificationPreference } from "#/modules/notifications/tables";
 import { sendUptimeAlerts } from "#/modules/uptime/alert-mail.server";
 import { controlPlaneStatements } from "#/modules/uptime/incident-fence.test-fixture";
-import type { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
 import { holdProduction, hostedPolar } from "#/test/billing";
-import { seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
+import { seedStoreOrganization, type StoreCloud, storeTestCloud } from "#/test/store-cloud";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000e401";
 const SERVICE = "00000000-0000-4000-8000-00000000e404";
@@ -38,7 +35,7 @@ const setup = Effect.fn(function* (billing?: "free" | "production") {
   const inngest = new Inngest({ id: "alert-mail-test" });
   const send = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
   const services = yield* storeTestCloud({ inngest, env: { APP_URL: "https://cloud.example.com" }, ...(billing && { polar: hostedPolar }) });
-  const provide = <A, E>(effect: Effect.Effect<A, E, Database | AppConfig | InngestClient | Polar>) =>
+  const provide = <A, E>(effect: Effect.Effect<A, E, StoreCloud>) =>
     effect.pipe(Effect.provide(services));
   yield* provide(seedStoreOrganization(ORGANIZATION, { name: "Acme", slug: "acme" }));
   if (billing === "production") yield* provide(holdProduction(ORGANIZATION));

@@ -17,6 +17,7 @@ import { createPruneOrganizationChangeLog } from "#/collections/change-log/chang
 import { createSweepExpiredVerifications } from "#/modules/identity/verification-sweep.inngest";
 import { createSendUptimeAlerts } from "#/modules/uptime/alert-mail.inngest";
 import { createUptimeMaintenanceFunctions } from "#/modules/uptime/maintenance.inngest";
+import { createUptimeReconcileFunctions } from "#/modules/uptime/reconcile-checks.inngest";
 import { createSweepOperationOutbox } from "#/modules/inngest/outbox.server";
 import { createSendMail } from "#/modules/mail/mail.inngest";
 import {
@@ -48,6 +49,7 @@ export function createWorkerFunctions(inngest: PloyzInngest, billingMode: PolarC
     createEnsureClusterSealingKey(inngest),
     ...createUptimeMaintenanceFunctions(inngest),
     createSendUptimeAlerts(inngest),
+    ...createUptimeReconcileFunctions(inngest),
     createSweepOperationOutbox(inngest),
     createSendMail(inngest),
     createSweepExpiredNotifications(inngest),

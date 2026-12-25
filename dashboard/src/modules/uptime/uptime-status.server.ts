@@ -54,7 +54,7 @@ export const readEnvironmentUptime = Effect.fn("Uptime.readEnvironment")(functio
       eq(uptimeIncident.organizationId, organization.id),
       isNull(uptimeIncident.closedAt),
     ))
-    .where(and(eq(uptimeCheck.organizationId, organization.id), eq(uptimeCheck.namespace, input.namespace)))
+    .where(and(eq(uptimeCheck.organizationId, organization.id), eq(uptimeCheck.namespace, input.namespace), isNull(uptimeCheck.retiredAt)))
     .orderBy(asc(uptimeCheck.serviceId));
   return rows.map((row): EnvironmentUptimeCheck => ({
     serviceId: row.serviceId,
@@ -76,6 +76,7 @@ const findCheck = Effect.fn("Uptime.findCheck")(function* (organizationId: strin
       eq(uptimeCheck.organizationId, organizationId),
       eq(uptimeCheck.namespace, input.namespace),
       eq(uptimeCheck.serviceId, input.serviceId),
+      isNull(uptimeCheck.retiredAt),
     ));
   return check;
 });
