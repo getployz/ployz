@@ -259,6 +259,15 @@ fn stalled_body() -> Response {
     axum::body::Body::from_stream(body).into_response()
 }
 
+/// The actions an event stream asks Docker for. Docker sends it no other.
+fn event_filter(query: Option<&str>) -> BTreeSet<String> {
+    url::form_urlencoded::parse(query.unwrap_or_default().as_bytes())
+        .find(|(key, _)| key == "filters")
+        .map(|(_, filters)| serde_json::from_str::<serde_json::Value>(&filters).unwrap())
+        .and_then(|filters| serde_json::from_value(filters.get("event")?.clone()).ok())
+        .unwrap_or_default()
+}
+
 fn is_inspect(path: &str) -> bool {
     path.contains("/containers/") && path.ends_with("/json") && !path.ends_with("/containers/json")
 }
@@ -305,11 +314,17 @@ async fn answer(fake: FakeDocker, method: Method, uri: Uri, body: Bytes) -> Resp
         } else {
             Some(events)
         };
+        let wanted = event_filter(uri.query());
         return axum::body::Body::from_stream(
-            tokio_stream::wrappers::UnboundedReceiverStream::new(sent).map(move |event| {
-                let _open = &keep;
-                Ok::<_, std::io::Error>(event)
-            }),
+            tokio_stream::wrappers::UnboundedReceiverStream::new(sent).filter_map(
+                move |event: Bytes| {
+                    let _open = &keep;
+                    let sent: serde_json::Value = serde_json::from_slice(&event).unwrap();
+                    let action = sent.get("Action").and_then(serde_json::Value::as_str);
+                    let passes = action.is_some_and(|action| wanted.contains(action));
+                    std::future::ready(passes.then_some(Ok::<_, std::io::Error>(event)))
+                },
+            ),
         )
         .into_response();
     }

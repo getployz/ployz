@@ -1429,85 +1429,111 @@ mod tests {
         );
     }
 
-    /// What each case leaves for a scan of only the Containers its events named to miss.
-    /// The 30-second full scan never runs here.
-    #[tokio::test]
-    async fn a_change_no_event_named_is_published_without_waiting_for_the_full_scan() {
-        use crate::docker::test_support::{
-            FakeDocker, container_request, fake_runtime_with, machine, spec_with_sources,
-        };
-        use ployz_core::{ContainerKind, Namespace};
+    /// A Machine whose Docker the fake plays, watched as the daemon watches it. The
+    /// 30-second full scan never runs in these tests.
+    struct Watched {
+        runtime: super::ContainerRuntime,
+        fake: crate::docker::test_support::FakeDocker,
+        containers: std::sync::Arc<std::sync::Mutex<BTreeMap<String, serde_json::Value>>>,
+        spec: ployz_core::ResolvedServiceSpec,
+        _shutdown: tokio_util::sync::DropGuard,
+        _dir: crate::test_dir::TestDir,
+    }
 
-        let containers = std::sync::Arc::new(std::sync::Mutex::new(BTreeMap::new()));
-        let (runtime, fake) = fake_runtime_with(FakeDocker {
-            named_containers: Some(containers.clone()),
-            list_named: true,
-            ..Default::default()
-        })
-        .await;
-        let (owner, _, _dir) = enrolled();
-        let runtime = runtime.observing(owner, crate::storage::Plugin::default());
-        let (host, app, spec) = (
-            machine(),
-            Namespace::parse("app").unwrap(),
-            spec_with_sources(Vec::new()),
-        );
-        let mut ids = Vec::new();
-        for creation_key in ["plan:0", "plan:1", "plan:2"] {
+    impl Watched {
+        async fn new() -> Self {
+            use crate::docker::test_support::{FakeDocker, fake_runtime_with, spec_with_sources};
+
+            let containers = std::sync::Arc::default();
+            let (runtime, fake) = fake_runtime_with(FakeDocker {
+                named_containers: Some(std::sync::Arc::clone(&containers)),
+                list_named: true,
+                ..Default::default()
+            })
+            .await;
+            let (owner, _, _dir) = enrolled();
+            let runtime = runtime.observing(owner, crate::storage::Plugin::default());
+            let shutdown = tokio_util::sync::CancellationToken::new();
+            tokio::spawn({
+                let (runtime, shutdown) = (runtime.clone(), shutdown.clone());
+                async move { runtime.publish_observations(shutdown).await }
+            });
+            Self {
+                runtime,
+                fake,
+                containers,
+                spec: spec_with_sources(Vec::new()),
+                _shutdown: shutdown.drop_guard(),
+                _dir,
+            }
+        }
+
+        /// A running Container, created and started as Docker announces it.
+        async fn run(&self, creation_key: &str, replaces: Option<&ContainerId>) -> ContainerId {
+            let app = ployz_core::Namespace::parse("app").unwrap();
+            self.run_spec(&app, &self.spec, creation_key, replaces)
+                .await
+        }
+
+        async fn run_spec(
+            &self,
+            namespace: &ployz_core::Namespace,
+            spec: &ployz_core::ResolvedServiceSpec,
+            creation_key: &str,
+            replaces: Option<&ContainerId>,
+        ) -> ContainerId {
+            use crate::docker::test_support::{container_request, machine};
+
             let request = crate::docker::ContainerRequest {
                 creation_key,
+                replaces,
                 ..container_request(
-                    ContainerKind::ServiceContainer,
-                    &app,
-                    &spec,
+                    ployz_core::ContainerKind::ServiceContainer,
+                    namespace,
+                    spec,
                     std::future::ready(None),
                 )
             };
-            let made = runtime
+            let id = self
+                .runtime
                 .lifecycle()
-                .create_with_admission::<_, _, super::Error>(&host, request)
+                .create_with_admission::<_, _, super::Error>(&machine(), request)
                 .await
-                .unwrap();
-            ids.push(made.container_id);
+                .unwrap()
+                .container_id;
+            self.set(id, "running");
+            self.event("start", Some(id)).await;
+            self.published("a started Container", |rows| running(rows, id))
+                .await;
+            id
         }
-        let [first, second, third] = ids.try_into().unwrap();
-        let set = |id: ContainerId, status: &str| {
-            for container in containers.lock().unwrap().values_mut() {
-                if container["Id"] == id.as_str() {
-                    container["State"] =
-                        json!({ "Status": status, "Running": status == "running", "ExitCode": 0 });
-                }
+
+        fn edit(&self, id: ContainerId, edit: impl FnOnce(&mut serde_json::Value)) {
+            edit(
+                self.containers
+                    .lock()
+                    .unwrap()
+                    .values_mut()
+                    .find(|container| container["Id"] == id.as_str())
+                    .unwrap(),
+            );
+        }
+
+        fn set(&self, id: ContainerId, status: &str) {
+            self.edit(id, |container| {
+                container["State"] =
+                    json!({ "Status": status, "Running": status == "running", "ExitCode": 0 });
+            });
+        }
+
+        async fn event(&self, action: &str, about: Option<ContainerId>) {
+            let mut event = json!({"Type": "container", "Action": action});
+            if let Some(id) = about {
+                event["Actor"] = json!({"ID": id});
             }
-        };
-        for id in [first, second, third] {
-            set(id, "running");
-        }
-        let shutdown = tokio_util::sync::CancellationToken::new();
-        let observer = tokio::spawn({
-            let (runtime, shutdown) = (runtime.clone(), shutdown.clone());
-            async move { runtime.publish_observations(shutdown).await }
-        });
-        let mut scans = runtime.scans();
-        let mut published = async |case: &str, expected: &[(ContainerId, bool)]| {
-            let expected: BTreeMap<_, _> = expected.iter().copied().collect();
-            tokio::time::timeout(
-                std::time::Duration::from_secs(5),
-                scans.wait_for(|scans| {
-                    scans.containers.as_ref().is_some_and(|rows| {
-                        rows.iter()
-                            .map(|row| (row.container_id, row.runtime.is_running()))
-                            .collect::<BTreeMap<_, _>>()
-                            == expected
-                    })
-                }),
-            )
-            .await
-            .unwrap_or_else(|_| panic!("{case}: never published"))
-            .unwrap();
-        };
-        let event = async |event: serde_json::Value| {
             let line = axum::body::Bytes::from(format!("{event}\n"));
-            while !fake
+            while !self
+                .fake
                 .container_events
                 .lock()
                 .unwrap()
@@ -1516,48 +1542,267 @@ mod tests {
             {
                 tokio::task::yield_now().await;
             }
-        };
-        let names =
-            |id: ContainerId| json!({"Type": "container", "Action": "start", "Actor": {"ID": id}});
-        published(
-            "first scan",
-            &[(first, true), (second, true), (third, true)],
-        )
-        .await;
+        }
 
-        containers
+        async fn published(
+            &self,
+            case: &str,
+            shows: impl Fn(&BTreeMap<ContainerId, ployz_core::ContainerObservation>) -> bool,
+        ) {
+            self.scanned(case, |scans| {
+                scans.containers.as_ref().is_some_and(|rows| {
+                    shows(
+                        &rows
+                            .iter()
+                            .map(|row| (row.container_id, row.clone()))
+                            .collect(),
+                    )
+                })
+            })
+            .await;
+        }
+
+        async fn scanned(&self, case: &str, shows: impl Fn(&super::Scans) -> bool) {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                self.runtime.scans().wait_for(|scans| shows(scans)),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("{case}: never published"))
+            .unwrap();
+        }
+    }
+
+    fn running(
+        rows: &BTreeMap<ContainerId, ployz_core::ContainerObservation>,
+        id: ContainerId,
+    ) -> bool {
+        rows.get(&id).is_some_and(|row| row.runtime.is_running())
+    }
+
+    /// What each case leaves for a scan of only the Containers its events named to miss.
+    #[tokio::test]
+    async fn a_change_no_event_named_is_published_without_waiting_for_the_full_scan() {
+        let host = Watched::new().await;
+        let first = host.run("plan:0", None).await;
+        let second = host.run("plan:1", None).await;
+        let third = host.run("plan:2", None).await;
+
+        host.containers
             .lock()
             .unwrap()
             .retain(|_, container| container["Id"] != first.as_str());
-        event(names(second)).await;
-        published("missed removal", &[(second, true), (third, true)]).await;
+        host.event("start", Some(second)).await;
+        host.published("missed removal", |rows| !rows.contains_key(&first))
+            .await;
 
-        set(third, "exited");
-        event(json!({"Type": "container", "Action": "start"})).await;
-        published("event names nothing", &[(second, true), (third, false)]).await;
+        host.set(third, "exited");
+        host.event("start", None).await;
+        host.published("event names nothing", |rows| !running(rows, third))
+            .await;
 
-        set(third, "running");
-        fake.fail_inspect_once
+        host.set(third, "running");
+        host.fake
+            .fail_inspect_once
             .lock()
             .unwrap()
             .insert(second.to_string());
-        event(names(second)).await;
-        tokio::time::timeout(
-            std::time::Duration::from_secs(5),
-            runtime.scans().wait_for(|scans| scans.containers.is_none()),
-        )
-        .await
-        .expect("an unread Container withdraws the list")
-        .unwrap();
-        event(names(second)).await;
-        published("after a failed inspect", &[(second, true), (third, true)]).await;
+        host.event("start", Some(second)).await;
+        host.scanned("an unread Container withdraws the list", |scans| {
+            scans.containers.is_none()
+        })
+        .await;
+        host.event("start", Some(second)).await;
+        host.published("after a failed inspect", |rows| running(rows, third))
+            .await;
 
-        set(second, "exited");
-        fake.container_events.lock().unwrap().clear();
-        published("stream reconnects", &[(second, false), (third, true)]).await;
+        host.set(second, "exited");
+        host.fake.container_events.lock().unwrap().clear();
+        host.published("stream reconnects", |rows| !running(rows, second))
+            .await;
 
-        shutdown.cancel();
-        observer.await.unwrap().unwrap();
+        host.edit(third, |container| container["Name"] = json!("/renamed"));
+        host.event("rename", Some(third)).await;
+        host.published("rename", |rows| {
+            rows.get(&third)
+                .is_some_and(|row| row.display_name.as_str() == "renamed")
+        })
+        .await;
+    }
+
+    /// Each write changes a row whose Container no Docker event names.
+    #[tokio::test]
+    async fn a_record_that_changes_another_containers_row_is_published_at_once() {
+        use ployz_core::{ContainerKind, CopyRotation, DeploymentLogId, Namespace, ServiceKey};
+
+        let host = Watched::new().await;
+        let old = host.run("plan:0", None).await;
+        let run = DeploymentLogId::parse("d1").unwrap();
+        let app = Namespace::parse("app").unwrap();
+        let handoff = crate::docker::Handoff {
+            old,
+            run: run.clone(),
+            service: ServiceKey::new(app.clone(), host.spec.service_id),
+            slot: ployz_core::SlotKey {
+                namespace: app,
+                service: host.spec.name.clone(),
+                kind: ContainerKind::ServiceContainer,
+                creation_key: ployz_core::CreationKey::try_from("plan:1".to_owned()).unwrap(),
+            },
+        };
+        let handed_off = async |case: &str, expected: Option<&DeploymentLogId>| {
+            host.published(case, |rows| {
+                rows.get(&old)
+                    .is_some_and(|row| row.handed_off.as_ref() == expected)
+            })
+            .await;
+        };
+        let hand_off = async || {
+            host.runtime
+                .lifecycle()
+                .rotation_turn(&old)
+                .await
+                .unwrap()
+                .write(&CopyRotation::Held(run.clone()), Some(&handoff))
+                .await
+                .unwrap();
+            handed_off("handed off", Some(&run)).await;
+        };
+        hand_off().await;
+        host.runtime.specs.release_handoff(&old).await.unwrap();
+        handed_off("release_handoff", None).await;
+        hand_off().await;
+        host.runtime.specs.end_handoff(&old, &run).await.unwrap();
+        handed_off("end_handoff", None).await;
+
+        let replaced_by = async |case: &str, expected: Option<ContainerId>| {
+            host.published(case, |rows| {
+                rows.get(&old)
+                    .is_some_and(|row| row.replaced_by == expected)
+            })
+            .await;
+        };
+        let new = host.run("plan:1", Some(&old)).await;
+        replaced_by("put_created", Some(new)).await;
+
+        let restored = ContainerId::parse("f".repeat(64)).unwrap();
+        host.edit(new, |container| {
+            container["Id"] = json!(restored);
+        });
+        host.event("create", Some(restored)).await;
+        replaced_by("adopt_restored", Some(restored)).await;
+
+        host.runtime
+            .lifecycle()
+            .remove(&restored, crate::docker::VolumeDisposal::Keep, true)
+            .await
+            .unwrap();
+        host.event("destroy", Some(restored)).await;
+        replaced_by("remove_keeping", None).await;
+    }
+
+    /// Docker announces none of these, so each is read again by the next scan of any other
+    /// Container.
+    #[tokio::test]
+    async fn a_row_that_can_change_unannounced_is_read_again_with_the_next_event() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let host = Watched::new().await;
+        let other = host.run("plan:0", None).await;
+        let stopped = host.run("plan:1", None).await;
+
+        let gate = std::sync::Arc::clone(&host.fake.stop_gate);
+        let held = gate.write().await;
+        let stop = tokio::spawn({
+            let runtime = host.runtime.clone();
+            async move { runtime.lifecycle().stop(&stopped, None, None).await }
+        });
+        while !(host.fake.requests.lock().unwrap().iter()).any(|(_, path)| path.ends_with("/stop"))
+        {
+            tokio::task::yield_now().await;
+        }
+        host.event("die", Some(stopped)).await;
+        host.set(other, "exited");
+        host.event("die", Some(other)).await;
+        host.published("read while it stops", |rows| {
+            !running(rows, other) && running(rows, stopped)
+        })
+        .await;
+        drop(held);
+        stop.await.unwrap().unwrap();
+        host.set(other, "running");
+        host.event("start", Some(other)).await;
+        host.published("mid-change", |rows| {
+            running(rows, other) && !running(rows, stopped)
+        })
+        .await;
+
+        let healthy = std::sync::Arc::new(AtomicBool::new(false));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let app = axum::Router::new().fallback({
+            let healthy = std::sync::Arc::clone(&healthy);
+            async move || {
+                if healthy.load(Ordering::SeqCst) {
+                    axum::http::StatusCode::OK
+                } else {
+                    axum::http::StatusCode::SERVICE_UNAVAILABLE
+                }
+            }
+        });
+        tokio::spawn(axum::serve(listener, app).into_future());
+        let mut spec = host.spec.clone();
+        spec.container.healthcheck = Some(
+            serde_json::from_value(
+                json!({"state": "http", "path": "/", "port": port, "timeout_seconds": 600}),
+            )
+            .unwrap(),
+        );
+        let app = ployz_core::Namespace::parse("app").unwrap();
+        let checked = host.run_spec(&app, &spec, "plan:2", None).await;
+        host.edit(checked, |container| {
+            container["NetworkSettings"] =
+                json!({"Networks": {super::super::DOCKER_NETWORK_NAME: {"IPAddress": "127.0.0.1"}}});
+        });
+        let health = async |case: &str, expected: ployz_core::HealthObservation| {
+            host.published(case, |rows| {
+                rows.get(&checked).is_some_and(|row| {
+                    row.runtime
+                        == ployz_core::ContainerRuntimeObservation::Running {
+                            health: expected.clone(),
+                        }
+                })
+            })
+            .await;
+        };
+        host.event("start", Some(checked)).await;
+        health("unhealthy yet", ployz_core::HealthObservation::Starting).await;
+        healthy.store(true, Ordering::SeqCst);
+        host.event("start", Some(other)).await;
+        health("HTTP check", ployz_core::HealthObservation::Healthy).await;
+
+        let doors = crate::images::DoorSpecs::public(ployz_core::ServiceId::random());
+        let system = ployz_core::Namespace::system();
+        let door = host.run_spec(&system, &doors.holder, "holder", None).await;
+        host.set(door, "exited");
+        host.event("die", Some(door)).await;
+        host.published("a door at rest", |rows| !running(rows, door))
+            .await;
+        host.edit(door, |container| {
+            container["State"]["Error"] = json!("address already in use");
+        });
+        host.event("start", Some(other)).await;
+        let started = async {
+            while !host.containers.lock().unwrap().values().any(|container| {
+                container["Id"] == door.as_str() && container["State"]["Status"] == "running"
+            }) {
+                tokio::task::yield_now().await;
+            }
+        };
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), started).await;
+        host.event("start", Some(door)).await;
+        host.published("a door whose start failed", |rows| running(rows, door))
+            .await;
     }
 
     #[tokio::test]
