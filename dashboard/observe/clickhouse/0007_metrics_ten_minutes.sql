@@ -3,14 +3,15 @@
 -- They are projections, not tables with a view: ClickHouse keeps one inside each part, built from that part's rows, so late
 -- samples, the TTL and deletes change both together, and a part without one is read raw. Cloud may start before or after this
 -- file runs, and an unfinished backfill makes charts slower, never wrong.
--- The day leads the key because a projection's rows aren't skipped by partition.
+-- The day leads the key because a projection's rows aren't skipped by partition. It counts days since 1970 in UTC: a server's local
+-- date can change inside a slot, and wraps before 1970.
 -- A query uses one only if it groups and filters by the expressions listed here. To change the list, add a projection under a
 -- new name: IF NOT EXISTS keeps the old one as it is.
 ALTER TABLE otel.otel_metrics_sum ADD PROJECTION IF NOT EXISTS ten_minutes
 (
     SELECT
         OrgId,
-        toDate(TimeUnix),
+        intDiv(toUnixTimestamp(TimeUnix), 86400),
         MetricName,
         ResourceAttributes['ployz.namespace'],
         ResourceAttributes['ployz.service.name'],
@@ -36,7 +37,7 @@ ALTER TABLE otel.otel_metrics_sum ADD PROJECTION IF NOT EXISTS ten_minutes
         groupBitmapIf(toUInt64(toUnixTimestamp64Milli(TimeUnix)), MetricName = 'container.memory.usage.total')
     GROUP BY
         OrgId,
-        toDate(TimeUnix),
+        intDiv(toUnixTimestamp(TimeUnix), 86400),
         MetricName,
         ResourceAttributes['ployz.namespace'],
         ResourceAttributes['ployz.service.name'],
@@ -61,7 +62,7 @@ ALTER TABLE otel.otel_metrics_gauge ADD PROJECTION IF NOT EXISTS ten_minutes
 (
     SELECT
         OrgId,
-        toDate(TimeUnix),
+        intDiv(toUnixTimestamp(TimeUnix), 86400),
         MetricName,
         ResourceAttributes['ployz.machine'],
         Attributes['kind'],
@@ -70,7 +71,7 @@ ALTER TABLE otel.otel_metrics_gauge ADD PROJECTION IF NOT EXISTS ten_minutes
         max(TimeUnix)
     GROUP BY
         OrgId,
-        toDate(TimeUnix),
+        intDiv(toUnixTimestamp(TimeUnix), 86400),
         MetricName,
         ResourceAttributes['ployz.machine'],
         Attributes['kind'],
@@ -78,10 +79,13 @@ ALTER TABLE otel.otel_metrics_gauge ADD PROJECTION IF NOT EXISTS ten_minutes
 )
 ;
 
--- The backfill. It runs in the background after this statement returns and survives a restart. A part that already has its
--- projection is left as it is, so running this file again repeats no work.
-ALTER TABLE otel.otel_metrics_sum MATERIALIZE PROJECTION ten_minutes
+-- The backfill, for parts written before the projection. ClickHouse runs it in the background and resumes it after a restart, so
+-- each starts only when a part lacks the projection and none is unfinished. mutations_sync = 0 keeps a server that waits for
+-- mutations by default from holding this file until the backfill ends.
+-- only when: SELECT count() > 0 AND (SELECT count() FROM system.mutations WHERE database = 'otel' AND table = 'otel_metrics_sum' AND command LIKE '%MATERIALIZE PROJECTION ten_minutes%' AND NOT is_done AND NOT is_killed) = 0 FROM system.parts WHERE database = 'otel' AND table = 'otel_metrics_sum' AND active AND rows > 0 AND NOT has(projections, 'ten_minutes')
+ALTER TABLE otel.otel_metrics_sum MATERIALIZE PROJECTION ten_minutes SETTINGS mutations_sync = 0
 ;
 
-ALTER TABLE otel.otel_metrics_gauge MATERIALIZE PROJECTION ten_minutes
+-- only when: SELECT count() > 0 AND (SELECT count() FROM system.mutations WHERE database = 'otel' AND table = 'otel_metrics_gauge' AND command LIKE '%MATERIALIZE PROJECTION ten_minutes%' AND NOT is_done AND NOT is_killed) = 0 FROM system.parts WHERE database = 'otel' AND table = 'otel_metrics_gauge' AND active AND rows > 0 AND NOT has(projections, 'ten_minutes')
+ALTER TABLE otel.otel_metrics_gauge MATERIALIZE PROJECTION ten_minutes SETTINGS mutations_sync = 0
 ;

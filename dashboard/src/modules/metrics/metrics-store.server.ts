@@ -40,14 +40,17 @@ const BY_SAMPLE: TimeSql = {
   since: "TimeUnix >= fromUnixTimestamp64Milli({since:Int64})",
 };
 
-/** Skips whole days of the projections, whose key the day leads. */
-const fromDay = (bound: "from" | "since") => `toDate(TimeUnix) >= toDate(fromUnixTimestamp64Milli({${bound}:Int64}))`;
+const DAY_MS = 86_400_000;
+/** The UTC day of a sample, which leads the projections' key, so a read skips the days outside its range. */
+const DAY = `intDiv(toUnixTimestamp(TimeUnix), ${DAY_MS / 1000})`;
+
+const fromSlot = (bound: "from" | "since") => `${DAY} >= intDiv({${bound}:Int64}, ${DAY_MS}) AND ${SLOT} >= intDiv({${bound}:Int64}, ${SLOT_MS})`;
 
 /** Whole slots: a range that starts or ends inside a slot reads all of it. */
 const BY_SLOT: TimeSql = {
   bucket: `intDiv(${SLOT} * ${SLOT_MS / 1000}, {step:UInt32}) * {step:UInt32}`,
-  inRange: `${fromDay("from")} AND ${SLOT} >= intDiv({from:Int64}, ${SLOT_MS}) AND ${SLOT} <= intDiv({to:Int64}, ${SLOT_MS})`,
-  since: `${fromDay("since")} AND ${SLOT} >= intDiv({since:Int64}, ${SLOT_MS})`,
+  inRange: `${fromSlot("from")} AND ${DAY} <= intDiv({to:Int64}, ${DAY_MS}) AND ${SLOT} <= intDiv({to:Int64}, ${SLOT_MS})`,
+  since: fromSlot("since"),
 };
 
 const timeSql = (stepMs: number) => stepMs % SLOT_MS === 0 ? BY_SLOT : BY_SAMPLE;
