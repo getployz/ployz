@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import type { Patch } from "@ployz/sdk";
-import { patchFromFragment } from "@ployz/sdk/config";
 import { useMutation } from "@tanstack/react-query";
 import { FilePenIcon } from "lucide-react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -9,9 +8,10 @@ import { RouteErrorAlert } from "#/components/route-error-alert";
 import { SettingsList, SettingsListItem } from "#/components/settings/settings-list";
 import { SettingsSection } from "#/components/settings/settings-section";
 import { Button } from "#/components/ui/button";
+import { toErrorMessage } from "#/lib/error-message";
 import { saveLinkedPatchServerFn } from "#/modules/drafts/drafts.functions";
 import { PatchChange } from "#/modules/drafts/patch-change";
-import { summarizePatch } from "#/modules/drafts/patch-summary";
+import type { summarizePatch } from "#/modules/drafts/patch-summary";
 
 /**
  * A link's Patch, read from the fragment in this browser only: a fragment never reaches a server, so no log keeps it.
@@ -22,7 +22,7 @@ export const Route = createFileRoute("/_protected/cloud/$organizationSlug/_org/~
   component: RouteComponent,
 });
 
-type Read = { readonly kind: "reading" } | { readonly kind: "read"; readonly patch: Patch } | { readonly kind: "damaged"; readonly message: string };
+type Read = { readonly kind: "reading" } | { readonly kind: "read"; readonly patch: Patch; readonly changes: ReturnType<typeof summarizePatch> } | { readonly kind: "damaged"; readonly message: string };
 
 function RouteComponent() {
   const { organizationSlug } = Route.useParams();
@@ -30,11 +30,16 @@ function RouteComponent() {
   const [read, setRead] = useState<Read>({ kind: "reading" });
   useEffect(() => {
     const fragment = window.location.hash.slice(1);
-    try {
-      setRead(fragment === "" ? { kind: "damaged", message: "This link carries no changes." } : { kind: "read", patch: patchFromFragment(fragment) });
-    } catch (error) {
-      setRead({ kind: "damaged", message: error instanceof Error ? error.message : "This link is damaged." });
-    }
+    if (fragment === "") return setRead({ kind: "damaged", message: "This link carries no changes." });
+    void (async () => {
+      try {
+        const [{ patchFromFragment }, { summarizePatch }] = await Promise.all([import("@ployz/sdk/config"), import("#/modules/drafts/patch-summary")]);
+        const patch = patchFromFragment(fragment);
+        setRead({ kind: "read", patch, changes: summarizePatch(patch) });
+      } catch (error) {
+        setRead({ kind: "damaged", message: toErrorMessage(error, "This link is damaged.") });
+      }
+    })();
   }, []);
   const save = useMutation({
     mutationFn: (patch: Patch) => saveLinkedPatchServerFn({ data: { organizationSlug, namespace: patch.namespace, patch: JSON.stringify(patch) } }),
@@ -58,7 +63,7 @@ function RouteComponent() {
           action={<Button disabled={save.isPending} onClick={() => save.mutate(read.patch)}>Save to Drafts</Button>}
         >
           <SettingsList label="Changes">
-            {summarizePatch(read.patch).map(({ key, service, id, changes }) => (
+            {read.changes.map(({ key, service, id, changes }) => (
               <SettingsListItem
                 key={key}
                 media={<FilePenIcon />}

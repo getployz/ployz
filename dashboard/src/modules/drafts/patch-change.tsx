@@ -21,7 +21,7 @@ function Shown({ piece }: { piece: Piece }) {
 }
 
 // eslint-disable-next-line react/no-array-index-key
-const pieces = (shown: Change["from"]) => shown.map((piece, index) => <Shown key={index} piece={piece} />);
+export const pieces = (shown: Change["from"]) => shown.map((piece, index) => <Shown key={index} piece={piece} />);
 
 /** One change of a Patch, on a line only it can draw: what wraps is indented under it. */
 export function PatchChange({ change: { field, from, to } }: { change: Change }) {

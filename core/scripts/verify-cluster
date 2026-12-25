@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import urllib.parse
 import urllib.request
 import uuid
@@ -696,6 +697,20 @@ def wait_ready(run, commands, backend):
             time.sleep(0.5)
 
 
+def wait_until(attempt, matches, seconds):
+    """Repeat `attempt(seconds left)` until it exits 0 with output `matches` accepts. Returns the last result, the
+    seconds it took, and whether it was met."""
+    started = time.monotonic()
+    while True:
+        result = attempt(max(1, seconds - (time.monotonic() - started)))
+        waited = time.monotonic() - started
+        if not result.returncode and matches(result.stdout.decode(errors="replace")):
+            return result, waited, True
+        if waited >= seconds:
+            return result, waited, False
+        time.sleep(min(0.5, seconds - waited))
+
+
 def dns_soak_start(commands, backend, node, name, workload):
     gateway = backend.exec(node, ["bash", "-ec", "ip -4 -o addr show ployz | awk '{print $4}' | cut -d/ -f1"]).stdout.decode().strip()
     pid = ""
@@ -744,7 +759,24 @@ done
     return 1 if lost or not sent else 0
 
 
-def teardown(run, commands, backend):
+def detach(run, commands):
+    """Fork, and return True in the parent. The child leads its own session, logs to evidence/down.log and keeps the
+    run's lock, whose file it inherits, until it exits."""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    if os.fork():
+        return True
+    os.setsid()
+    with (commands.evidence / "down.log").open("ab") as log, open(os.devnull) as null:
+        os.dup2(null.fileno(), 0)
+        os.dup2(log.fileno(), 1)
+        os.dup2(log.fileno(), 2)
+    return False
+
+
+def teardown(run, commands, backend, background=False):
+    """Collect evidence, then remove the Machines, dashboard and credentials. `background` returns True once the
+    evidence is saved and leaves the removal to a child process."""
     advance(run, UNREMOVED, RunState.TEARING_DOWN)
     try:
         def collect(node):
@@ -755,7 +787,28 @@ def teardown(run, commands, backend):
         parallel(collect, run["machines"])
     finally:
         # Evidence is best effort; a Machine that never got an address must not keep the rest alive.
-        backend.destroy()
+        if not background:
+            backend.destroy()
+    if background:
+        if detach(run, commands):
+            return True
+        status = 1
+        try:
+            backend.destroy()
+            finish(run, commands)
+            status = 0
+        except BaseException:  # noqa: BLE001 - down.log is the only place left to report it
+            traceback.print_exc()
+        finally:
+            sys.stderr.flush()
+            # The parent's caller must not run a second time in this child.
+            os._exit(status)
+    finish(run, commands)
+    return False
+
+
+def finish(run, commands):
+    """The part of a teardown after its Machines are gone."""
     private = Path(run["manifest"]).parent / "private"
     cloud = run.get("cloud", {})
     if cloud.get("owns_dashboard") and cloud.get("instance"):
@@ -775,6 +828,20 @@ def age(seconds):
     return f"{seconds // 86400}d{seconds % 86400 // 3600}h" if seconds >= 86400 else f"{seconds // 3600}h{seconds % 3600 // 60:02d}m"
 
 
+def removal(record):
+    """How far a `down` got on the run this owner record names, or None when none started."""
+    try:
+        run = json.loads(Path(record["manifest"]).read_text())
+        if recorded(run) is not RunState.TEARING_DOWN:
+            return None
+        with locked(run):
+            return "removal failed"
+    except (OSError, ValueError, KeyError):
+        return None
+    except RuntimeError:
+        return "removing"
+
+
 def describe(run, now):
     """One host run as a row: what it holds and who answers for it."""
     record = run["owner"]
@@ -782,7 +849,7 @@ def describe(run, now):
     live = {True: "live", False: "exited", None: "unknown"}[host.owner_live(record)]
     checkout = record.get("checkout", "unrecorded")
     return dict(run=run["id"], age="?" if run["created"] is None else age(now - run["created"]),
-                machines=f"{len(running)}/{len(run['machines'])} running",
+                machines=removal(record) or f"{len(running)}/{len(run['machines'])} running",
                 ram=host.gib(sum(machine["memory"] for machine in running)),
                 owner=f"{live} {record.get('session') or 'pid ' + record['pid'].partition(':')[0]}" if record else "unrecorded",
                 checkout=checkout + ("" if checkout == "unrecorded" or Path(checkout).is_dir() else " (gone)"))
@@ -796,16 +863,16 @@ def table(rows, columns):
 
 def host_runs():
     """Every verify run on this host, from any checkout and provider."""
-    found = []
-    for name in PROVIDERS:
+    def listed(name):
         if name in ("incus", "aws") and not shutil.which(name):
-            continue
+            return []
         try:
-            found += [{**run, "provider": name} for run in importlib.import_module(name).runs()]
+            return [{**run, "provider": name} for run in importlib.import_module(name).runs()]
         except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
             # One provider being unreachable must not hide or block the other's runs.
             print(f"Skipping {name} runs: {str(error).splitlines()[0]}", file=sys.stderr)
-    return found
+            return []
+    return [run for runs in parallel(listed, PROVIDERS) for run in runs]
 
 
 def preflight(args):
@@ -1246,10 +1313,10 @@ def attach_bare(run, backend):
 
 
 @contextmanager
-def locked(run):
+def locked(run, wait=False):
     with Path(run["manifest"]).with_suffix(".lock").open("a") as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
         except BlockingIOError:
             raise RuntimeError("Another up, update or teardown is using this run") from None
         yield
@@ -1288,7 +1355,7 @@ def main():
     reaping.add_argument("--older-than", type=float, default=24, metavar="HOURS", help="Age that makes a run removable; 24 by default")
     reaping.add_argument("--force", action="store_true", help="Also remove runs whose owner process is still alive")
     reaping.add_argument("--yes", action="store_true", help="Remove the runs marked remove")
-    for action in ["doctor", "update", "add", "down", "exec", "cli", "power", "partition", "runner", "probe", "dns-soak"]:
+    for action in ["doctor", "update", "add", "down", "exec", "cli", "power", "partition", "runner", "probe", "dns-soak", "wait"]:
         command = actions.add_parser(action)
         if action == "add":
             command.description = ("Boot one more Machine on machine-1's daemon, enroll it into the run's Cluster, "
@@ -1306,6 +1373,11 @@ def main():
                                       "stop writes evidence/dns-soak-<machine>.json and fails on any lost lookup")
             command.add_argument("--name", default="dns-api.app.internal", help="The name to resolve, SERVICE.NAMESPACE.internal")
             command.add_argument("--workload", help="Also resolve through 127.0.0.11 inside this container")
+        if action == "wait":
+            command.description = ("Repeat a ployz command, or with --machine a command on that Machine, until it exits 0 "
+                                   "and its output matches; print the last output, and exit 1 at the timeout")
+            command.add_argument("--machine", help="Run the command on this Machine, as exec does, instead of ployz")
+            command.add_argument("--match", type=re.compile, default="", metavar="REGEX", help="What stdout must contain; anything by default")
         command.add_argument("manifest", type=Path)
         if action in ["power", "partition", "dns-soak"]:
             command.add_argument("machine", help="machine-1, machine-2, …")
@@ -1316,6 +1388,10 @@ def main():
             command.add_argument("--rate", type=float, default=200, help="Inserts per second")
             command.add_argument("--stall", type=float, default=2,
                                  help="Seconds an insert may wait for its acknowledgement before the probe reconnects")
+        if action == "down":
+            command.add_argument("--wait", action="store_true",
+                                 help="Return only once the Machines are gone. Without it a Boat run's removal finishes in the "
+                                      "background, logged to evidence/down.log")
         if action == "update":
             command.add_argument("--daemon", action="append", metavar="[MACHINE=]SOURCE",
                                  help=daemon_help + "; Machines not named keep their source")
@@ -1324,7 +1400,7 @@ def main():
         if action == "cli":
             # A --cloud run's CLI is always the seeded owner's device; --device stays for older callers.
             command.add_argument("--device", action="store_true", help=argparse.SUPPRESS)
-        if action in ["exec", "cli"]:
+        if action in ["exec", "cli", "wait"]:
             command.add_argument("--timeout", type=float, default=300, help="Command deadline in seconds")
             command.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -1368,7 +1444,7 @@ def main():
     if run["provider"] in ("boat", "aws") and args.action != "down":
         backend.refresh()
     machine = next((node for node in run["machines"] if node["name"] == getattr(args, "machine", None)), None)
-    if hasattr(args, "machine") and machine is None:
+    if getattr(args, "machine", None) and machine is None:
         raise RuntimeError(f"Unknown Machine: {args.machine}")
     if args.action == "power":
         power(run, backend, machine, args.state == "on")
@@ -1398,29 +1474,43 @@ def main():
         if result["lost"]:
             require_running(run, backend, unintended(run))
         return 1 if result["lost"] else 0
-    if args.action in ["exec", "cli"]:
+    if args.action in ["exec", "cli", "wait"]:
         command = args.command[1:] if args.command[:1] == ["--"] else args.command
         if not command:
             raise RuntimeError("Supply a command after --")
         # The passthroughs forward the caller's stdin, as the commands they wrap do.
-        if args.action == "cli":
+        met = True
+        if args.action == "wait":
+            attempt = ((lambda left: backend.exec(machine, command, check=False, timeout=left)) if machine else
+                       (lambda left: cli(run, commands, command, as_caller=True, check=False, timeout=left)))
+            result, waited, met = wait_until(attempt, re.compile(args.match).search, args.timeout)
+        elif args.action == "cli":
             result = cli(run, commands, command, as_caller=True, check=False, timeout=args.timeout, stdin=None)
         else:
             result = backend.exec(machine, command, check=False, timeout=args.timeout, stdin=None)
         sys.stdout.buffer.write(result.stdout)
         sys.stderr.buffer.write(result.stderr)
-        if result.returncode:
+        if args.action == "wait":
+            sys.stderr.buffer.write(f"wait: {'met' if met else 'not met'} after {waited:.1f}s\n".encode())
+        if result.returncode or not met:
             sys.stdout.flush()
             sys.stderr.flush()
             require_running(run, backend, [machine] if machine else unintended(run))
-        return result.returncode
+        return 1 if args.action == "wait" and not met else result.returncode
     if args.action == "doctor":
         print(json.dumps(doctor(run, commands, backend), indent=2))
         return 0
-    with locked(run):
+    with locked(run, wait=args.action == "down" and args.wait):
         if args.action == "down":
-            teardown(run, commands, backend)
-            print(f"Removed cluster. Evidence: {commands.evidence}")
+            # Another down may have finished while this one waited for the lock.
+            if recorded(json.loads(args.manifest.read_text())) is RunState.REMOVED:
+                print(f"Already removed. Evidence: {commands.evidence}")
+            # Only Boat resets each Machine for the next run, which takes about half a minute.
+            elif teardown(run, commands, backend, background=run["provider"] == "boat" and not args.wait):
+                print(f"Evidence saved: {commands.evidence}\nRemoving the Machines in the background. "
+                      "`ls` lists the run until they are gone; `down --wait` waits for it.")
+            else:
+                print(f"Removed cluster. Evidence: {commands.evidence}")
         elif args.action == "add":
             add(run, commands, backend, args.roles, args.region)
         else:

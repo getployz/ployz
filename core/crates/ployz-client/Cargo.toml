@@ -68,6 +68,7 @@ test-support = []
 verify-faults = ["ployz-connect/verify-faults"]
 
 [dev-dependencies]
+ployz-dev-features.workspace = true
 anstream = "1.0.0"
 bytes = "1.12.1"
 http-body-util = "0.1.5"
@@ -76,7 +77,7 @@ ployz-build = { workspace = true, features = ["test-support"] }
 ployz-connect = { workspace = true, features = ["test-support"] }
 ployz-core = { workspace = true, features = ["test-keypair"] }
 ployz-testkit.workspace = true
-ployz-ui = { workspace = true, features = ["test-support"] }
+ployz-ui = { workspace = true, features = ["cli", "test-support"] }
 tokio = { version = "1.53.1", features = ["test-util"] }
 tokio-stream = { version = "0.1.19", features = ["net"] }
 

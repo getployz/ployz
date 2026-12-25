@@ -1,8 +1,8 @@
 import { createFileRoute, useLoaderData } from "@tanstack/react-router";
-import { namespaceForPlace } from "@ployz/sdk/config";
 import { Schema } from "effect";
 import { streamRemote } from "#/collections/route-data";
 import { DashboardPage } from "#/components/dashboard-page";
+import { requireEnvironmentPlace } from "#/modules/live-cluster/live-cluster.route-data";
 import { analyticsViewQueryOptions, apiViewQueryOptions, errorsViewQueryOptions } from "#/modules/web-analytics/ui/analytics.queries";
 import { analyticsSearchSchema, toUrlSearch, withDefaults } from "#/modules/web-analytics/ui/analytics-search";
 import { AnalyticsPage } from "#/modules/web-analytics/ui/analytics-view";
@@ -12,8 +12,9 @@ export const Route = createFileRoute("/_protected/cloud/$organizationSlug/_proje
   staticData: { section: "analytics" },
   validateSearch: Schema.toStandardSchemaV1(analyticsSearchSchema),
   loaderDeps: ({ search }) => withDefaults(search),
-  loader: async ({ params, context, deps }) => {
-    const scope = { organizationSlug: params.organizationSlug, namespace: namespaceForPlace(params.projectSlug, params.environmentSlug) };
+  loader: async ({ params, context, deps, location }) => {
+    const { namespace } = await requireEnvironmentPlace(params, location);
+    const scope = { organizationSlug: params.organizationSlug, namespace };
     const read = { window: deps.window, service: deps.service };
     streamRemote(context, deps.view === "api" ? apiViewQueryOptions(scope, read)
       : deps.view === "errors" ? errorsViewQueryOptions(scope, read)

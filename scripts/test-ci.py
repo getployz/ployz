@@ -262,6 +262,18 @@ class CiTest(unittest.TestCase):
             result = subprocess.run(["bash", str(script), "unknown"], capture_output=True)
             self.assertEqual(result.returncode, 2)
 
+    def test_side_by_side_checks_fail_when_any_fails_and_keep_its_whole_log(self):
+        script = SCRIPT.parent / "checks.py"
+        for commands, code in [(["true", "true"], 0), (["seq 500; exit 7", "true"], 1), (["false | cat", "true"], 1)]:
+            with self.subTest(commands=commands), tempfile.TemporaryDirectory() as directory:
+                env = {**os.environ, "TMPDIR": directory, "XDG_CACHE_HOME": directory}
+                result = subprocess.run([sys.executable, str(script), *commands], env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                if "seq" in commands[0]:
+                    log = Path(result.stdout.split("log: ", 1)[1].splitlines()[0])
+                    logs = [path.read_text() for path in log.parent.iterdir()]
+                    self.assertIn("".join(f"{n}\n" for n in range(1, 501)), logs)
+
 
 if __name__ == "__main__":
     unittest.main()

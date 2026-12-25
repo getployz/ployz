@@ -102,12 +102,12 @@ export const dropRanStaging = Effect.fn("LiveCluster.dropRan")(function* (actor:
 export const pinTags = Effect.fn("LiveCluster.pin")(function* (actor: Actor, input: Org & { readonly tags: ReadonlyArray<string> }) {
   yield* requireAccess(actor, input.organizationSlug, "changes:deploy");
   yield* publicRegistries(input.tags);
-  const hosts = [...new Set(input.tags.map(registryHost))].join(", ");
   // The registry's own words stay in Cloud's log: they can carry what a private host answered.
-  return yield* pinImageDigests(input.tags).pipe(
+  const pins = yield* Effect.forEach(input.tags, (tag) => pinImageDigests([tag]).pipe(
     Effect.tapError((error) => Effect.logWarning("Pinning image digests failed.", error.cause)),
-    Effect.mapError(() => new Conflict({ message: `Couldn't read an image's digest from ${hosts}.`, userFacing: true })),
-  );
+    Effect.mapError(() => new Conflict({ message: `Couldn't read ${tag}'s digest from ${registryHost(tag)}.`, userFacing: true })),
+  ), { concurrency: "unbounded" });
+  return pins.flat();
 });
 
 const SignedPlan = Schema.Struct({ specs: Schema.Array(Schema.Unknown), versions: Schema.Array(Schema.Unknown) });

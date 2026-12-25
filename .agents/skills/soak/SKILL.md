@@ -17,7 +17,7 @@ The supervisor:
 4. Names which worker's run hosts a local Cloud. That run goes down last.
 5. Plans timed steps, such as cleanup and the end of the soak, as its own sends. A worker's in-session cron stays silent while the worker's thread is idle.
 6. Assigns a gap sweep when the release touches a shared write or read path. One worker lists every caller from the code first: dashboard, CLI, MCP and agent tools, presets and templates, and every backend. Then it drives each caller. Area rows alone missed a refused dashboard Create → Database through two full passes.
-7. Has the brief serialize builds with `export PLOYZ_BUILD_LOCK=<store>/cargo-o.lock`, never with `flock` around `verify-cluster up` or `up.sh`. Those hold the lock through boot and enrollment, so workers queued 15-20 minutes behind one enrollment. Builds outside the harness, such as `cargo zigbuild` or a Cloud image's `docker build`, take `flock -o` on the same file.
+7. Has the brief run every compile outside the harness, such as `cargo nextest`, `cargo clippy`, `cargo zigbuild` or a Cloud image's `docker build`, as `python3 core/scripts/artifacts.py slot <command>`. `verify-cluster` and `up.sh` take a slot for their own compiles, so the machine runs two at once and the rest wait. Never put `flock` around either: it holds the lock through boot and enrollment, and workers queued 15-20 minutes behind one enrollment. Don't export `PLOYZ_BUILD_LOCK` either: it cuts the two slots to one.
 8. Turns the previous soak's flag-on findings into live rows when a PR removes a feature flag. Deleting a flag turns its behaviour on for every tenant.
 
 Standalone Clusters are a test-only mode, by Nick's ruling. Every lab enrolls through a Cloud, and a Standalone finding is never a blocker and never goes to Nick.
@@ -88,7 +88,7 @@ The supervisor:
 
 1. Runs every check against an org before `org rm`. Deleting an org revokes its maker's token, so nothing can read the org afterwards.
 2. Revokes the workers' agent tokens. An agent token can't revoke itself, so any left over go to Nick to remove on the Tokens page.
-3. Downs every run, then confirms with `verify-cluster ls` and `boat list`.
+3. Downs every run with `down --wait`, then confirms with `verify-cluster ls` and `boat list`.
 4. Asks each worker for a retro in `retro/<area>.md`, in four sections: friction, brief gaps, skill and doc gaps, and findings never filed. Triage `retro/` with subagents, the same way as `FINDINGS.md`.
 5. Writes the verdict: PASS or BLOCKER for the version at its exact commit, the kinds of check run, and each finding's id, severity and `regression?`. Two more lines close it: **Not covered (lab limits)**, what the lab couldn't test; and **Known high, pre-existing**, the high-severity findings that predate this release. Standalone stays out of both.
 6. Edits every skill and doc gap that retros from two or more runs raise into soak, verify-server or verify-dashboard before the run store closes.

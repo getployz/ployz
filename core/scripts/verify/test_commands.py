@@ -11,6 +11,7 @@ from pathlib import Path
 import signal
 import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 
@@ -335,7 +336,35 @@ class RunState(unittest.TestCase):
         self.write("starting")
         signal.alarm(10)
         with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(self.main("down", str(self.manifest), backend=unittest.mock.Mock()), 0)
+            self.assertEqual(self.main("down", "--wait", str(self.manifest), backend=unittest.mock.Mock()), 0)
+        self.assertEqual(json.loads(self.manifest.read_text())["state"], "removed")
+
+    def test_down_returns_before_a_slow_removal_and_holds_the_run_until_it_ends(self):
+        self.write("ready")
+        removing = self.manifest.with_name("removing")
+        removing.touch()
+
+        def destroy():
+            while removing.exists():
+                time.sleep(0.02)
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            self.assertEqual(self.main("down", str(self.manifest), backend=unittest.mock.Mock(destroy=destroy)), 0)
+            self.assertIn("in the background", said.getvalue())
+            self.assertEqual(cluster.removal(dict(manifest=str(self.manifest))), "removing")
+            removing.unlink()
+            unused = unittest.mock.Mock()
+            self.assertEqual(self.main("down", "--wait", str(self.manifest), backend=unused), 0)
+        unused.destroy.assert_not_called()
+        self.assertEqual(json.loads(self.manifest.read_text())["state"], "removed")
+
+    def test_a_failed_background_removal_is_logged_listed_and_retried_by_down(self):
+        self.write("ready")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.main("down", str(self.manifest), backend=unittest.mock.Mock(destroy=unittest.mock.Mock(side_effect=RuntimeError("no Boat"))))
+            os.wait()
+            self.assertIn("no Boat", (self.manifest.parent / "evidence" / "down.log").read_text())
+            self.assertEqual(cluster.removal(dict(manifest=str(self.manifest))), "removal failed")
+            self.main("down", "--wait", str(self.manifest), backend=unittest.mock.Mock())
         self.assertEqual(json.loads(self.manifest.read_text())["state"], "removed")
 
     def test_a_down_during_up_leaves_nothing_up_made(self):
@@ -382,7 +411,7 @@ class RunState(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, f"state {named} is unknown"):
                     self.main("doctor", str(self.manifest))
                 with contextlib.redirect_stdout(io.StringIO()):
-                    self.assertEqual(self.main("down", str(self.manifest), backend=unittest.mock.Mock()), 0)
+                    self.assertEqual(self.main("down", "--wait", str(self.manifest), backend=unittest.mock.Mock()), 0)
                 self.assertEqual(json.loads(self.manifest.read_text())["state"], "removed")
 
     def reap(self, *found, backend):
@@ -425,6 +454,23 @@ class RunState(unittest.TestCase):
         rows = self.reap(self.found(broken, id="t0"), self.found(self.manifest), backend=backend)
         self.assertEqual(rows, {"t0": "failed", "t1": "removed"})
         self.assertEqual(json.loads(self.manifest.read_text())["state"], "removed")
+
+
+class Wait(unittest.TestCase):
+    def attempts(self, *results):
+        left = iter(results)
+        return lambda seconds: cluster.subprocess.CompletedProcess([], *next(left))
+
+    def test_it_ends_on_the_first_success_whose_output_matches(self):
+        # A failing command that prints the wanted text, then a success without it, are both still waiting.
+        attempt = self.attempts((1, b"ready", b""), (0, b"starting", b""), (0, b"ready", b""), (0, b"never read", b""))
+        result, _, met = cluster.wait_until(attempt, cluster.re.compile("ready").search, 30)
+        self.assertEqual((result.stdout, met), (b"ready", True))
+
+    def test_it_gives_up_at_the_deadline_with_the_last_output(self):
+        result, _, met = cluster.wait_until(lambda left: cluster.subprocess.CompletedProcess([], 0, b"starting", b""),
+                                            cluster.re.compile("ready").search, 0.2)
+        self.assertEqual((result.stdout, met), (b"starting", False))
 
 
 class AwsLaunch(unittest.TestCase):

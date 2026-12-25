@@ -272,9 +272,13 @@ services:
 configs:
   inngest-database:
     content: CREATE DATABASE inngest;
+  # At trace, its default level, ClickHouse can write over 1 GB of server log a day into the container.
   clickhouse-system-logs:
     content: |
       <clickhouse>
+          <logger>
+              <level>warning</level>
+          </logger>
           <query_log>
               <partition_by>event_date</partition_by>
               <ttl>event_date + INTERVAL 3 DAY DELETE</ttl>

@@ -442,12 +442,14 @@ fn founder_holding_the_new_key() -> JoinDaemon {
     .with_recovery_rpcs()
 }
 
-/// A Start over line whose completion Cloud committed, but whose reply never came back.
+/// A Start over line whose completion Cloud committed, but whose reply was lost to a 502 on the
+/// way back. Unlike a dropped reply, the CLI doesn't retry it for a minute;
+/// `back_up_with_a_dropped_echo_retries_then_exits_without_a_code` covers that.
 async fn lost_after_commit(
     machine_addr: &std::net::SocketAddr,
     enroll: &EnrollListen,
 ) -> std::process::Output {
-    enroll.set_callback_reply(CallbackReply::Drop);
+    enroll.set_callback_reply(CallbackReply::Status(502));
     let output = found(
         machine_addr,
         &enroll.url,
@@ -548,38 +550,42 @@ async fn a_start_over_rerun_whose_token_cloud_spent_points_at_a_rotate() {
 }
 
 #[tokio::test]
-async fn a_start_over_rerun_cloud_answers_with_a_key_this_server_lacks_founds_nothing() {
-    for expected in [
-        abandoned(),
-        SealingPublicKey::from_bytes([6; 32]).to_string(),
-    ] {
-        let seed = resumed(initialize(Some(json!({
-            "kind": "seed",
-            "expectedPublicKey": expected,
-        }))));
-        let enroll =
-            EnrollListen::script([initialize(Some(json!({ "kind": "back_up" }))), seed]).await;
-        let daemon = founder_holding_the_new_key();
-        let machine_addr = serve_machine(daemon.clone()).await;
-        lost_after_commit(&machine_addr, &enroll).await;
-        let completions = enroll.callbacks().len();
+async fn a_start_over_rerun_cloud_answers_with_the_abandoned_key_founds_nothing() {
+    a_start_over_rerun_expecting(abandoned()).await;
+}
 
-        enroll.set_callback_reply(CallbackReply::Echo);
-        let output = found(
-            &machine_addr,
-            &enroll.url,
-            true,
-            true,
-            &["--abandon-sealing-key", &abandoned()],
-        )
-        .await;
+#[tokio::test]
+async fn a_start_over_rerun_cloud_answers_with_an_unknown_key_founds_nothing() {
+    a_start_over_rerun_expecting(SealingPublicKey::from_bytes([6; 32]).to_string()).await;
+}
 
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(!output.status.success(), "{stdout}");
-        assert!(stdout.contains("didn't agree"), "{stdout}");
-        assert_eq!(enroll.callbacks().len(), completions);
-        assert_eq!(enroll.publications().len(), 1);
-        assert!(daemon.recovery_seeds().is_empty());
-        assert_eq!(daemon.initialize_requests().len(), 1);
-    }
+/// Cloud's answer names a key this Server lacks.
+async fn a_start_over_rerun_expecting(expected: String) {
+    let seed = resumed(initialize(Some(json!({
+        "kind": "seed",
+        "expectedPublicKey": expected,
+    }))));
+    let enroll = EnrollListen::script([initialize(Some(json!({ "kind": "back_up" }))), seed]).await;
+    let daemon = founder_holding_the_new_key();
+    let machine_addr = serve_machine(daemon.clone()).await;
+    lost_after_commit(&machine_addr, &enroll).await;
+    let completions = enroll.callbacks().len();
+
+    enroll.set_callback_reply(CallbackReply::Echo);
+    let output = found(
+        &machine_addr,
+        &enroll.url,
+        true,
+        true,
+        &["--abandon-sealing-key", &abandoned()],
+    )
+    .await;
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!output.status.success(), "{stdout}");
+    assert!(stdout.contains("didn't agree"), "{stdout}");
+    assert_eq!(enroll.callbacks().len(), completions);
+    assert_eq!(enroll.publications().len(), 1);
+    assert!(daemon.recovery_seeds().is_empty());
+    assert_eq!(daemon.initialize_requests().len(), 1);
 }

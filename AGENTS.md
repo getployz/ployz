@@ -1,8 +1,8 @@
 # Workspace
 
-- `core/` owns the engine, CLI, daemon, SDK, native helpers, and releases. Run Cargo there and follow `core/CODING_STANDARDS.md`.
-- `dashboard/` owns Ployz Cloud: web, worker, durable workflows, and self-host packaging. Run pnpm there.
-- `minter/` holds hosted Cloud's GitHub App key, gives Cloud only read tokens and narrow build operations, and never imports Cloud code. Run pnpm there.
+- `core/` owns the engine, CLI, daemon, SDK, native helpers and releases. Run Cargo there and follow `core/CODING_STANDARDS.md`.
+- `dashboard/` owns Ployz Cloud: web, worker, durable workflows and self-host packaging. Run pnpm there.
+- `minter/` holds hosted Cloud's GitHub App key, gives Cloud only read tokens and narrow build operations, and never imports Cloud code. Uses pnpm.
 - Before designing Engine behavior or Cloud code that drives it, read `core/DESIGN.md`. Dashboard UI follows `dashboard/DESIGN.md`.
 - `docs/user/` is what users see, one job per page (budgets in STYLE.md). Rewrite the owning paragraph, don't add a qualifier or section, and cut what's untrue.
 
@@ -19,10 +19,10 @@ The reader owns the product and may have been away for days. They know servers, 
 
 # Change workflow
 
-- GitHub CI is the PR gate. Locally, run only typecheck, lint, rustfmt, the real-wait lint, the dashboard's static-analysis tests, and tests for the code you changed. Run a full suite (`pnpm pr:check`, `pnpm test`, `cargo nextest run`, workspace clippy) only to reproduce a CI failure.
+- GitHub CI is the PR gate. Locally, run only typecheck, lint, rustfmt, real-wait lint, dashboard static-analysis tests and tests for changed code, together: `scripts/checks.py 'cmd' 'cmd'` takes a build slot. Run a full suite (`pnpm pr:check`, `pnpm test`, `cargo nextest run`, workspace clippy) only to reproduce CI failures.
 - Watch every PR you open or queue until it merges.
-- Before calling a failure a flake, run the test with its siblings on main. If main fails too, fix main.
-- A bug outside your task: score how often users hit it (F) and how bad it is (S), 1 to 10. S: 10 data loss, exposed secret or security hole, 9 an outage that doesn't heal, 5 a broken flow with a workaround, 2 cosmetic. Fix it only when F×S is 15 or more, or S is 9 or more. Otherwise leave it alone. Never file a GitHub issue.
+- Before calling it a flake, run the test with its siblings on main. If main fails, fix main.
+- A bug outside your task: score how often users hit it (F) and how bad (S), 1 to 10. S: 10 data loss, exposed secret or security hole, 9 an outage that doesn't heal, 5 a broken flow with a workaround, 2 cosmetic. Fix it only when F×S ≥ 15 or S ≥ 9. Otherwise leave it alone. Never file a GitHub issue.
 - The model sheet, `~/.config/t3-pstack/models.md`, changes mid-thread. Reread it before every round of subagents.
 
 # Proof
@@ -40,4 +40,4 @@ The reader owns the product and may have been away for days. They know servers, 
 - Accepted: a compromised Cloud that swaps or reorders what runs without getting data, a tampered approval page during the breach, and Sealed values that log masking misses on the way to Cloud: encoded copies, values under 6 bytes, and values cut by Docker's 16 KiB line split. Name these once as residuals.
 - Point reviewers at this bar.
 
-Draw a diagram where it saves words. Show UI with screenshots or prototypes, never ASCII.
+Draw a diagram if it saves words. Show UI with screenshots or prototypes, never ASCII.

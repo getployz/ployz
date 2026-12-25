@@ -172,7 +172,10 @@ jobs:
         if: ${{ !cancelled() && steps.frontend.outcome == 'success' }}
         run: |
           pnpm prune --prod
-          docker build -f ../Dockerfile.cloud -t ployz-cloud:ci ..
+          # Fixed file times give an unchanged layer the same digest in every build, so an upgrade skips it. Only a
+          # docker-container builder can rewrite them.
+          docker buildx create --use
+          SOURCE_DATE_EPOCH=0 docker buildx build -f ../Dockerfile.cloud -t ployz-cloud:ci --provenance=false --output type=docker,rewrite-timestamp=true ..
           docker run --rm --entrypoint node ployz-cloud:ci -e '
             const assert = require("node:assert/strict");
             const fs = require("node:fs");

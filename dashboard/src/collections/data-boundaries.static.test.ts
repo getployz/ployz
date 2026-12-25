@@ -69,6 +69,7 @@ const SPINNER_FILES = {
   "modules/live-cluster/ui/domains-section.tsx": "reserving the organization's cluster domain for a generated domain",
   "modules/live-cluster/ui/private-addresses.tsx": "the passkey prompt approving this visit, then each Server trusting its key",
   "modules/live-cluster/ui/deploy-bar.tsx": "each tag's digest being read, then the passkey prompt and the hand-off of a Deploy",
+  "modules/live-cluster/ui/deploy-details.tsx": "each tag's digest being read, then the passkey prompt and the hand-off of a Deploy",
 };
 
 const READ_SERVER_FN = /\b(get|load|list|preview|search|resolve|read)[A-Z]\w*ServerFn\b/;
@@ -106,6 +107,7 @@ const ON_DEMAND_READS = {
   deviceApprovalQueryOptions: "the Device `ployz login` files once its sign-in lands, after the page opened; polled until it does",
   installCodeProgressQueryOptions: "names the Install Code the card minted when it opened, known only once that mint answers",
   agentThreadsOptions: "read when the agent opens, which every Organization page can do; no page owns it",
+  tagPinsQueryOptions: "asks each registry what a staged tag names now, only when a person reaches for Deploy or opens Details",
   trustAsksQueryOptions: "read by the Security page's ask list only for owners and admins, who are a subset of its readers",
   keyRemovalsQueryOptions: "read by the Members tab only for owners and admins, and asks every Server live for the keys to sign",
   inboxNotificationsOptions: "polled by the top-bar Inbox button, which every Organization page mounts; no page owns it",
@@ -134,7 +136,7 @@ const COMMAND_FILES = {
   "routes/_protected/cloud/$organizationSlug/_org/-components/trust-asks-section.tsx": "trusting a passkey waits on the identity step and then on every Server, which each check the approval before they trust it",
   "modules/key-removal/use-sign-key-removal.ts": "removing a former member's keys waits on the passkey and then on every Server, which each check the signature",
   "modules/live-cluster/live-cluster-provider.tsx": "connecting waits on the passkey prompt and on every Server trusting this visit's key; nothing reads a Server before both land",
-  "modules/live-cluster/ui/deploy-bar.tsx": "a Deploy waits on the passkey prompt and on Cloud taking the signed plan; it can't be shown as started before both land",
+  "modules/live-cluster/use-deploy.ts": "a Deploy waits on the passkey prompt and on Cloud taking the signed plan; it can't be shown as started before both land",
   "routes/_protected/cloud/$organizationSlug/_org/-components/organization-danger.tsx": "deleting an organization is destructive and waits on its Servers letting go",
   "modules/machines/region-names.tsx": "the rename dialog stays open until Cloud saves every name, so a refused name shows in it",
 };
