@@ -663,26 +663,3 @@ async fn listings_share_one_bound_that_a_dropped_or_hung_one_gives_back() {
     assert_eq!(waited().await, LONGEST_TURN);
     hung.abort();
 }
-
-#[tokio::test(start_paused = true)]
-async fn a_listing_never_reads_the_bucket_of_another_record_or_a_stalled_one() {
-    let [first, second] = ["first", "second"].map(RecordDigest::of_body);
-    let bucket = async |name: &str| {
-        let bucket = Bucket::in_memory();
-        bucket
-            .put(&record_key(), name.as_bytes().to_vec())
-            .await
-            .unwrap();
-        bucket
-    };
-    let name = async |bucket: &Bucket| bucket.read(&record_key()).await.unwrap().unwrap().bytes;
-
-    let running = shared(first, bucket("a").await);
-    assert_eq!(name(&shared(first, bucket("b").await)).await, "a");
-    tokio::time::advance(LONGEST_TURN).await;
-    let after_a_stall = shared(first, bucket("c").await);
-    assert_eq!(name(&after_a_stall).await, "c");
-    let replaced = shared(second, bucket("d").await);
-    assert_eq!(name(&replaced).await, "d");
-    drop((running, after_a_stall));
-}

@@ -20,13 +20,13 @@ use ployz_core::{
 };
 use ployz_decide::backup::{self as decide, Accept, Record, Schedule};
 use serde::{Deserialize, Serialize};
-use tokio::{sync::Semaphore, time::Instant};
+use tokio::sync::Semaphore;
 
 use super::{Error, LocalMachine};
 use crate::backup_catalog::{CatalogError, Reservation, VolumeBackups, When};
 use crate::backup_restore::opened_manifest;
 use crate::backup_upload::{Upload, UploadError, Uploaded, kept, kept_volumes, retire};
-use crate::bucket::{Bucket, BucketError, WeakBucket, key_copy_key, record_key};
+use crate::bucket::{Bucket, BucketError, key_copy_key, record_key};
 use crate::filesystem::atomic_write;
 use crate::sealing_key::SealingKey;
 use crate::volume_copy::{
@@ -39,14 +39,6 @@ const READS_AT_ONCE: usize = 32;
 static READS: Semaphore = Semaphore::const_new(READS_AT_ONCE);
 /// How long a read that doesn't answer keeps its turn from the other listings.
 const LONGEST_TURN: Duration = Duration::from_secs(5);
-static LISTED: std::sync::Mutex<Option<Listed>> = std::sync::Mutex::new(None);
-
-/// The bucket a listing opened under `record`, for the next listings to share.
-struct Listed {
-    record: RecordDigest,
-    bucket: WeakBucket,
-    opened: Instant,
-}
 
 static BACKING_UP: tokio::sync::Mutex<Absent> = tokio::sync::Mutex::const_new(Absent {
     datasets: Vec::new(),
@@ -382,26 +374,6 @@ async fn in_turn<T>(read: impl Future<Output = T>) -> T {
     read.await
 }
 
-/// The bucket a running listing opened under the same `record`, or `bucket`, so listings begun
-/// together share connections. None joins one opened over [`LONGEST_TURN`] ago, whose
-/// connection may have stalled.
-fn shared(record: RecordDigest, bucket: Bucket) -> Bucket {
-    let mut listed = LISTED.lock().expect("listed bucket lock");
-    if let Some(open) = listed.as_ref()
-        && open.record == record
-        && open.opened.elapsed() < LONGEST_TURN
-        && let Some(open) = open.bucket.upgrade()
-    {
-        return open;
-    }
-    *listed = Some(Listed {
-        record,
-        bucket: bucket.downgrade(),
-        opened: Instant::now(),
-    });
-    bucket
-}
-
 /// Every Volume in `bucket` whose catalog opens, in the bucket's order, with each listed
 /// backup whose manifest opens, newest first. Each read carries the place its answer goes,
 /// so the order the bucket answers in changes nothing.
@@ -625,8 +597,7 @@ impl LocalMachine {
         ListBucketBackupsRequest {}: ListBucketBackupsRequest,
     ) -> Result<BucketBackups, Error> {
         let (opened, key) = self.raise_held_bucket().await?;
-        let bucket = shared(opened.digest(), opened.bucket.clone());
-        let volumes = listed_volumes(&bucket, &key.backup_keys())
+        let volumes = listed_volumes(&opened.bucket, &key.backup_keys())
             .await
             .map_err(BackupError::from)?;
         let record = bucket::installed(&opened.held.approval, key.public_key())
