@@ -25,7 +25,7 @@ use crate::{
 /// How long one registry lookup may take, token exchange included.
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// How long a Server may take to answer, which waits ten seconds before it reports a failure.
+/// How long a Server may take to answer, which gives its registry ten seconds.
 pub(crate) const SERVER_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// An image reference that names its content: what the person wrote, then `@sha256:` and
@@ -51,9 +51,9 @@ pub enum PinError {
         "{registry} wants a login to read `{reference}`, or doesn't have it. Save one with `ployz registry login {registry} --username NAME`."
     )]
     NoLogin { registry: String, reference: String },
-    /// What the registry said stays in the Server's log, so this names both likely causes.
+    /// What the registry said stays in the Server's log, so this names each likely cause.
     #[error(
-        "{registry} refused the saved login, or doesn't have `{reference}`. Check the tag, or save the login again with `ployz registry login {registry} --username NAME`."
+        "{registry} gave no image for `{reference}` with the saved login. Check the tag and that the registry is up, or save the login again with `ployz registry login {registry} --username NAME`."
     )]
     LoginRefused { registry: String, reference: String },
     #[error(

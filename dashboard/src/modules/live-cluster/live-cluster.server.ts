@@ -109,7 +109,7 @@ export const pinPrivate = Effect.fn("LiveCluster.pinPrivate")(function* (organiz
     })),
   );
   if (read === "no_login") return yield* refuse(`${tag} needs a login. Add one in Organization settings.`);
-  if (read === "unread") return yield* refuse(`The registry refused the saved login, or doesn't have ${tag}.`);
+  if (read === "unread") return yield* refuse(`${registryHost(tag)} gave no image for ${tag} with the saved login. Check the tag, or save the login again.`);
   return [{ tag, image: `${tag}@${read.digest}` }];
 }, Effect.scoped);
 

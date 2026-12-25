@@ -162,14 +162,14 @@ pub struct ResolveImageRequest {
     pub image: String,
 }
 
-/// What a tag names. Ployz Cloud may ask, so nothing here says why a registry gave no digest.
+/// What a tag names.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImageResolved {
     Digest(crate::ImageDigest),
     /// The Cluster keeps no login for the image's registry, so nobody asked it.
     NoLogin,
-    /// The login gave no digest. Every cause answers this, after the same wait.
+    /// The login gave no digest. The Server's log says why.
     Unread,
 }
 
