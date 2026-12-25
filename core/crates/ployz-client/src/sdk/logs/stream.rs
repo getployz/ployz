@@ -35,10 +35,10 @@ pub enum LogChannel {
     Error,
 }
 
-/// Dropping the reader releases this log stream, not the connected session.
+/// Dropping or cancelling the reader ends the read on the Machine, not the connected session.
 pub struct ContainerLogStream {
     cancel: CancellationToken,
-    stream: Mutex<tonic::Streaming<OpaquePayload>>,
+    stream: Mutex<Option<tonic::Streaming<OpaquePayload>>>,
 }
 impl Session {
     /// Open a Docker tail, or a tail-and-follow stream.
@@ -76,7 +76,7 @@ impl Session {
             .await?;
         Ok(ContainerLogStream {
             cancel: self.inner.cancel.child_token(),
-            stream: Mutex::new(stream),
+            stream: Mutex::new(Some(stream)),
         })
     }
 }
@@ -84,10 +84,16 @@ impl Session {
 impl ContainerLogStream {
     /// The next frame as the Machine sent it, skipping heartbeats.
     pub(in crate::sdk) async fn entry(&self) -> Result<Option<LogEntry>, RpcError> {
-        let mut stream = self.stream.lock().await;
+        let mut guard = self.stream.lock().await;
         loop {
+            let Some(stream) = guard.as_mut() else {
+                return Ok(None);
+            };
             let payload = tokio::select! {
-                () = self.cancel.cancelled() => return Ok(None),
+                () = self.cancel.cancelled() => {
+                    *guard = None;
+                    return Ok(None);
+                }
                 payload = stream.message() => payload.map_err(|error| RpcError::from(ConnectError::from(error)))?,
             };
             let Some(payload) = payload else {
@@ -100,9 +106,13 @@ impl ContainerLogStream {
             }
         }
     }
-    /// Stop this reader only.
+    /// Stop this reader only. The Machine stops following now, not when the reader is dropped, which
+    /// a JavaScript caller leaves to its garbage collector.
     pub fn cancel(&self) {
         self.cancel.cancel();
+        if let Ok(mut guard) = self.stream.try_lock() {
+            *guard = None;
+        }
     }
 }
 impl Drop for ContainerLogStream {
@@ -252,6 +262,39 @@ mod tests {
         assert_eq!(started.elapsed(), Duration::from_secs(11));
         writer.await.unwrap();
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_reader_ends_the_read_on_its_machine_while_still_held() {
+        for waiting in [false, true] {
+            let machine = MachineId::random();
+            let (session, sender, server) = streaming_session(machine).await;
+            let reader = Arc::new(
+                session
+                    .container_logs(ContainerLogInput {
+                        machine_id: machine,
+                        container_id: ContainerId::parse("a".repeat(64)).unwrap(),
+                        tail: 0,
+                        follow: true,
+                        since_unix_seconds: None,
+                    })
+                    .await
+                    .unwrap(),
+            );
+            let read = waiting.then(|| {
+                let reader = Arc::clone(&reader);
+                tokio::spawn(async move { reader.entry().await.unwrap().is_none() })
+            });
+            tokio::task::yield_now().await;
+            reader.cancel();
+            tokio::time::timeout(Duration::from_secs(5), sender.closed())
+                .await
+                .expect("the Machine still follows a cancelled read");
+            if let Some(read) = read {
+                assert!(read.await.unwrap());
+            }
+            server.abort();
+        }
     }
 
     #[tokio::test]
