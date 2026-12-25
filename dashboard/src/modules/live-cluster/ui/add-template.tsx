@@ -9,7 +9,8 @@ import { RadioGroup, RadioGroupItem } from "#/components/ui/radio-group";
 import { Spinner } from "#/components/ui/spinner";
 import { toErrorMessage } from "#/lib/error-message";
 import type { LiveNamespace } from "../live-cluster";
-import { useFleet, useLiveCluster, useStaging } from "../live-cluster-provider";
+import { useFleet, useLiveCluster } from "../live-cluster-provider";
+import { useStaging } from "../use-staging";
 import { generatedSecret, install, keepsData, TEMPLATES, type Template } from "../templates";
 import { DeployDialog } from "./deploy-bar";
 

@@ -15,7 +15,8 @@ import { firstCopiesOf, pinSpecs, prepare, signVersions } from "../deploy-plan";
 import { stagedCount } from "../environment-model";
 import type { LiveNamespace } from "../live-cluster";
 import { handOffDeployServerFn, pinTagsServerFn } from "../live-cluster.functions";
-import { useFleet, useLiveCluster, useStaging } from "../live-cluster-provider";
+import { useFleet, useLiveCluster } from "../live-cluster-provider";
+import { useStaging } from "../use-staging";
 import { ConfigContents } from "./config-contents";
 import { SignedLines } from "./signed-lines";
 
