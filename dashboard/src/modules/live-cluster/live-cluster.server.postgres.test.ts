@@ -1,0 +1,45 @@
+import { it } from "@effect/vitest";
+import type { MachineDetails } from "@ployz/sdk";
+import { Effect } from "effect";
+import { expect } from "vitest";
+import { asTestDouble } from "#/lib/test-double";
+import { organizationMachine, organizationSealingKey } from "#/modules/machines/tables";
+import { OrganizationRuntime, type OrganizationRuntimeService } from "#/modules/runtime/organization-runtime.server";
+import { Ployz, type PloyzService, type PloyzSession } from "#/modules/runtime/ployz.server";
+import { machineFixture, machineRowFixture, runtimeViewFixture } from "#/modules/runtime/runtime-rows.test-fixture";
+import { Database } from "#/server/database.server";
+import { machineId } from "#/test/ids";
+import { enrollStoreServer, seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
+import { browserTerms } from "./live-cluster.server";
+
+const ORGANIZATION = "00000000-0000-4000-8000-00000000c750";
+const SECRET = "ppair_fixture_terms";
+const UP = machineId("1");
+const OFFLINE = machineId("2");
+
+it.live("asks a passkey for a browser without waiting for an offline Server", () =>
+  Effect.gen(function* () {
+    const services = yield* storeTestCloud();
+    const provided = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(services)) as Effect.Effect<A, E, never>;
+    const userId = yield* provided(seedStoreOrganization(ORGANIZATION));
+    yield* provided(enrollStoreServer(ORGANIZATION, { secret: SECRET, server: UP }));
+    const { drizzle } = yield* provided(Database);
+    yield* drizzle.update(organizationMachine).set({ managementIdentity: "a".repeat(64) });
+    yield* drizzle.insert(organizationSealingKey).values({ organizationId: ORGANIZATION, publicKey: `${"A".repeat(43)}=` });
+    const view = runtimeViewFixture({ machines: [
+      machineRowFixture({ machine: machineFixture(UP, "web-1") }),
+      machineRowFixture({ machine: machineFixture(OFFLINE, "web-2"), membership: "unknown", heard: "unanswered" }),
+    ] });
+    const ployz = asTestDouble<PloyzService>()({
+      connect: () => Effect.succeed(asTestDouble<PloyzSession>()({
+        inspectMachine: (id: string) => id === OFFLINE ? Effect.never
+          : Effect.succeed(asTestDouble<MachineDetails>()({ id: UP, public_key: [1], devices: [], passkeys: [], grants: [] })),
+      })),
+    });
+    const terms = yield* provided(browserTerms({ userId }, { organizationSlug: "shop" }).pipe(
+      Effect.provideService(Ployz, ployz),
+      Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()({ rows: () => Effect.succeed({ kind: "rows" as const, view }) })),
+      Effect.timeout("8 seconds"),
+    ));
+    expect(terms).toMatchObject({ kind: "ready", members: [{ id: UP }] });
+  }), 30_000);

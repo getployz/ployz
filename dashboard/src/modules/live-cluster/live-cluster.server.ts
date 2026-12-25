@@ -32,7 +32,7 @@ export const browserTerms = Effect.fn("LiveCluster.terms")(function* (actor: Act
   const servers = rows.flatMap((row) => row.identity === null ? [] : [{ id: row.id, name: row.name ?? row.id, identity: row.identity }]);
   if (servers.length === 0) return { kind: "no_servers" } as const;
   const cluster = (yield* readOrganizationSealingKey(organization.id))?.publicKey ?? null;
-  const members = ((yield* trustedPasskeys(organization.id)) ?? []).flatMap(({ member }) => member ?? []);
+  const members = ((yield* trustedPasskeys(organization.id, { reachableOnly: true })) ?? []).flatMap(({ member }) => member ?? []);
   if (cluster === null || members.length === 0) return { kind: "unreachable" } as const;
   return { kind: "ready", cluster, members, servers } as const;
 });
