@@ -7,7 +7,8 @@ import {
 } from "drizzle-orm/effect-postgres";
 import { EffectDrizzleQueryError } from "drizzle-orm/effect-core";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
-import type { PgTransactionConfig } from "drizzle-orm/pg-core";
+import type { SQL } from "drizzle-orm";
+import { PgDialect, type PgTransactionConfig } from "drizzle-orm/pg-core";
 import { Cause, Context, Data, Effect, Exit, Layer, Option, type Scope } from "effect";
 import * as Reactivity from "effect/unstable/reactivity/Reactivity";
 import {
@@ -15,7 +16,7 @@ import {
   isSqlErrorReason,
   SqlError,
 } from "effect/unstable/sql/SqlError";
-import { Client, Pool, type PoolConfig } from "pg";
+import { Client, Pool, type PoolConfig, type QueryResultRow } from "pg";
 import { AppConfig } from "#/server/config.server";
 import { runRedactedLog } from "#/server/log-redaction";
 
@@ -63,9 +64,19 @@ export class BetterAuthDatabase extends Context.Service<
 
 export class DatabaseConnectFailure extends Data.TaggedError("DatabaseConnectFailure")<{ readonly cause: unknown }> {}
 
-export interface DedicatedConnectionService {
-  readonly open: Effect.Effect<NodePgDatabase, DatabaseConnectFailure, Scope.Scope>;
+export class DatabaseQueryFailure extends Data.TaggedError("DatabaseQueryFailure")<{ readonly cause: unknown }> {}
+
+export interface DatabaseConnection {
+  /** Runs one statement and returns its rows. A caller that stops waiting for it must close the scope it opened the connection in. */
+  readonly execute: <Row extends QueryResultRow>(query: SQL) => Effect.Effect<Row[], DatabaseQueryFailure>;
 }
+
+export interface DedicatedConnectionService {
+  readonly open: Effect.Effect<DatabaseConnection, DatabaseConnectFailure, Scope.Scope>;
+}
+
+/** What every connection to Cloud's database is opened with. The URL carries the TLS settings. */
+const connectionOptions = (connectionString: string) => ({ connectionString, application_name: "ployz-cloud" });
 
 /**
  * Opens a connection outside the request pool, for a loop that must take no request's connection. A scope that closes on
@@ -80,7 +91,7 @@ export const makeDedicatedConnection = (connectionString: string) => DedicatedCo
     const { client } = yield* Effect.acquireRelease(
       Effect.sync(() => {
         const socket = new Socket();
-        const client = new Client({ connectionString, application_name: "ployz-cloud", stream: () => socket });
+        const client = new Client({ ...connectionOptions(connectionString), stream: () => socket });
         client.on("error", reportIdlePoolError);
         return { client, socket };
       }),
@@ -90,7 +101,16 @@ export const makeDedicatedConnection = (connectionString: string) => DedicatedCo
       }),
     );
     yield* Effect.tryPromise({ try: () => client.connect(), catch: (cause) => new DatabaseConnectFailure({ cause }) });
-    return drizzle({ client });
+    const dialect = new PgDialect();
+    return {
+      execute: <Row extends QueryResultRow>(query: SQL) => Effect.tryPromise({
+        try: async () => {
+          const { sql: text, params } = dialect.sqlToQuery(query);
+          return (await client.query<Row>(text, params)).rows;
+        },
+        catch: (cause) => new DatabaseQueryFailure({ cause }),
+      }),
+    };
   }),
 });
 
@@ -196,7 +216,7 @@ function effectDatabase(pool: Pool) {
 
 const makeDatabaseViews = Effect.gen(function* () {
   const config = yield* AppConfig;
-  const pool = yield* acquirePool({ connectionString: config.database.url.href, application_name: "ployz-cloud" });
+  const pool = yield* acquirePool(connectionOptions(config.database.url.href));
   const applicationDatabase = yield* effectDatabase(pool);
   const betterAuthDatabase = drizzle({ client: pool });
 

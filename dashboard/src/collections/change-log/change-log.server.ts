@@ -1,11 +1,10 @@
 import "@tanstack/react-start/server-only";
 import { and, eq, gte, inArray, lt, lte, sql } from "drizzle-orm";
-import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Data, Effect } from "effect";
 import type { ChangeSource } from "#/collections/change-log/change-log.sources";
 import { organizationChangeLog as change } from "#/collections/change-log/tables";
 import { organization } from "#/modules/organization/tables";
-import { Database } from "#/server/database.server";
+import { Database, type DatabaseConnection } from "#/server/database.server";
 import { checkedNow } from "#/db/tables";
 
 /** The xid horizon: every transaction below it has finished. */
@@ -83,12 +82,12 @@ export interface LatestChange {
  * their own cursor at or after `since`: a reader missed a change exactly when that table's `xid` is at or past its cursor.
  * `existing` are the Organizations not deleted. One statement, so all of it is one snapshot.
  */
-export const readLatestChanges = Effect.fn("OrganizationChangeLog.readLatest")(function* (connection: NodePgDatabase, input: {
+export const readLatestChanges = Effect.fn("OrganizationChangeLog.readLatest")(function* (connection: DatabaseConnection, input: {
   organizationIds: readonly string[];
   since: bigint;
 }) {
   const ids = sql`any(${sql.param([...input.organizationIds])}::uuid[])`;
-  const query = sql`
+  const [latest] = yield* connection.execute<{ cursor: string; existing: string[]; changes: LatestChange[] }>(sql`
     with horizon as (select ${horizon} as xid),
       latest as (select ${change.organizationId} as "organizationId", ${change.sourceTable} as "sourceTable", max(${change.xid})::text as "xid"
         from ${change} where ${change.organizationId} = ${ids}
@@ -97,12 +96,8 @@ export const readLatestChanges = Effect.fn("OrganizationChangeLog.readLatest")(f
     select (select xid::text from horizon) as "cursor",
       array(select ${organization.id}::text from ${organization} where ${organization.id} = ${ids}) as "existing",
       (select coalesce(json_agg(latest), '[]') from latest) as "changes"
-  `;
-  const { rows } = yield* Effect.tryPromise({
-    try: () => connection.execute<{ cursor: string; existing: string[]; changes: LatestChange[] }>(query),
-    catch: (cause) => new OrganizationChangeLogFailure({ cause }),
-  });
-  return rows[0] ?? (yield* new OrganizationChangeLogFailure({ cause: "The latest changes query returned no row." }));
+  `).pipe(Effect.mapError((cause) => new OrganizationChangeLogFailure({ cause })));
+  return latest ?? (yield* new OrganizationChangeLogFailure({ cause: "The latest changes query returned no row." }));
 });
 
 /** A cursor at the current horizon, so reading from it sees only changes that commit afterwards. */

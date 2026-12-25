@@ -10,7 +10,7 @@ import { user } from "#/modules/identity/tables";
 import { member, organization } from "#/modules/organization/tables";
 import { SupportStaff, supportStaffOf } from "#/modules/organization/access.server";
 import { handleOrgChangesRequest } from "#/routes/api/org/-changes.handler";
-import { Database, DedicatedConnection, makeDedicatedConnection, type DatabaseService } from "#/server/database.server";
+import { Database, DatabaseQueryFailure, DedicatedConnection, makeDedicatedConnection, type DatabaseConnection, type DatabaseService } from "#/server/database.server";
 import { startPostgresTestHarness, type PostgresTestHarness } from "#/test/postgres";
 
 const ACME = "00000000-0000-4000-8000-0000000000a1";
@@ -21,7 +21,7 @@ let outsider: string;
 let changes: Context.Context<OrganizationChanges>;
 const scope = Scope.makeUnsafe();
 /** Runs after each shared read of the change log has its answer, and before any stream sees it. */
-let afterRead: () => Promise<void> = () => Promise.resolve();
+let afterRead: Effect.Effect<void, DatabaseQueryFailure> = Effect.void;
 /** The change poll's own Postgres connections. */
 const polls = { opened: 0 };
 
@@ -30,12 +30,7 @@ beforeAll(async () => {
   harness = await startPostgresTestHarness({ ownServer: true });
   const open = makeDedicatedConnection(harness.databaseUrl).open.pipe(Effect.map((connection) => {
     polls.opened += 1;
-    const execute = async (...query: Parameters<typeof connection.execute>) => {
-      const answer = await connection.execute(...query);
-      await afterRead();
-      return answer;
-    };
-    const intercepted: typeof connection = Object.create(connection, { execute: { value: execute } });
+    const intercepted: DatabaseConnection = { execute: (query) => Effect.tap(connection.execute(query), () => afterRead) };
     return intercepted;
   }));
   changes = await harness.runEffect(Layer.buildWithScope(OrganizationChangesLive, scope).pipe(
@@ -104,11 +99,11 @@ async function follow(slug: string) {
 function holdNextRead() {
   const answered = Latch.makeUnsafe();
   const released = Latch.makeUnsafe();
-  afterRead = () => {
-    afterRead = () => Promise.resolve();
+  afterRead = Effect.suspend(() => {
+    afterRead = Effect.void;
     answered.openUnsafe();
-    return Effect.runPromise(released.await);
-  };
+    return released.await;
+  });
   return { answered, released };
 }
 
@@ -188,10 +183,10 @@ describe("the Organization change stream", () => {
     await Effect.runPromise(read.answered.await);
     const { opened } = polls;
     await rename(ACME);
-    afterRead = () => {
-      afterRead = () => Promise.resolve();
-      return Promise.reject(new Error("connection lost"));
-    };
+    afterRead = Effect.suspend(() => {
+      afterRead = Effect.void;
+      return Effect.fail(new DatabaseQueryFailure({ cause: "connection lost" }));
+    });
     read.released.openUnsafe();
 
     expect(await hears).toEqual(renamed);

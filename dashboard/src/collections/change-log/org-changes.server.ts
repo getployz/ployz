@@ -1,9 +1,8 @@
 import "@tanstack/react-start/server-only";
-import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Array as Arr, Context, Effect, FiberSet, Latch, Layer, Option, Stream } from "effect";
 import type { ChangeSource } from "#/collections/change-log/change-log.sources";
 import { readLatestChanges } from "#/collections/change-log/change-log.server";
-import { DedicatedConnection } from "#/server/database.server";
+import { DedicatedConnection, type DatabaseConnection } from "#/server/database.server";
 
 const POLL_INTERVAL = "250 millis";
 const CONNECT_TIMEOUT = "10 seconds";
@@ -59,7 +58,7 @@ const makeOrganizationChanges = Effect.gen(function* () {
    * Answers only the streams open before the read starts: it may predate the cursor and Organization of one that joins
    * during it. A read that fails moves no cursor, so the next one covers it.
    */
-  const tick = Effect.fnUntraced(function* (connection: NodePgDatabase) {
+  const tick = Effect.fnUntraced(function* (connection: DatabaseConnection) {
     const watching = [...watchers];
     const [first] = watching;
     if (first === undefined) return;

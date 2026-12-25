@@ -1,10 +1,9 @@
 import { assert, it } from "@effect/vitest";
-import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Context, Effect, Exit, Fiber, Layer, Scope, Stream } from "effect";
 import * as TestClock from "effect/testing/TestClock";
 import { OrganizationChanges, OrganizationChangesLive } from "#/collections/change-log/org-changes.server";
 import { asTestDouble } from "#/lib/test-double";
-import { DedicatedConnection } from "#/server/database.server";
+import { DedicatedConnection, type DatabaseConnection } from "#/server/database.server";
 
 const ACME = "00000000-0000-4000-8000-0000000000a1";
 const watched = { organizationId: ACME, since: "10" };
@@ -12,9 +11,9 @@ const watched = { organizationId: ACME, since: "10" };
 /** A Postgres whose connections count as `held` until given up. While `silent`, it accepts them and answers no read. */
 const makePostgres = Effect.gen(function* () {
   const postgres = { silent: false, held: 0, mostHeld: 0 };
-  const answer = { rows: [{ cursor: "20", existing: [ACME], changes: [{ organizationId: ACME, sourceTable: "organization", xid: "15" }] }] };
-  const connection = asTestDouble<NodePgDatabase>()({
-    execute: () => postgres.silent ? new Promise<never>(() => {}) : Promise.resolve(answer),
+  const rows = [{ cursor: "20", existing: [ACME], changes: [{ organizationId: ACME, sourceTable: "organization", xid: "15" }] }];
+  const connection = asTestDouble<DatabaseConnection>()({
+    execute: () => postgres.silent ? Effect.never : Effect.succeed(asTestDouble<never[]>()(rows)),
   });
   const open = Effect.acquireRelease(
     Effect.sync(() => {
