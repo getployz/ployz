@@ -79,6 +79,8 @@ const MOST_SERVERS: usize = 1024;
 /// How many Servers are handed a rule at once. Only a request in flight holds its own copy
 /// of the rule.
 const HANDED_AT_ONCE: usize = 8;
+/// How many Servers are asked for their rules at once.
+const READ_AT_ONCE: usize = 8;
 
 /// Each of `installs` with its parsed body, refusing them all when one can't be handed out.
 /// No refusal quotes a body, which can hold a person's values.
@@ -186,15 +188,23 @@ async fn listed(client: &mut Client) -> Result<Vec<Listed>, RpcError> {
     let machines = client.machines().await.map_err(crate::connect::rpc_error)?;
     let mut rules: BTreeMap<RuleId, Listed> = BTreeMap::new();
     let mut answered = false;
-    for machine in machines {
-        let target = MachineTarget::from(&machine.machine.id);
-        let call = Call::read()
-            .to(&target)
-            .budget(crate::connect::target_read_timeout());
-        let held = match (client.clone())
-            .call::<op::ListRules>(ListRulesRequest {}, call)
-            .await
-        {
+    let mut answers_in_cluster_order = stream::iter(machines)
+        .map(|machine| {
+            let mut client = client.clone();
+            async move {
+                let target = MachineTarget::from(&machine.machine.id);
+                let call = Call::read()
+                    .to(&target)
+                    .budget(crate::connect::target_read_timeout());
+                let answer = client
+                    .call::<op::ListRules>(ListRulesRequest {}, call)
+                    .await;
+                (machine, answer)
+            }
+        })
+        .buffered(READ_AT_ONCE);
+    while let Some((machine, answer)) = answers_in_cluster_order.next().await {
+        let held = match answer {
             Ok(held) => held,
             Err(error) => {
                 tracing::warn!(%error, machine = %machine.machine.id, "could not list a Server's rules");
@@ -645,10 +655,11 @@ mod tests {
     /// An agent's `service_ship` reads the rules while its caller waits, which gives up in a minute.
     #[tokio::test(start_paused = true)]
     async fn reading_the_rules_soon_gives_up_on_a_silent_server() {
-        let [answers, silent] = [('a', "s1"), ('b', "s2")].map(|(hex, name)| machine(hex, name));
-        let hanging = silent.id;
-        let mut client = cluster(&[silent, answers.clone()], move |target| async move {
-            if target == hanging {
+        let [silent, answers, mute] =
+            [('a', "s1"), ('b', "s2"), ('c', "s3")].map(|(hex, name)| machine(hex, name));
+        let answering = answers.id;
+        let mut client = cluster(&[silent, answers, mute], move |target| async move {
+            if target != answering {
                 std::future::pending::<()>().await;
             }
             RpcResponse::from(HeldRules {
@@ -657,7 +668,7 @@ mod tests {
         })
         .await;
 
-        let soon = std::time::Duration::from_secs(30);
+        let soon = std::time::Duration::from_secs(15);
         let rules = tokio::time::timeout(soon, super::listed(&mut client)).await;
         assert_eq!(rules.expect("it gave up").unwrap().len(), 1);
     }
