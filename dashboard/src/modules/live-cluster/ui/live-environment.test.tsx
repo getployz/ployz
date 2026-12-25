@@ -72,7 +72,7 @@ async function openPage(settled: boolean, path = "?details=true") {
   const { rerender } = render(page(fleet));
   /** The last dial ends, and the Fleet it leaves answers no read yet. */
   const settle = () => {
-    const silent = { call: () => new Promise<never>(() => {}) } as unknown as Machine;
+    const silent = { call: async (_command: string) => await new Promise<object>(() => {}) } as Machine;
     const settledFleet = new Fleet([{ id: "1".repeat(32), name: "one", region: null, machine: silent, problem: null }], KEY, true, "visit");
     for (const each of [fleet, settledFleet]) {
       client.setQueryData(serviceVersionsQuery(each, serviceId("web")).queryKey, [{ digest: `sha256:${"9".repeat(64)}`, spec: running("web").resolved_spec, signed: [] }]);

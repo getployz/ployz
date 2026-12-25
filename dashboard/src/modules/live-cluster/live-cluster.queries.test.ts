@@ -10,7 +10,7 @@ beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
 
 const NAMESPACE = "shop--prod";
-const fleetOf = (containers: () => unknown, settled: boolean) => {
+const fleetOf = (containers: () => readonly { kind: string; namespace: string }[], settled: boolean) => {
   const machine = { call: async (command: string) => command === "list_containers" ? { containers: containers() } : {} } as Machine;
   return new Fleet([{ id: "one", name: "one", region: null, machine, problem: null }], null, settled, "visit");
 };
