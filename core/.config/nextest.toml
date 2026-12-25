@@ -5,5 +5,7 @@ binary_id(ployz::integration) & (
   test(=cloud_init::recovery::back_up_with_a_dropped_echo_retries_then_exits_without_a_code)
   | test(=cloud_init::recovery::back_up_with_a_hanging_echo_retries_then_exits_without_a_code)
 )
+| binary_id(ployzd-api)
+  & test(=machine_api::local::authorization_tests::admission_golden::every_case_is_answered_as_it_was_by_every_caller_in_every_state)
 """
 priority = 100
