@@ -1,12 +1,18 @@
 import "@tanstack/react-start/server-only";
-import { Array as Arr, Context, Effect, Fiber, FiberSet, Latch, Layer, Option, Stream } from "effect";
+import type { NodePgDatabase } from "drizzle-orm/node-postgres";
+import { Array as Arr, Context, Effect, FiberSet, Latch, Layer, Option, Stream } from "effect";
 import type { ChangeSource } from "#/collections/change-log/change-log.sources";
 import { readLatestChanges } from "#/collections/change-log/change-log.server";
-import type { Database } from "#/server/database.server";
+import { DedicatedConnection } from "#/server/database.server";
 
 const POLL_INTERVAL = "250 millis";
-/** A read on a connection that went silent would otherwise hold back every stream until TCP gives up. */
-const READ_TIMEOUT = "10 seconds";
+const CONNECT_TIMEOUT = "10 seconds";
+/** How long a read may go unanswered. It doubles after each failed read, so a scan that is only slow finishes in the end. */
+const READ_TIMEOUT_MS = 10_000;
+const MAX_READ_TIMEOUT_MS = 300_000;
+
+/** How long the poll waits before it connects again after `failures` in a row: doubling from the poll interval, up to 5 s. */
+const retryMs = (failures: number) => Math.min(250 * 2 ** failures, 5_000);
 
 /** One open stream. `changed` merges what its client has not taken yet, so a slow client holds at most every source table. */
 interface Watcher {
@@ -21,7 +27,8 @@ interface Watcher {
 export interface OrganizationChangesService {
   /**
    * Names an Organization's source tables that changed at or after `since`, a change log cursor. It ends once the
-   * Organization is gone or the log can't be read, so its client reconnects to whatever the slug names now.
+   * Organization is gone, so its client reconnects to whatever the slug names now, or the web instance shuts down. While
+   * the log can't be read it stays open, and the first read that works names every change since.
    */
   readonly watch: (input: { organizationId: string; since: string }) => Stream.Stream<readonly ChangeSource[]>;
 }
@@ -30,11 +37,17 @@ export class OrganizationChanges extends Context.Service<OrganizationChanges, Or
   "ployz/OrganizationChanges",
 ) {}
 
-/** One poll of the change log per web instance, however many streams are open. It runs only while one is. */
+/**
+ * One poll of the change log per web instance, however many streams are open. It runs only while one is, one read at a
+ * time on one connection of its own, so a Postgres that stops answering costs requests none of theirs.
+ */
 const makeOrganizationChanges = Effect.gen(function* () {
   const watchers = new Set<Watcher>();
-  const run = yield* FiberSet.makeRuntime<Database>();
+  const { open } = yield* DedicatedConnection;
+  const run = yield* FiberSet.makeRuntime();
   let polling = false;
+  let failures = 0;
+  let readTimeoutMs = READ_TIMEOUT_MS;
 
   const end = (watcher: Watcher) => {
     watchers.delete(watcher);
@@ -44,26 +57,24 @@ const makeOrganizationChanges = Effect.gen(function* () {
 
   /**
    * Answers only the streams open before the read starts: it may predate the cursor and Organization of one that joins
-   * during it. A read that times out moves no cursor, so the next one covers it. The read is detached, since interrupting
-   * a pooled query later cancels whatever its connection runs next.
+   * during it. A read that fails moves no cursor, so the next one covers it.
    */
-  const tick = Effect.gen(function* () {
+  const tick = Effect.fnUntraced(function* (connection: NodePgDatabase) {
     const watching = [...watchers];
     const [first] = watching;
     if (first === undefined) return;
-    const reading = yield* Effect.forkDetach(readLatestChanges({
+    const read = yield* readLatestChanges(connection, {
       organizationIds: [...new Set(watching.map((watcher) => watcher.organizationId))],
       since: watching.reduce((oldest, { cursor }) => (cursor < oldest ? cursor : oldest), first.cursor),
-    }));
-    const read = yield* Fiber.join(reading).pipe(
-      Effect.timeoutOption(READ_TIMEOUT),
-      Effect.catchCause((cause) => Effect.logError("Organization change log read failed.", cause).pipe(Effect.as(null))),
+    }).pipe(
+      Effect.timeout(readTimeoutMs),
+      Effect.tapError(() => Effect.sync(() => { readTimeoutMs = Math.min(readTimeoutMs * 2, MAX_READ_TIMEOUT_MS); })),
     );
-    if (read === null) return watching.forEach(end);
-    if (Option.isNone(read)) return yield* Effect.logWarning("Organization change log read timed out.");
-    const existing = new Set(read.value.existing);
-    const changes = Arr.groupBy(read.value.changes, (change) => change.organizationId);
-    const cursor = BigInt(read.value.cursor);
+    failures = 0;
+    readTimeoutMs = READ_TIMEOUT_MS;
+    const existing = new Set(read.existing);
+    const changes = Arr.groupBy(read.changes, (change) => change.organizationId);
+    const cursor = BigInt(read.cursor);
     for (const watcher of watching) {
       if (!existing.has(watcher.organizationId)) {
         end(watcher);
@@ -77,24 +88,36 @@ const makeOrganizationChanges = Effect.gen(function* () {
     }
   });
 
-  /** Ends every stream still open when it stops, by shutdown, a defect or a stream joining just then: each reconnects. */
-  const poll = Effect.gen(function* () {
+  /** Polls on one connection until no stream is open. Any failure gives the connection up. */
+  const follow = Effect.gen(function* () {
+    const connection = yield* open.pipe(Effect.timeout(CONNECT_TIMEOUT));
     while (watchers.size > 0) {
       yield* Effect.sleep(POLL_INTERVAL);
-      yield* tick;
+      yield* tick(connection);
     }
-  }).pipe(Effect.ensuring(Effect.sync(() => {
-    polling = false;
-    watchers.forEach(end);
-  })));
+  }).pipe(Effect.scoped);
+
+  const poll = Effect.gen(function* () {
+    while (watchers.size > 0) {
+      yield* follow.pipe(Effect.catchCause((cause) => Effect.logError("Organization change log read failed.", cause).pipe(
+        Effect.andThen(Effect.sleep(retryMs(failures++))),
+      )));
+    }
+  });
+
+  /** Once the poll stops, a stream still open ends and reconnects. After shutdown the poll stops before it starts. */
+  const start = () => {
+    polling = true;
+    run(poll).addObserver(() => {
+      polling = false;
+      watchers.forEach(end);
+    });
+  };
 
   const join = (organizationId: string, since: string) => Effect.sync(() => {
     const watcher: Watcher = { organizationId, cursor: BigInt(since), changed: new Set(), ended: false, ready: Latch.makeUnsafe() };
     watchers.add(watcher);
-    if (!polling) {
-      polling = true;
-      run(poll);
-    }
+    if (!polling) start();
     return watcher;
   });
 

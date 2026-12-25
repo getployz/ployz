@@ -1,4 +1,5 @@
 import "@tanstack/react-start/server-only";
+import { Socket } from "node:net";
 import { PgClient } from "@effect/sql-pg";
 import {
   type EffectPgDatabase,
@@ -7,14 +8,14 @@ import {
 import { EffectDrizzleQueryError } from "drizzle-orm/effect-core";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { PgTransactionConfig } from "drizzle-orm/pg-core";
-import { Cause, Context, Data, Effect, Layer, Option } from "effect";
+import { Cause, Context, Data, Effect, Exit, Layer, Option, type Scope } from "effect";
 import * as Reactivity from "effect/unstable/reactivity/Reactivity";
 import {
   isSqlError,
   isSqlErrorReason,
   SqlError,
 } from "effect/unstable/sql/SqlError";
-import { Pool, type PoolConfig } from "pg";
+import { Client, Pool, type PoolConfig } from "pg";
 import { AppConfig } from "#/server/config.server";
 import { runRedactedLog } from "#/server/log-redaction";
 
@@ -59,6 +60,39 @@ export class BetterAuthDatabase extends Context.Service<
   BetterAuthDatabase,
   { readonly drizzle: NodePgDatabase }
 >()("ployz/BetterAuthDatabase") {}
+
+export class DatabaseConnectFailure extends Data.TaggedError("DatabaseConnectFailure")<{ readonly cause: unknown }> {}
+
+export interface DedicatedConnectionService {
+  readonly open: Effect.Effect<NodePgDatabase, DatabaseConnectFailure, Scope.Scope>;
+}
+
+/**
+ * Opens a connection outside the request pool, for a loop that must take no request's connection. A scope that closes on
+ * a failure or an interruption destroys the socket at once, so a silent Postgres holds nothing up.
+ */
+export class DedicatedConnection extends Context.Service<DedicatedConnection, DedicatedConnectionService>()(
+  "ployz/DedicatedConnection",
+) {}
+
+export const makeDedicatedConnection = (connectionString: string) => DedicatedConnection.of({
+  open: Effect.gen(function* () {
+    const { client } = yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const socket = new Socket();
+        const client = new Client({ connectionString, application_name: "ployz-cloud", stream: () => socket });
+        client.on("error", reportIdlePoolError);
+        return { client, socket };
+      }),
+      ({ client, socket }, exit) => Effect.sync(() => {
+        if (Exit.isSuccess(exit)) void client.end();
+        else socket.destroy();
+      }),
+    );
+    yield* Effect.tryPromise({ try: () => client.connect(), catch: (cause) => new DatabaseConnectFailure({ cause }) });
+    return drizzle({ client });
+  }),
+});
 
 class DatabasePoolCloseFailure extends Data.TaggedError(
   "DatabasePoolCloseFailure",
@@ -168,6 +202,7 @@ const makeDatabaseViews = Effect.gen(function* () {
 
   return Context.make(Database, applicationDatabase).pipe(
     Context.add(BetterAuthDatabase, { drizzle: betterAuthDatabase }),
+    Context.add(DedicatedConnection, makeDedicatedConnection(config.database.url.href)),
   );
 });
 

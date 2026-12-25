@@ -18,6 +18,7 @@ import { OrganizationRuntime, type OrganizationRuntimeService } from "#/modules/
 import { Ployz, type PloyzService } from "#/modules/runtime/ployz.server";
 import { organizationSupportAccess } from "#/modules/support-access/tables";
 import { analyticsGoal, analyticsSalt, analyticsSite } from "#/modules/web-analytics/tables";
+import { DedicatedConnection, makeDedicatedConnection } from "#/server/database.server";
 import { startPostgresTestHarness, type PostgresTestHarness } from "#/test/postgres";
 import { makeSecretEncryption } from "#/utils/encrypted-secret.server";
 import { seedAnonymousStoreOrganization, sendsNowhere } from "#/test/store-cloud";
@@ -243,7 +244,9 @@ describe("removeOrganization", () => {
     await harness.db.insert(member).values({ userId: jo, organizationId: KETTLE, role: "owner" });
     const signedIn = asTestDouble<AuthService>()({ getSession: () => Effect.succeed(asTestDouble<AuthSession>()({ user: { id: jo } })) });
     const scope = Scope.makeUnsafe();
-    const changes = await harness.runEffect(Layer.buildWithScope(OrganizationChangesLive, scope));
+    const changes = await harness.runEffect(Layer.buildWithScope(OrganizationChangesLive, scope).pipe(
+      Effect.provideService(DedicatedConnection, makeDedicatedConnection(harness.databaseUrl)),
+    ));
     const response = await harness.runEffect(handleOrgChangesRequest(new Request("http://localhost/api/org/changes?organizationSlug=kettle"), "kettle").pipe(
       Effect.provide(changes),
       Effect.provideService(Auth, signedIn),

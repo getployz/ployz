@@ -10,7 +10,7 @@ import { user } from "#/modules/identity/tables";
 import { member, organization } from "#/modules/organization/tables";
 import { SupportStaff, supportStaffOf } from "#/modules/organization/access.server";
 import { handleOrgChangesRequest } from "#/routes/api/org/-changes.handler";
-import { Database, type DatabaseService } from "#/server/database.server";
+import { Database, DedicatedConnection, makeDedicatedConnection, type DatabaseService } from "#/server/database.server";
 import { startPostgresTestHarness, type PostgresTestHarness } from "#/test/postgres";
 
 const ACME = "00000000-0000-4000-8000-0000000000a1";
@@ -21,17 +21,25 @@ let outsider: string;
 let changes: Context.Context<OrganizationChanges>;
 const scope = Scope.makeUnsafe();
 /** Runs after each shared read of the change log has its answer, and before any stream sees it. */
-let afterRead: Effect.Effect<void, Error> = Effect.void;
+let afterRead: () => Promise<void> = () => Promise.resolve();
+/** The change poll's own Postgres connections. */
+const polls = { opened: 0 };
 
 beforeAll(async () => {
   // Its own server: another file's open transaction would hold back the horizon every stream waits for.
   harness = await startPostgresTestHarness({ ownServer: true });
-  const { drizzle } = harness.database;
-  const intercepted: DatabaseService["drizzle"] = Object.create(drizzle, {
-    execute: { value: (...query: Parameters<typeof drizzle.execute>) => Effect.tap(drizzle.execute(...query), () => afterRead) },
-  });
+  const open = makeDedicatedConnection(harness.databaseUrl).open.pipe(Effect.map((connection) => {
+    polls.opened += 1;
+    const execute = async (...query: Parameters<typeof connection.execute>) => {
+      const answer = await connection.execute(...query);
+      await afterRead();
+      return answer;
+    };
+    const intercepted: typeof connection = Object.create(connection, { execute: { value: execute } });
+    return intercepted;
+  }));
   changes = await harness.runEffect(Layer.buildWithScope(OrganizationChangesLive, scope).pipe(
-    Effect.provideService(Database, { ...harness.database, drizzle: intercepted }),
+    Effect.provideService(DedicatedConnection, { open }),
   ));
   [ada, outsider] = (await harness.db.insert(user).values([
     { email: "ada@example.test", name: "Ada" },
@@ -96,11 +104,11 @@ async function follow(slug: string) {
 function holdNextRead() {
   const answered = Latch.makeUnsafe();
   const released = Latch.makeUnsafe();
-  afterRead = Effect.suspend(() => {
-    afterRead = Effect.void;
+  afterRead = () => {
+    afterRead = () => Promise.resolve();
     answered.openUnsafe();
-    return released.await;
-  });
+    return Effect.runPromise(released.await);
+  };
   return { answered, released };
 }
 
@@ -173,17 +181,21 @@ describe("the Organization change stream", () => {
     await Promise.all([early.close(), late.close()]);
   });
 
-  it("ends open streams when a later read fails, and serves the ones that reconnect", async () => {
+  it("keeps streams open when a read fails, and tells them what changed meanwhile from a new connection", async () => {
     const tab = await follow("acme");
-    afterRead = Effect.suspend(() => {
-      afterRead = Effect.void;
-      return Effect.fail(new Error("connection lost"));
-    });
-    expect(await tab.next()).toBeNull();
-
-    const reconnected = await follow("acme");
+    const hears = tab.next();
+    const read = holdNextRead();
+    await Effect.runPromise(read.answered.await);
+    const { opened } = polls;
     await rename(ACME);
-    expect(await reconnected.next()).toEqual(renamed);
-    await reconnected.close();
+    afterRead = () => {
+      afterRead = () => Promise.resolve();
+      return Promise.reject(new Error("connection lost"));
+    };
+    read.released.openUnsafe();
+
+    expect(await hears).toEqual(renamed);
+    expect(polls.opened).toBe(opened + 1);
+    await tab.close();
   });
 });
