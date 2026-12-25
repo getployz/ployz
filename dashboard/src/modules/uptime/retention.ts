@@ -1,5 +1,5 @@
 /** The uptime history `uptime-prune` deletes, in the order it runs. */
-export const RETAINED = ["raw", "hourly", "incidents", "finishedAlerts"] as const;
+export const RETAINED = ["raw", "hourly", "incidents", "finishedAlerts", "retiredChecks"] as const;
 
 export type Retained = (typeof RETAINED)[number];
 
@@ -16,10 +16,12 @@ export const UPTIME_RETENTION = {
   incidents: { months: 13 },
   /** sent, failed and expired uptime_alert rows, by updated_at. */
   finishedAlerts: { days: 30 },
+  /** uptime_check rows by retired_at, with all their history. */
+  retiredChecks: { days: 30 },
 } as const satisfies Record<Retained, { days: number } | { months: number }>;
 
 /** The history a dashboard read can ask for. */
-export type UptimeSeries = Exclude<Retained, "finishedAlerts">;
+export type UptimeSeries = Exclude<Retained, "finishedAlerts" | "retiredChecks">;
 
 /** Calendar months back in UTC, with the day clamped to the month's end, as Postgres `- interval 'N months'` does. */
 function monthsBefore(at: Date, months: number) {

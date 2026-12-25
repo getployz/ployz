@@ -2,8 +2,8 @@ import type { StepTools } from "#/modules/inngest/client";
 
 export const PRUNE_BATCH_ROWS = 5000;
 
-/** Uptime prunes 4 kinds in one run: at most 200 batches each stays under Inngest's 1,000 steps per run. The rest waits for the next run. */
-const MAX_PRUNE_BATCHES = 200;
+/** Uptime prunes 5 kinds in one run: at most 150 batches each stays under Inngest's 1,000 steps per run. The rest waits for the next run. */
+const MAX_PRUNE_BATCHES = 150;
 
 /** Delete in batches, one step each, until a batch comes back short. `prune` deletes one batch and returns how many rows went. */
 export async function pruneInBatches(step: StepTools<"run">, stepId: string, prune: () => Promise<number>) {

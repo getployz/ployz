@@ -1,11 +1,9 @@
-import type { Polar } from "#/modules/billing/polar-provider.server";
-import type { InngestClient, PloyzInngest } from "#/modules/inngest/client";
+import type { Effect } from "effect";
+import type { PloyzInngest } from "#/modules/inngest/client";
 import { sendUptimeAlerts } from "#/modules/uptime/alert-mail.server";
-import type { AppConfig } from "#/server/config.server";
-import type { Database } from "#/server/database.server";
 import { type EffectRunner, runInngestEffect } from "#/modules/inngest/run.server";
 
-type AlertEffectRunner = EffectRunner<Database | AppConfig | InngestClient | Polar>;
+type AlertEffectRunner = EffectRunner<Effect.Services<ReturnType<typeof sendUptimeAlerts>>>;
 
 /** Each minute, mail the uptime alerts the control plane wrote to uptime_alert. */
 export const createSendUptimeAlerts = (inngest: PloyzInngest, runEffect: AlertEffectRunner = runInngestEffect) =>
