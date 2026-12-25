@@ -71,5 +71,3 @@ Examples:
   ployz registry ls
   ployz registry ls --json
 ```
-
-See [deploy/docker-image.md](../../deploy/docker-image.md).
