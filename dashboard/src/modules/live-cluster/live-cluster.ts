@@ -27,8 +27,8 @@ export const ANSWER_MS = 10_000;
 /** How long Servers that answer close together are gathered, so the page changes once for them all. */
 const GATHER_MS = 100;
 
-/** How long a Server that connected may take to list the others before the next one that connected is asked too. */
-const NEXT_ENTRY_MS = 1_000;
+/** The same for Servers that join a page already showing some, long enough for it to read those first. */
+const GATHER_MORE_MS = 1_000;
 
 /** This visit's key: random bytes that live only in this page's memory, never in any storage. */
 let visitSecret: Uint8Array<ArrayBuffer> | null = null;
@@ -107,7 +107,7 @@ export class Fleet {
   constructor(
     readonly servers: ReadonlyArray<ServerLink>,
     readonly cluster: string | null,
-    /** Whether every dial has ended. Until then a Server may still join or be dropped, so nothing is sealed or signed. */
+    /** Whether every dial has ended. Until then a Server may still join or refuse the rest, so nothing is sealed or signed. */
     readonly settled = true,
     /** Names the visit: every Fleet one visit shows shares it. */
     readonly visit: string = crypto.randomUUID(),
@@ -147,14 +147,11 @@ const listMachines = async (machine: Machine) =>
   (await within(ask<{ machines: MachineObservation[] }>(machine, "list_machines", {}), ANSWER_MS)).machines;
 
 /**
- * Dial every Server Cloud names at once, take the list of the first that gives one, and dial every Server on it by the
- * Management Identity listed there: the Servers, not Cloud, say which Servers there are and how to reach them. `show`
- * gets the Fleet as Servers prove themselves; the returned one is final.
- *
- * Being fast never decides the final Fleet. Its list is that of the first Server in Cloud's order that answered, and a
- * Server missing from it is dropped, as is a connection Cloud named under another identity. Two Servers that report
- * different Sealing keys refuse the whole Fleet, however late the second one answers. Aborting `left` closes every
- * connection, those still opening included.
+ * Connect to the Servers Cloud names, in its order, until one lists the Cluster's Servers. That list is the Fleet's: the
+ * Servers, not Cloud, say which Servers there are and how to reach them, and no later answer replaces it. Every Server
+ * on it is then dialed at once by the Management Identity listed there, and `show` gets the Fleet as each proves it holds
+ * the Sealing key it reports. The returned Fleet is final. Two Servers that prove different keys refuse all of it,
+ * however late the second one answers. Aborting `left` closes every connection, those still opening included, and throws.
  */
 export async function openFleet(
   terms: Terms,
@@ -162,127 +159,104 @@ export async function openFleet(
   left: AbortSignal,
   net: { readonly dial: (identity: string) => Promise<Machine>; readonly proves: typeof proves } = { dial, proves },
 ): Promise<Fleet> {
+  left.throwIfAborted();
   const visit = crypto.randomUUID();
-  const config = import("@ployz/sdk/config");
   const open = new Set<Machine>();
-  const dials = new Map<string, Promise<Machine>>();
-  const links = new Map<string, ServerLink>();
-  const joining: Array<Promise<void>> = [];
-  let cluster: string | null = null;
-  /** Once true, a connection that still opens is closed and nothing more is shown. */
-  let ended = false;
-  let gathering: ReturnType<typeof setTimeout> | undefined;
-
   const drop = (machine: Machine) => {
     if (open.delete(machine)) void machine.close().catch(() => {});
   };
-  const end = () => {
-    ended = true;
-    clearTimeout(gathering);
-    open.forEach(drop);
-  };
-  if (left.aborted) end();
-  left.addEventListener("abort", end, { once: true });
+  const over = new AbortController();
+  const stopped = new Promise<void>((resolve) => {
+    over.signal.addEventListener("abort", () => {
+      open.forEach(drop);
+      resolve();
+    }, { once: true });
+  });
+  left.addEventListener("abort", () => over.abort(), { once: true });
 
-  /** The one connection to `identity`, whoever named it. */
-  const reach = (identity: string) => {
-    const dialed = dials.get(identity) ?? inTime(net.dial(identity)).then((machine) => {
-      open.add(machine);
-      if (ended) drop(machine);
-      return machine;
-    });
-    dials.set(identity, dialed);
-    return dialed;
+  const reach = async (identity: string) => {
+    const machine = await inTime(net.dial(identity));
+    open.add(machine);
+    if (over.signal.aborted) drop(machine);
+    over.signal.throwIfAborted();
+    return machine;
   };
 
-  let disagree = () => {};
-  const disagreed = new Promise<null>((resolve) => { disagree = () => resolve(null); });
-  /** Why the Server at `identity` can't be read, or its connection once it opened a nonce sealed to the Cluster's key. */
-  const join = async (identity: string): Promise<Pick<ServerLink, "machine" | "problem">> => {
+  let entry: { readonly machine: Machine; readonly identity: string; readonly machines: ReadonlyArray<MachineObservation> } | null = null;
+  const problems = new Map<string, string>();
+  for (const { id, identity } of terms.servers) {
     try {
       const machine = await reach(identity);
+      entry = { machine, identity, machines: await listMachines(machine) };
+      break;
+    } catch (error) {
+      left.throwIfAborted();
+      open.forEach(drop);
+      problems.set(id, problemOf(error));
+    }
+  }
+  if (entry === null) {
+    return new Fleet(terms.servers.map(({ id, name }) => ({ id, name, region: null, machine: null, problem: problems.get(id) ?? "Not reached." })), null, true, visit);
+  }
+  const { parseRegion } = await import("@ployz/sdk/config");
+  left.throwIfAborted();
+
+  const opened = entry;
+  let cluster: string | null = null;
+  let disagreed = false;
+  const join = async (identity: string): Promise<Pick<ServerLink, "machine" | "problem">> => {
+    let machine: Machine | null = null;
+    try {
+      machine = identity === opened.identity ? opened.machine : await reach(identity);
       const key = sealingKey(await within(ask<MachineDetails>(machine, "inspect", {}), ANSWER_MS));
-      if (key !== null && key !== (cluster ??= key)) disagree();
       // Reporting the key, which is public, proves nothing.
       const problem = key === null ? "It doesn't hold your cluster's key." : await net.proves(machine, key);
-      if (problem === null) return { machine, problem };
-      drop(machine);
-      return { machine: null, problem };
+      if (problem !== null) throw new Error(problem);
+      if (key !== (cluster ??= key)) {
+        disagreed = true;
+        over.abort();
+      }
+      return { machine, problem };
     } catch (error) {
+      if (machine !== null) drop(machine);
       return { machine: null, problem: problemOf(error) };
     }
   };
+
+  const links = new Map<string, ServerLink>();
+  let shown = false;
+  let gathering: ReturnType<typeof setTimeout> | undefined;
   const settle = (link: ServerLink) => {
     links.set(link.id, link);
-    if (ended) return;
+    if (over.signal.aborted) return;
     gathering ??= setTimeout(() => {
       gathering = undefined;
       const fleet = new Fleet([...links.values()], cluster, false, visit);
-      if (fleet.reached.length > 0) show(fleet);
-    }, GATHER_MS);
+      if (fleet.reached.length === 0) return;
+      shown = true;
+      show(fleet);
+    }, shown ? GATHER_MORE_MS : GATHER_MS);
   };
-
-  let connected = 0;
-  let listed = false;
-  const asked = terms.servers.map(async ({ identity }) => {
-    const machine = await reach(identity);
-    await new Promise((resolve) => setTimeout(resolve, connected++ * NEXT_ENTRY_MS));
-    if (listed) throw new Error("Not asked.");
-    const machines = await listMachines(machine);
-    listed = true;
-    return { identity, machines };
+  /** One join for each identity, which every Server listed under it shares. */
+  const joins = new Map<string, ReturnType<typeof join>>();
+  const settling = opened.machines.map(async (observation) => {
+    const { id, name } = observation.machine;
+    const link = { id, name, region: regionOf(observation, parseRegion), machine: null, problem: null };
+    links.set(id, link);
+    const identity = identityOf(observation);
+    if (identity === null) return settle({ ...link, problem: "It doesn't say how to reach it. Upgrade it." });
+    const joining = joins.get(identity) ?? join(identity);
+    joins.set(identity, joining);
+    settle({ ...link, ...await joining });
   });
-  let entry: Awaited<(typeof asked)[number]>;
-  try {
-    entry = await Promise.any(asked);
-  } catch {
-    const outcomes = await Promise.allSettled(asked);
-    end();
-    return new Fleet(terms.servers.map(({ id, name }, index) => {
-      const outcome = outcomes[index];
-      return { id, name, region: null, machine: null, problem: outcome?.status === "rejected" ? problemOf(outcome.reason) : "Not reached." };
-    }), null, true, visit);
-  }
+  if (!joins.has(opened.identity)) drop(opened.machine);
 
-  const { parseRegion } = await config;
-  const admit = (machines: ReadonlyArray<MachineObservation>) => {
-    for (const observation of machines) {
-      const { id, name } = observation.machine;
-      if (links.has(id)) continue;
-      const link = { id, name, region: regionOf(observation, parseRegion), machine: null, problem: null };
-      links.set(id, link);
-      const identity = identityOf(observation);
-      if (identity === null) settle({ ...link, problem: "It doesn't say how to reach it. Upgrade it." });
-      else joining.push(join(identity).then((outcome) => settle({ ...link, ...outcome })));
-    }
-  };
-  admit(entry.machines);
-
-  const finish = async () => {
-    let { machines } = entry;
-    for (const { identity } of terms.servers) {
-      if (identity === entry.identity) break;
-      const first = await reach(identity).then(listMachines).catch(() => null);
-      if (first === null) continue;
-      machines = first;
-      admit(first);
-      break;
-    }
-    await Promise.all(joining);
-    return machines;
-  };
-  const outcome = await Promise.race([finish(), disagreed]);
-  if (outcome === null) {
-    end();
-    const problem = "Your servers don't agree on the cluster's key.";
-    return new Fleet([...links.values()].map((link) => ({ ...link, machine: null, problem })), null, true, visit);
-  }
-  ended = true;
+  await Promise.race([Promise.all(settling), stopped]);
   clearTimeout(gathering);
-  const servers = outcome.flatMap(({ machine }) => links.get(machine.id) ?? []);
-  const kept = new Set(servers.map((server) => server.machine));
-  open.forEach((machine) => { if (!kept.has(machine)) drop(machine); });
-  return new Fleet(servers, cluster, true, visit);
+  left.throwIfAborted();
+  if (!disagreed) return new Fleet([...links.values()], cluster, true, visit);
+  const problem = "Your servers don't agree on the cluster's key.";
+  return new Fleet([...links.values()].map((link) => ({ ...link, machine: null, problem })), null, true, visit);
 }
 
 const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
@@ -309,6 +283,8 @@ export type LiveService = {
 
 /** What the Servers that answered run in one Namespace, read by this browser. */
 export type LiveNamespace = {
+  /** The Fleet it was read from. What signs, seals, rolls back or picks a Server waits for a read of a settled one. */
+  readonly fleet: Fleet;
   readonly namespace: string;
   readonly services: ReadonlyArray<LiveService>;
   /** The specs a Patch lands on, Sealed values as ciphertext, as `ployz deploy` reads them. */
@@ -428,6 +404,7 @@ export async function readNamespace(fleet: Fleet, namespace: string): Promise<Li
   const unanswered = answers.flatMap((answer) => "problem" in answer ? [{ id: answer.server.id, name: answer.server.name, problem: answer.problem }] : []);
   const entry = answers.find((answer) => "containers" in answer)?.server.machine ?? null;
   return {
+    fleet,
     namespace,
     services: [...services.values()].sort((left, right) => left.name.localeCompare(right.name)),
     installed,
@@ -444,7 +421,7 @@ export async function readNamespace(fleet: Fleet, namespace: string): Promise<Li
 export type NamedService = { readonly namespace: string; readonly place: Place; readonly name: string };
 
 /** Every Service the Servers that answered run, by name in its Namespace, read redacted. */
-export async function readNamespaces(fleet: Fleet): Promise<{ services: NamedService[]; complete: boolean }> {
+export async function readNamespaces(fleet: Fleet): Promise<{ fleet: Fleet; services: NamedService[]; complete: boolean }> {
   const [{ placeOf }, answers] = await Promise.all([import("@ployz/sdk/config"), Promise.allSettled(fleet.reached.map((server) =>
     within(ask<{ containers: ContainerObservation[] }>(server.machine, "list_containers", {}), ANSWER_MS)))]);
   const services = new Map<string, NamedService>();
@@ -459,6 +436,7 @@ export async function readNamespaces(fleet: Fleet): Promise<{ services: NamedSer
   }
   const named = [...services.values()].sort((left, right) => left.namespace.localeCompare(right.namespace) || left.name.localeCompare(right.name));
   return {
+    fleet,
     services: named,
     complete: fleet.complete && answers.every((answer) => answer.status === "fulfilled"),
   };

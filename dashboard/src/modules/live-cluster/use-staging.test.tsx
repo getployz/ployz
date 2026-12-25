@@ -39,7 +39,7 @@ it("keeps the page up while Cloud still holds a change the Servers already run",
   const patch: Patch = { namespace: NAMESPACE, services: { [WEB]: { edit: { name: "web", edits: [{ image: { from: "nginx:1", to: "nginx:2" } }] } } } };
   const staging = { namespace: NAMESPACE, patch, sources: {}, revision: 3, updatedAt: null, author: null, problem: null };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  client.setQueryData(liveNamespaceQuery(fleet, NAMESPACE).queryKey, { ...await readNamespace(fleet, NAMESPACE), fleet });
+  client.setQueryData(liveNamespaceQuery(fleet, NAMESPACE).queryKey, await readNamespace(fleet, NAMESPACE));
   client.setQueryData(stagingQueryOptions("ada", NAMESPACE).queryKey, staging);
   client.setQueryData(ranStagingQueryOptions("ada", NAMESPACE, 3, patch).queryKey, { ...staging });
   // Each cache write lands at a later time, as it does in a page that takes a while to draw.

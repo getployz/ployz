@@ -3,7 +3,7 @@ import type { Machine } from "@ployz/sdk/browser";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { machineFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import { canvasServices } from "./environment-model";
-import { besideOf, type Fleet, installedOf, openFleet, proves } from "./live-cluster";
+import { besideOf, Fleet, installedOf, openFleet, proves } from "./live-cluster";
 
 /** A real 32-byte X25519 public key, standing in for the Cluster's Sealing key. */
 const CLUSTER = "3p7bfXt9wbTTW2HC7OQ1Nhm6ahdqYXLnXHLfjXaQHC8=";
@@ -28,7 +28,7 @@ describe("a Service whose copies say different counts, as an older Server leaves
     resolved_spec: { service_id: "a", name: "web", mode: { mode: "replicated", replicas }, container: { image } },
   } as ContainerObservation);
   const drawn = (copies: ContainerObservation[]) => canvasServices({
-    namespace: "shop--production", services: [{ id: "a", name: "web", copies }], installed: installedOf(copies), stopped: [], replaced: [], volumes: [], complete: true, lastRan: null, unanswered: [],
+    fleet: new Fleet([], null), namespace: "shop--production", services: [{ id: "a", name: "web", copies }], installed: installedOf(copies), stopped: [], replaced: [], volumes: [], complete: true, lastRan: null, unanswered: [],
   }, {} as Parameters<typeof canvasServices>[1], (id) => id)[0];
 
   it("is one Service to edit, at the count its newest routed copy says", () => {
@@ -77,7 +77,8 @@ describe("openFleet", () => {
   type FakeServer = {
     /** How long its dial takes; null never answers. */
     readonly after: number | null;
-    readonly lists?: ReadonlyArray<string>;
+    /** The Servers it lists, each by the name whose identity it gives them. */
+    readonly lists?: Readonly<Record<string, string>>;
     readonly key?: string;
     /** It connects, then answers nothing. */
     readonly hangs?: true;
@@ -85,15 +86,17 @@ describe("openFleet", () => {
     readonly forges?: true;
   };
   const identityOf = (name: string) => name.charCodeAt(0).toString(16).padStart(64, "0");
-  /** Connect to `servers`, which Cloud names in this order, and record each connection still open. */
-  const connecting = (servers: Record<string, FakeServer>) => {
+  /** Connect to `servers`, of which Cloud names `named` in that order, and record each dial and each connection still open. */
+  const connecting = (servers: Record<string, FakeServer>, named = Object.keys(servers)) => {
     const open = new Set<string>();
+    const dialed: string[] = [];
     const shown: Fleet[] = [];
     const forged = new WeakSet<object>();
     const names = Object.keys(servers);
     const dial = async (identity: string): Promise<Machine> => {
       const name = names.find((candidate) => identityOf(candidate) === identity) ?? "";
-      const { after, lists = names, key = "cluster", hangs, forges } = servers[name] ?? { after: null };
+      const { after, lists = Object.fromEntries(names.map((each) => [each, each])), key = "cluster", hangs, forges } = servers[name] ?? { after: null };
+      dialed.push(name);
       if (after === null) return new Promise<never>(() => {});
       await new Promise((resolve) => setTimeout(resolve, after));
       open.add(name);
@@ -103,9 +106,9 @@ describe("openFleet", () => {
         call: async (command: string) => {
           if (hangs) return new Promise<never>(() => {});
           if (command === "inspect") return { sealing: { kind: "held", public_key: key } };
-          return { machines: lists.map((listed) => {
+          return { machines: Object.entries(lists).map(([listed, by]) => {
             const machine = machineFixture(listed, listed);
-            return { machine: { ...machine, runtime: { ...machine.runtime, management_identity: identityOf(listed) } }, membership: "up" };
+            return { machine: { ...machine, runtime: { ...machine.runtime, management_identity: identityOf(by) } }, membership: "up" };
           }) };
         },
       };
@@ -113,67 +116,81 @@ describe("openFleet", () => {
       return machine;
     };
     const page = new AbortController();
-    const terms = { cluster: "cluster", members: [], servers: names.map((name) => ({ id: name, name, identity: identityOf(name) })) };
-    const final = openFleet(terms, (fleet) => shown.push(fleet), page.signal, { dial, proves: async (machine) => forged.has(machine) ? "It didn't prove it." : null });
-    return { open, shown, final, leave: () => page.abort() };
+    const terms = { cluster: "cluster", members: [], servers: named.map((name) => ({ id: name, name, identity: identityOf(name) })) };
+    const connect = () => openFleet(terms, (fleet) => shown.push(fleet), page.signal, { dial, proves: async (machine) => forged.has(machine) ? "It didn't prove it." : null });
+    return { open, dialed, shown, connect, leave: () => page.abort() };
   };
   const reached = (fleet: Fleet | undefined) => fleet?.reached.map((server) => server.name);
 
-  it("shows the Servers that answer while the first one Cloud names is off, and lets a slow one join", async () => {
-    const { open, shown, final } = connecting({ a: { after: null }, b: { after: 100 }, c: { after: 4_000 } });
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(shown.map(reached)).toEqual([["b"]]);
-    expect(shown[0]).toMatchObject({ settled: false, servers: [{ name: "a", problem: null }, { name: "b" }, { name: "c", problem: null }] });
-    await vi.advanceTimersByTimeAsync(4_000);
-    expect(reached(shown.at(-1))).toEqual(["b", "c"]);
-    await vi.advanceTimersByTimeAsync(5_000);
-    const fleet = await final;
-    expect(fleet).toMatchObject({ settled: true, servers: [{ name: "a", problem: expect.stringMatching(/in time/u) }, { name: "b" }, { name: "c" }] });
-    expect([...open]).toEqual(["b", "c"]);
-  });
-
-  it("goes on past a Server that connects first and then hangs", async () => {
-    const { shown } = connecting({ a: { after: 0, hangs: true }, b: { after: 100 } });
-    await vi.advanceTimersByTimeAsync(2_000);
-    expect(shown.map(reached)).toEqual([["b"]]);
-  });
-
-  it("refuses every Server once one reports another Sealing key, however late it answers", async () => {
-    const { open, shown, final } = connecting({ a: { after: 100 }, b: { after: 9_000, key: "another" } });
+  it("shows each Server as it answers, while an offline one is still dialed", async () => {
+    const { open, shown, connect } = connecting({ a: { after: 100 }, b: { after: null }, c: { after: 4_000 } });
+    const final = connect();
     await vi.advanceTimersByTimeAsync(1_000);
     expect(shown.map(reached)).toEqual([["a"]]);
-    await vi.advanceTimersByTimeAsync(8_000);
-    const fleet = await final;
-    expect(fleet).toMatchObject({ cluster: null, reached: [], servers: [{ problem: expect.stringMatching(/don't agree/u) }, {}] });
+    expect(shown[0]).toMatchObject({ settled: false, servers: [{ name: "a" }, { name: "b", problem: null }, { name: "c", problem: null }] });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(reached(shown.at(-1))).toEqual(["a", "c"]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await final).toMatchObject({ settled: true, servers: [{ name: "a" }, { name: "b", problem: expect.stringMatching(/in time/u) }, { name: "c" }] });
+    expect([...open]).toEqual(["a", "c"]);
+  });
+
+  it("enters by the next Server Cloud names when one is off, or connects and then hangs", async () => {
+    const { open, connect } = connecting({ a: { after: null }, b: { after: 0, hangs: true }, c: { after: 100 } });
+    const final = connect();
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(reached(await final)).toEqual(["c"]);
+    expect([...open]).toEqual(["c"]);
+  });
+
+  it("takes the list of the first Server Cloud names, though a faster one lists the same Servers as itself", async () => {
+    const own = { a: "a", b: "b" };
+    const { open, shown, connect } = connecting({ a: { after: 3_000, lists: own }, b: { after: 100, lists: own }, x: { after: 0, lists: { a: "x", b: "x" }, key: "x's" } }, ["a", "x"]);
+    const final = connect();
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(await final).toMatchObject({ settled: true, cluster: "cluster", servers: [{ name: "a", problem: null }, { name: "b", problem: null }] });
+    expect(shown.every((fleet) => fleet.cluster === "cluster")).toBe(true);
+    expect([...open].sort()).toEqual(["a", "b"]);
+  });
+
+  it("refuses every Server once two prove different Sealing keys, however late the second answers", async () => {
+    const { open, shown, connect } = connecting({ a: { after: 100 }, b: { after: 9_000, key: "another" }, c: { after: 9_500 } });
+    const final = connect();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(shown.map(reached)).toEqual([["a"]]);
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(await final).toMatchObject({ cluster: null, reached: [], servers: [{ problem: expect.stringMatching(/don't agree/u) }, {}, {}] });
     expect(open.size).toBe(0);
   });
 
-  it("ends with the list of the first Server Cloud names that answered, however fast another one is", async () => {
-    const { open, shown, final } = connecting({ a: { after: 3_000, lists: ["a", "b"] }, b: { after: 3_100 }, wrong: { after: 0, lists: ["wrong"] } });
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(shown.every((fleet) => !fleet.settled)).toBe(true);
-    await vi.advanceTimersByTimeAsync(3_000);
-    expect(reached(await final)).toEqual(["a", "b"]);
-    expect([...open]).toEqual(["a", "b"]);
-  });
-
-  it("closes a connection to an identity no Server lists, and to a Server that doesn't prove the key", async () => {
-    const lists = ["a", "forger"];
-    const { open, final } = connecting({ a: { after: 100, lists }, stale: { after: 200, lists }, forger: { after: 0, lists, forges: true } });
-    await vi.advanceTimersByTimeAsync(2_000);
-    expect(reached(await final)).toEqual(["a"]);
+  it("leaves out only the Server that can't prove the key it reports, and one no Server lists", async () => {
+    const lists = { a: "a", forger: "forger" };
+    const { open, connect } = connecting({ stale: { after: 0, lists }, a: { after: 100, lists }, forger: { after: 0, forges: true, key: "another" } }, ["stale", "a"]);
+    const final = connect();
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(await final).toMatchObject({ cluster: "cluster", servers: [{ name: "a", problem: null }, { name: "forger", problem: "It didn't prove it." }] });
     expect([...open]).toEqual(["a"]);
   });
 
-  it("leaves no connection open when the page closes while Servers still answer, or one answers too late", async () => {
-    const left = connecting({ a: { after: 100 }, b: { after: 5_000 } });
+  it("opens one connection for two Servers listed under one identity", async () => {
+    const { open, dialed, connect } = connecting({ a: { after: 0, lists: { a: "a", b: "b", c: "b" } }, b: { after: 100 } }, ["a"]);
+    const final = connect();
     await vi.advanceTimersByTimeAsync(1_000);
-    left.leave();
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(left.open.size).toBe(0);
-    const late = connecting({ a: { after: 15_000 } });
+    expect(reached(await final)).toEqual(["a", "b", "c"]);
+    expect([dialed, [...open]]).toEqual([["a", "b"], ["a", "b"]]);
+  });
+
+  it("leaves no connection open once the page closes, and dials nothing after", async () => {
+    const { open, dialed, shown, connect, leave } = connecting({ a: { after: 100 }, b: { after: 5_000 }, c: { after: 12_000 } });
+    const final = expect(connect()).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(shown.map(reached)).toEqual([["a"]]);
+    leave();
+    await final;
     await vi.advanceTimersByTimeAsync(20_000);
-    expect((await late.final).reached).toEqual([]);
-    expect(late.open.size).toBe(0);
+    expect(open.size).toBe(0);
+    dialed.length = 0;
+    await expect(connect()).rejects.toThrow();
+    expect(dialed).toEqual([]);
   });
 });

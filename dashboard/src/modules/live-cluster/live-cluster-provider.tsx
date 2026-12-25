@@ -35,23 +35,26 @@ export function LiveClusterProvider({ organizationSlug, children }: { organizati
     void (async () => {
       try {
         const terms = await browserTermsServerFn({ data: { organizationSlug } });
+        signal.throwIfAborted();
         if (terms.kind === "no_servers") return setState({ kind: "no_servers" });
         if (terms.kind === "unreachable") return setState({ kind: "failed", problem: { message: "Ployz Cloud couldn't reach your servers to ask them. Try again." } });
         const { step, until } = await approveVisit(terms);
+        signal.throwIfAborted();
         const answers = await trustBrowserKeyServerFn({ data: { organizationSlug, step: JSON.stringify(step) } });
+        signal.throwIfAborted();
         const refused = answers.find((answer) => !answer.trusted);
         if (answers.length > 0 && answers.every((answer) => !answer.trusted)) {
           return setState({ kind: "failed", problem: { message: refused?.reason ?? "Your servers didn't trust this browser.", passkey: "untrusted" } });
         }
         const show = (fleet: Fleet) => setState({ kind: "open", fleet, until });
         const fleet = await openFleet(terms, show, signal);
-        if (signal.aborted) return;
         if (fleet.reached.length === 0) {
           const first = fleet.servers.find((server) => server.problem !== null);
           return setState({ kind: "failed", problem: { message: `Couldn't reach your servers${first?.problem ? `: ${first.problem}` : "."}` } });
         }
         show(fleet);
       } catch (error) {
+        if (signal.aborted) return;
         const problem = problemOf(error, (other) => toErrorMessage(other, "Couldn't connect to your servers."));
         setState(problem.cancelled === true ? { kind: "locked" } : { kind: "failed", problem });
       }

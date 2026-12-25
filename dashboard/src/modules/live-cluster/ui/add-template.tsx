@@ -9,7 +9,7 @@ import { RadioGroup, RadioGroupItem } from "#/components/ui/radio-group";
 import { Spinner } from "#/components/ui/spinner";
 import { toErrorMessage } from "#/lib/error-message";
 import type { LiveNamespace } from "../live-cluster";
-import { useFleet, useLiveCluster } from "../live-cluster-provider";
+import { useLiveCluster } from "../live-cluster-provider";
 import { useStaging } from "../use-staging";
 import { generatedSecret, install, keepsData, TEMPLATES, type Template } from "../templates";
 import type { Part } from "../use-deploy";
@@ -20,14 +20,14 @@ import type { Part } from "../use-deploy";
  */
 export function AddTemplate({ namespace, live, taken, onMake }: { namespace: string; live: LiveNamespace; taken: ReadonlySet<string>; onMake: (part: Part) => void }) {
   const { sealed } = useLiveCluster();
-  const fleet = useFleet();
+  const { fleet } = live;
   const { patch, stage } = useStaging(namespace);
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<Template["id"]>(TEMPLATES[0]?.id ?? "");
   const [server, setServer] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const template = TEMPLATES.find((entry) => entry.id === picked);
-  const servers = fleet?.reached ?? [];
+  const servers = fleet.reached;
   const home = server ?? (servers.length === 1 ? servers[0]?.id ?? null : null);
 
   const submit = () => {
@@ -39,8 +39,8 @@ export function AddTemplate({ namespace, live, taken, onMake }: { namespace: str
       && live.volumes.some((volume) => volume.id.name === `${namespace}_${service.volume?.name}`));
     if (held?.volume !== undefined) return setProblem(`Volume ${held.volume.name} already holds data here.`);
     if (keepsData(template) && home === null) return setProblem("Pick the server that keeps its data.");
-    const cluster = fleet?.cluster;
-    if (template.secrets.length > 0 && (cluster === null || cluster === undefined)) {
+    const { cluster } = fleet;
+    if (template.secrets.length > 0 && cluster === null) {
       return setProblem("The server this browser entered by holds no Sealing Key to seal a secret to.");
     }
     void (async () => {
@@ -121,8 +121,8 @@ export function AddTemplate({ namespace, live, taken, onMake }: { namespace: str
           </form>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button type="submit" form="add-template" disabled={stage.isPending || fleet?.settled === false}>
-              {stage.isPending || fleet?.settled === false ? <Spinner data-icon="inline-start" /> : null}
+            <Button type="submit" form="add-template" disabled={stage.isPending || !fleet.settled}>
+              {stage.isPending || !fleet.settled ? <Spinner data-icon="inline-start" /> : null}
               {template !== undefined && keepsData(template) ? "Stage and make its volume" : "Stage"}
             </Button>
           </DialogFooter>

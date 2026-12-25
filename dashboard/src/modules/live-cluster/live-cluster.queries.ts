@@ -1,31 +1,29 @@
 /** @data-source runtime: read by this browser straight from each Server over the relay once the visit connects, never from Cloud; an open canvas reads its Namespace again every 5 seconds and the Projects page every 15, a Service's kept versions and deploy history are read when its inspector or the History page opens, and what a silent Server last held when a Deploy's review opens */
 import { queryOptions, skipToken } from "@tanstack/react-query";
 import type { ResolvedServiceSpec, RowOp, RuntimeChange, Signed } from "@ployz/sdk";
-import { ANSWER_MS, ask, type Fleet, readNamespace, readNamespaces, within } from "./live-cluster";
+import { ANSWER_MS, ask, type Fleet, type LiveNamespace, readNamespace, readNamespaces, within } from "./live-cluster";
 
 const READ_EVERY_MS = 5_000;
 
-/**
- * What `read` says, with the Fleet it asked. One visit's reads share a key, so the page keeps what it shows while a
- * Server joins, and a read of an earlier Fleet is read again at once.
- */
-const asking = async <Read extends object>(fleet: Fleet, read: Promise<Read>) => ({ ...await read, fleet });
-const readAgain = (fleet: Fleet | null, every: number) => (query: { readonly state: { readonly data: { readonly fleet: Fleet } | undefined } }) =>
-  query.state.data !== undefined && query.state.data.fleet !== fleet ? 100 : every;
+/** Keeps what this visit's page shows while a Server joins and the Fleet it makes is read. */
+const shownUntilRead = (fleet: Fleet | null) => <Read extends { readonly fleet: Fleet }>(read: Read | undefined) =>
+  read?.fleet.visit === fleet?.visit ? read : undefined;
 
 export const liveNamespaceQuery = (fleet: Fleet | null, namespace: string) => queryOptions({
-  queryKey: ["live-namespace", namespace, fleet?.visit] as const,
-  queryFn: fleet === null ? skipToken : () => asking(fleet, readNamespace(fleet, namespace)),
+  queryKey: ["live-namespace", namespace, fleet] as const,
+  queryFn: fleet === null ? skipToken : () => readNamespace(fleet, namespace),
+  placeholderData: (read: LiveNamespace | undefined) => read?.namespace === namespace ? shownUntilRead(fleet)(read) : undefined,
   staleTime: READ_EVERY_MS,
-  refetchInterval: readAgain(fleet, READ_EVERY_MS),
+  refetchInterval: READ_EVERY_MS,
   structuralSharing: false,
 });
 
 export const liveNamespacesQuery = (fleet: Fleet | null) => queryOptions({
-  queryKey: ["live-namespaces", fleet?.visit] as const,
-  queryFn: fleet === null ? skipToken : () => asking(fleet, readNamespaces(fleet)),
+  queryKey: ["live-namespaces", fleet] as const,
+  queryFn: fleet === null ? skipToken : () => readNamespaces(fleet),
+  placeholderData: shownUntilRead(fleet),
   staleTime: READ_EVERY_MS * 3,
-  refetchInterval: readAgain(fleet, READ_EVERY_MS * 3),
+  refetchInterval: READ_EVERY_MS * 3,
   structuralSharing: false,
 });
 

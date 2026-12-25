@@ -10,7 +10,7 @@ import { and, desc, eq, gt, inArray, isNotNull, sql } from "drizzle-orm";
 import { Context, Data, Effect, Option, Schema } from "effect";
 import type { Actor, Caller } from "#/modules/identity/actor";
 import { session, user, verification } from "#/modules/identity/tables";
-import { isReachable } from "#/modules/machines/server-status";
+import { offlineServers } from "#/modules/machines/server-status";
 import { loadOrganizationConnections, SERVER_REACH_TIMEOUT_MS } from "#/modules/runtime/connections.server";
 import { requireAccess, requireAccessById } from "#/modules/organization/access.server";
 import { can, MemberRole } from "#/modules/organization/permissions";
@@ -406,10 +406,10 @@ export type ServerPasskeys = {
 
 /**
  * Each Server's own list of trusted passkeys, read from it directly through one entry. A Server that doesn't answer reads
- * `null`; with no entry at all, there is no Server to list. `null` when Cloud reached none of them. `reachableOnly` leaves out a Server
- * the Cluster reads as offline, which would otherwise hold the read for its whole {@link SERVER_REACH_TIMEOUT_MS}.
+ * `null`; with no entry at all, there is no Server to list. `null` when Cloud reached none of them. `skipOffline` leaves out a Server
+ * the Cluster reads as offline, never one it can't tell about, which would otherwise hold the read for its whole {@link SERVER_REACH_TIMEOUT_MS}.
  */
-export const trustedPasskeys = Effect.fn("Passkeys.trusted")(function* (organizationId: string, { reachableOnly = false } = {}) {
+export const trustedPasskeys = Effect.fn("Passkeys.trusted")(function* (organizationId: string, { skipOffline = false } = {}) {
   const loaded = yield* loadOrganizationConnections(organizationId);
   if (loaded.kind !== "ready" || loaded.connections.length === 0) return [];
   const ployz = yield* Ployz;
@@ -422,7 +422,9 @@ export const trustedPasskeys = Effect.fn("Passkeys.trusted")(function* (organiza
   });
   return yield* Effect.scoped(Effect.gen(function* () {
     const session = yield* ployz.connect({ connections: loaded.connections, timeoutMs: SERVER_REACH_TIMEOUT_MS, expect }, { closeWithin: clusterRead });
-    const machines = frame?.machines.filter(({ membership, heard }) => !reachableOnly || isReachable({ membership, unanswered: heard === "unanswered" }))
+    const offline = offlineServers(!skipOffline ? [] : frame?.machines.map(({ machine, membership, heard }) =>
+      ({ id: machine.id, membership, unanswered: heard === "unanswered" })) ?? []);
+    const machines = frame?.machines.filter(({ machine }) => !offline.has(machine.id))
       .map(({ machine }) => ({ id: machine.id, name: machine.name })) ?? [];
     if (machines.length === 0) {
       const details = yield* session.inspect();

@@ -10,10 +10,10 @@ import { problemOf } from "#/modules/passkeys/passkey-statement";
 import { inspectorExit } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorHeader";
 import { type Checked, checkedOf, firstCopiesOf, needsLook, type Pinned, pinSpecs, type Review, reviewOf, signVersions } from "./deploy-plan";
 import { stagedCount } from "./environment-model";
-import type { Fleet, LiveNamespace } from "./live-cluster";
+import type { LiveNamespace } from "./live-cluster";
 import { handOffDeployServerFn } from "./live-cluster.functions";
 import { lastKnownQuery } from "./live-cluster.queries";
-import { useFleet, useLiveCluster } from "./live-cluster-provider";
+import { useLiveCluster } from "./live-cluster-provider";
 import { stagingQueryOptions, tagPinsQueryOptions } from "./staging.queries";
 import { stagingKey, useStaging } from "./use-staging";
 
@@ -27,10 +27,10 @@ export type Part = { readonly signs: Patch; readonly staged: Patch };
  * The one Deploy of an Environment. It asks for the passkey at once, or opens Details when there is something to see
  * first, and hands what was signed to Cloud to roll out. It signs only what a settled Fleet runs.
  */
-export function useDeploy(namespace: string, read: (LiveNamespace & { readonly fleet: Fleet }) | undefined) {
+export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
   const live = read?.fleet.settled === true ? read : undefined;
   const { organizationSlug, sealed } = useLiveCluster();
-  const fleet = useFleet();
+  const fleet = live?.fleet ?? null;
   const { staging, patch } = useStaging(namespace);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
