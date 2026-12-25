@@ -108,8 +108,8 @@ struct Status {
     /// Each Server whose Trash holds data only a person deletes.
     trash: Vec<WaitingTrash>,
     /// The Services only a Server that is gone ran, but for those a person had stopped and
-    /// previews.
-    lost: Vec<Lost>,
+    /// previews, or `None` when what runs couldn't be read in time.
+    lost: Option<Vec<Lost>>,
     scope: Scope,
     /// The Environment, what is staged in it, its Deployments and what needs attention
     /// there came from the Config Store: null and empty until the Servers keep them.
@@ -165,11 +165,11 @@ async fn cluster(
 ) -> (
     Option<crate::recovery_copy::Holders>,
     Vec<WaitingTrash>,
-    Vec<Lost>,
+    Option<Vec<Lost>>,
 ) {
     let connect = super::route::connect_or_none(matches, None);
     let Ok(Ok(Some(mut client))) = tokio::time::timeout(CLUSTER_WITHIN, connect).await else {
-        return (None, Vec::new(), Vec::new());
+        return (None, Vec::new(), None);
     };
     let mut asked = client.clone();
     let mut reading = client.clone();
@@ -184,7 +184,7 @@ async fn cluster(
         crate::recovery_copy::read_holders(&mut client),
     );
     let (holders, trash, lost) = tokio::join!(holders, waiting_trash(&mut asked, signed_in), lost);
-    let lost = lost.ok().flatten().unwrap_or_default();
+    let lost = lost.ok().flatten();
     (holders.ok().and_then(Result::ok), trash, lost)
 }
 
@@ -311,7 +311,7 @@ fn status_record(status: &Status) -> Fields {
         );
     }
     let mut places = std::collections::BTreeMap::<_, Vec<&Lost>>::new();
-    for lost in &status.lost {
+    for lost in status.lost.iter().flatten() {
         (places.entry((&lost.namespace, &lost.server)))
             .or_default()
             .push(lost);
@@ -387,7 +387,7 @@ mod tests {
             identity: None,
             sealing_key: None,
             trash: Vec::new(),
-            lost: Vec::new(),
+            lost: None,
             scope: Scope::default(),
             environment: None,
             staged: None,

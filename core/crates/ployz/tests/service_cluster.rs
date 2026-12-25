@@ -483,3 +483,207 @@ fn spec(service_id: &ServiceId, name: &str, version: &str) -> ResolvedServiceSpe
     }))
     .unwrap()
 }
+
+/// A Server dies with the only copy of three Services. Only what a person agreed to starts on
+/// the other Server, once, under its own ID and with its secret and config file. Data is never
+/// started without its folder. The old copies go once their Server is back.
+#[tokio::test]
+#[ignore = "informing: requires the privileged Ployz testkit image"]
+async fn a_dead_servers_services_start_elsewhere_once_and_whole() {
+    use ployz_client::lost::{self, Held};
+    use ployz_client::patch::{self, Beside, read_live};
+    use ployz_core::authority::Signer;
+    use ployz_core::patch::{Edit, Patch};
+    use ployz_core::{DeployOutcome, EnvValue, ServiceName};
+
+    let plan = ClusterPlan::new(&format!("l3-lost-{}", process::id()), 2).unwrap();
+    let cluster = Cluster::create(plan).unwrap();
+    let machines = cluster.initialize_two().await.unwrap();
+    let direct = cluster.api_address(0).unwrap();
+    let config = std::path::Path::new("/missing-ployz-test-config");
+    let mut client = ployz::connect::connect(config, Some(&direct), None)
+        .await
+        .unwrap();
+    let sealing = (client.confirm_entry().await.unwrap())
+        .and_then(ployz_core::Sealing::held_key)
+        .unwrap();
+    let namespace = Namespace::parse("shop--production").unwrap();
+    let identity = ployz_core::SealedIdentity {
+        organization: "standalone".into(),
+        environment: namespace.environment_id(),
+        service: uuid::Uuid::new_v4(),
+    };
+    let token = ployz_core::seal_value(&sealing, &identity, "TOKEN", "s3cret").unwrap();
+    let image = ployz_client::pin_public("alpine:3.23.3").await.unwrap();
+    let bind = "/srv/files";
+    cluster.prepare_bind(1, bind, "kept").unwrap();
+    let service = |name: &str, data: bool| {
+        let mut spec = serde_json::json!({
+            "service_id": ServiceId::random(), "name": name,
+            "mode": {"mode": "replicated", "replicas": 1},
+            "configs": [{"name": "app.conf", "content": b"greeting = hi"}],
+            "container": {
+                "image": image.as_str(), "command": ["sleep", "3000"], "pull_policy": "missing",
+                "environment": {"TOKEN": EnvValue::Sealed(token.value.clone())},
+                "sealed_identity": identity,
+                "config_mounts": [{"config_name": "app.conf", "target": "/etc/app.conf", "uid": 0, "gid": 0, "mode": 0o444}],
+            },
+        });
+        if data {
+            spec["volumes"] = serde_json::json!([{"reference": "files", "source": {"kind": "bind", "machine_path": bind}}]);
+            spec["mounts"] = serde_json::json!([{"volume": "files", "target": "/files"}]);
+        }
+        serde_json::from_value::<ResolvedServiceSpec>(spec).unwrap()
+    };
+    let [api, web, db] =
+        [("api", false), ("web", false), ("db", true)].map(|(name, data)| service(name, data));
+    for spec in [&api, &web, &db] {
+        containers::run_routed(
+            &client,
+            machines[1].id,
+            ContainerKind::ServiceContainer,
+            namespace.clone(),
+            spec.clone(),
+        )
+        .await
+        .unwrap();
+    }
+    poll_until(Duration::from_secs(90), "copies kept", async || {
+        let target = MachineTarget::from(&machines[0].id);
+        let kept = client
+            .call_shared::<op::ListPeerSpecs>(
+                ployz_core::ListPeerSpecsRequest {},
+                Call::once().to(&target),
+            )
+            .await;
+        kept.is_ok_and(|kept| kept.specs.len() == 3 && kept.whole == [machines[1].id])
+    })
+    .await
+    .unwrap();
+
+    cluster.stop(1).unwrap();
+    let live = read_live(&mut client).await.unwrap();
+    assert!(!live.complete());
+    let gone = lost::read(&client, &live).await;
+    let held: Vec<_> = (gone.iter())
+        .map(|lost| (lost.service.as_str(), lost.held.clone()))
+        .collect();
+    let volumes = vec![bind.to_owned()];
+    assert_eq!(
+        held,
+        [
+            ("api", None),
+            ("db", Some(Held::Data { volumes })),
+            ("web", None)
+        ]
+    );
+
+    let signer = Signer::from_seed(&[7; 32]);
+    let stop = tokio_util::sync::CancellationToken::new();
+    let nothing = Patch::empty(namespace.clone());
+    let declined = patch::deploy(
+        &mut client,
+        &nothing,
+        &signer,
+        &stop,
+        None,
+        &Beside::default(),
+    )
+    .await
+    .unwrap();
+    assert!(declined.is_none(), "{declined:?}");
+
+    let agreed = Beside {
+        returning: vec![api.clone(), web.clone()],
+        ..Default::default()
+    };
+    let mut changed = nothing.clone();
+    changed.stage(
+        api.service_id,
+        ServiceName::parse("api").unwrap(),
+        Edit::Var {
+            key: "GREETING".into(),
+            from: None,
+            to: Some(EnvValue::Text("hello".into())),
+        },
+    );
+    let deployed = patch::deploy(&mut client, &changed, &signer, &stop, None, &agreed)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(deployed.outcome, DeployOutcome::Success { .. }),
+        "{:?}",
+        deployed.outcome
+    );
+    let again = patch::deploy(&mut client, &nothing, &signer, &stop, None, &agreed)
+        .await
+        .unwrap();
+    assert!(again.is_none(), "{again:?}");
+
+    let started = |live: &ployz_core::LiveServices<_>| {
+        let mut started: Vec<_> = (live.services().iter())
+            .filter(|service| service.identity.namespace == namespace)
+            .flat_map(|service| service.containers.clone())
+            .map(|copy| {
+                let copy = copy.as_observation().clone();
+                (
+                    copy.resolved_spec.service_id,
+                    copy.machine_id,
+                    copy.container_id,
+                )
+            })
+            .collect();
+        started.sort();
+        started
+    };
+    let values = ployz_core::EnvironmentValues::Redacted;
+    let copies = started(&client.live_services(values).await.unwrap());
+    let mut ids = [api.service_id, web.service_id];
+    ids.sort();
+    assert_eq!(copies.iter().map(|copy| copy.0).collect::<Vec<_>>(), ids);
+    for (_, on, container) in &copies {
+        assert_eq!(*on, machines[0].id);
+        let file = cluster.read_container_file(0, container, "/etc/app.conf");
+        assert_eq!(file.unwrap(), "greeting = hi");
+        let token = cluster.shell(0, &format!("docker exec {container} printenv TOKEN"));
+        assert_eq!(String::from_utf8_lossy(&token.unwrap().stdout), "s3cret\n");
+    }
+
+    cluster.restart(1).unwrap();
+    poll_until(Duration::from_secs(120), "the Server is back", async || {
+        read_live(&mut client)
+            .await
+            .is_ok_and(|live| live.complete() && live.replaced(&namespace).len() == 2)
+    })
+    .await
+    .unwrap();
+    let live = read_live(&mut client).await.unwrap();
+    assert!(lost::read(&client, &live).await.is_empty());
+    let tidy = Beside {
+        tidied: live.replaced(&namespace),
+        returning: vec![api.clone(), web.clone()],
+        ..Default::default()
+    };
+    patch::deploy(&mut client, &nothing, &signer, &stop, None, &tidy)
+        .await
+        .unwrap()
+        .unwrap();
+    let after = started(&client.live_services(values).await.unwrap());
+    let mut on: Vec<_> = after.iter().map(|copy| (copy.0, copy.1)).collect();
+    let mut wanted = vec![
+        (api.service_id, machines[0].id),
+        (web.service_id, machines[0].id),
+        (db.service_id, machines[1].id),
+    ];
+    on.sort();
+    wanted.sort();
+    assert_eq!(on, wanted);
+
+    cluster.stop(1).unwrap();
+    let live = read_live(&mut client).await.unwrap();
+    assert_eq!(lost::read(&client, &live).await.len(), 1);
+    let kept = lost::drop_copies(&client, &live, &namespace, db.service_id).await;
+    assert_eq!(kept.into_keys().collect::<Vec<_>>(), [machines[1].id]);
+    assert!(lost::read(&client, &live).await.is_empty());
+}
