@@ -350,7 +350,9 @@ impl LocalMachineRecord {
         if !meta.is_file() || meta.nlink() != 1 || meta.len() > MAX_BYTES as u64 {
             return Err(invalid());
         }
-        let image: Image = serde_json::from_reader(file.take(MAX_BYTES as u64 + 1))?;
+        let mut bytes = Vec::new();
+        file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
+        let image: Image = serde_json::from_slice(&bytes)?;
         let mut directory = Directory::default();
         for fact in image.facts {
             let count = directory.facts.len();

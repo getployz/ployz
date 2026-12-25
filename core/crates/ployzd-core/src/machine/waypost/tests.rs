@@ -2,7 +2,7 @@ use std::{fs, path::Path, time::Duration};
 
 use super::{
     Embedded, PeerUpdates,
-    directory::{Directory, FILE, Fact, Withdrawal},
+    directory::{Directory, FILE, Fact, MAX_BYTES, Withdrawal},
     key, owner, visit,
 };
 use crate::machine::{
@@ -313,7 +313,14 @@ async fn a_committed_withdrawal_survives_a_crash_before_the_record_and_detects_r
     let mut store = LocalMachineStore::open(&path).unwrap();
     assert!(store.record().removes_member(target.id, None));
     assert_eq!(store.record().assignments().len(), 1);
-    for bytes in [old, Vec::new()] {
+    let signed = fs::read(path.join(FILE)).unwrap();
+    let truncated = signed[..signed.len() / 2].to_vec();
+    let mut oversize = signed.clone();
+    oversize.resize(MAX_BYTES + 1, b' ');
+    let mut forged: serde_json::Value = serde_json::from_slice(&signed).unwrap();
+    forged["signature"] = serde_json::to_value(key(&record).sign(b"another history")).unwrap();
+    let forged = serde_json::to_vec(&forged).unwrap();
+    for bytes in [old, Vec::new(), truncated, oversize, forged] {
         drop(store);
         fs::write(path.join(FILE), bytes).unwrap();
         assert!(LocalMachineStore::open(&path).is_err());
@@ -321,6 +328,10 @@ async fn a_committed_withdrawal_survives_a_crash_before_the_record_and_detects_r
         store = LocalMachineStore::open(&path).unwrap();
     }
     drop(store);
+    let elsewhere = dir.path().join("elsewhere");
+    fs::rename(path.join(FILE), &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, path.join(FILE)).unwrap();
+    assert!(LocalMachineStore::open(&path).is_err());
     fs::remove_file(path.join(FILE)).unwrap();
     assert!(LocalMachineStore::open(&path).is_err());
     next.write(&path, &record).unwrap();
