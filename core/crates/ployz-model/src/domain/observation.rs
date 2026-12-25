@@ -376,6 +376,13 @@ impl ContainerObservationParts {
         self.r#gen.unwrap_or(Gen::FIRST)
     }
 
+    /// Orders a Service's copies newest first, one out of routing after every routed one.
+    #[must_use]
+    pub fn newest_first(&self) -> impl Ord + use<> {
+        let routed = self.rotation == Some(CopyRotation::In);
+        std::cmp::Reverse((routed, self.copy_gen(), self.created_at_unix_nanos))
+    }
+
     /// The Deploy this Container was created under, from its `ployz.deployment.id` label.
     #[must_use]
     pub fn deploy_label(&self) -> Option<DeploymentLogId> {

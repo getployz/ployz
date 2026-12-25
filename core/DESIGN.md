@@ -265,7 +265,8 @@ were unreachable?
 ## 7. Cloud drives, never owns
 
 **Bet.** Cloud is optional and hosts no Config Store. Clusters deploy, run and
-tail live logs without it. Servers hold what they run and its signed history.
+tail live logs without it. Servers hold what they run and its signed history, and a
+copy of the newest spec of each Service the others run, Sealed values still sealed.
 Cloud keeps optional observe history Machines send it, a patch inbox, Remote
 MCP, and one thin stateless driver. Remote MCP reads Servers over a ReadOnly key.
 With Cloud's own key it only reads the deploy rules Servers hold, restarts, stops or

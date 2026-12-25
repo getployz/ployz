@@ -129,6 +129,7 @@ macro_rules! rpc_catalog {
                 RecallVersions: (recall_versions, RecallVersionsRequest, VersionsRecalled, RECALL_VERSIONS_CAPABILITY, "ployz.service.versions.recall.v1", Container, Operator, Read),
                 ApplyVersions: (apply_versions, ApplyVersionsRequest, VersionsApplied, APPLY_VERSIONS_CAPABILITY, "ployz.service.versions.apply.v1", Container, Operator, WantedState),
                 ListDeployHistory: (list_deploy_history, ListDeployHistoryRequest, DeployHistory, LIST_DEPLOY_HISTORY_CAPABILITY, "ployz.service.deploy-history.v1", Container, ReadOnly, Read),
+                ListPeerSpecs: (list_peer_specs, ListPeerSpecsRequest, PeerSpecs, LIST_PEER_SPECS_CAPABILITY, "ployz.service.peer-specs.v1", Container, Operator, Read),
                 ListRules: (list_rules, ListRulesRequest, HeldRules, LIST_RULES_CAPABILITY, "ployz.rule.list.v1", Always, Operator, Read),
                 HoldRule: (hold_rule, HoldRuleRequest, RuleHeld, HOLD_RULE_CAPABILITY, "ployz.rule.hold.v1", Always, Operator, WantedState),
                 FindRuleCopy: (find_rule_copy, FindRuleCopyRequest, RuleCopyFound, FIND_RULE_COPY_CAPABILITY, "ployz.rule.copy.v1", Container, Operator, Read),

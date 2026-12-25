@@ -82,6 +82,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "refused legibly: nothing reads deploy history yet, and an older daemon refuses the unknown call, naming the capability",
     ),
     (
+        "ployz.service.peer-specs.v1",
+        "refused legibly: an older daemon keeps no other Server's specs and refuses the unknown call, naming the capability; the others still copy the specs it runs",
+    ),
+    (
         "ployz.rule.list.v1",
         "refused legibly: a driver that finds no Server serving it finds no rule, says the Servers can't list their rules, and deploys nothing",
     ),

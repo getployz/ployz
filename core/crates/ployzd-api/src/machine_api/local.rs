@@ -385,6 +385,7 @@ impl MachineRpc for MachineService {
             recall_versions,
             apply_versions,
             list_deploy_history,
+            list_peer_specs,
             hold_rule,
             find_rule_copy,
         ],
