@@ -93,6 +93,9 @@ type Setting = Exclude<Change, { set: "add" | "remove" | "secret" | "volume" }>;
 export const secretRefused = (name: string, key: string) =>
   `A secret never passes through an agent or Cloud. Propose the rest without ${key}, and ask a person to set it: in ${name}'s Variables in the dashboard, or with ployz set ${name}.env.${key} --secret`;
 
+/** Whether `text` holds a `${{ service.KEY }}` reference. */
+export const namesAnotherService = (text: string) => templateTokens(text).some((token) => token.kind === "ref" && token.service !== null);
+
 /** Why no Service may take `change`, whatever the Servers run, or null. It's said before anything is read. */
 const refusedOutright = (change: Change): string | null => {
   switch (change.set) {
@@ -102,8 +105,7 @@ const refusedOutright = (change: Change): string | null => {
     case "var": {
       if (change.to === null) return null;
       if (!isText(change.to)) return secretRefused(change.service, change.key);
-      const named = templateTokens(change.to).find((token) => token.kind === "ref" && token.service !== null);
-      return named === undefined ? null
+      return !namesAnotherService(change.to) ? null
         : `${change.key} names another Service's value, which a proposal can't open. Ask a person to set it with ployz set ${change.service}.env.${change.key} --secret`;
     }
     default: return null;
