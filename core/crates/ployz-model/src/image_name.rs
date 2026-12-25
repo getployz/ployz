@@ -168,14 +168,45 @@ pub enum RegistryName {
 /// Hosts under these names are Ployz's own, never a customer's registry.
 const PLOYZ_HOSTS: [&str; 3] = ["ployz.app", "ployz.dev", "ployz.sh"];
 
-/// Whether `name`, a DNS name in lowercase with no trailing dot, is under one of Ployz's own
-/// domains, whose records Ployz Cloud controls.
-#[must_use]
-pub fn is_ployz_host(name: &str) -> bool {
-    PLOYZ_HOSTS.iter().any(|ployz| {
-        name.strip_suffix(ployz)
+/// Registries only their own company runs, which sign people in on that company's hosts too.
+/// One belongs here only when no Ployz user could be the one who runs it.
+const HOSTED_REGISTRIES: [&str; 14] = [
+    DOCKER_HUB,
+    "ghcr.io",
+    "quay.io",
+    "registry.gitlab.com",
+    "gcr.io",
+    "pkg.dev",
+    "azurecr.io",
+    "registry.digitalocean.com",
+    "registry.fly.io",
+    "registry.heroku.com",
+    "registry.redhat.io",
+    "docker.cloudsmith.io",
+    "icr.io",
+    "nvcr.io",
+];
+
+/// Whether lowercase `name` is one of `domains` or under one.
+fn is_under(domains: &[&str], name: &str) -> bool {
+    domains.iter().any(|domain| {
+        name.strip_suffix(domain)
             .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
     })
+}
+
+/// Whether `name`, a DNS name in lowercase, is under one of Ployz's own domains, whose
+/// records Ployz Cloud controls.
+#[must_use]
+pub fn is_ployz_host(name: &str) -> bool {
+    is_under(&PLOYZ_HOSTS, name.strip_suffix('.').unwrap_or(name))
+}
+
+/// Whether `host`, as [`registry_host`] names it, is a registry known not to run on Ployz.
+/// Before a login is saved for any other, a person says that it doesn't.
+#[must_use]
+pub fn is_hosted_registry(host: &str) -> bool {
+    is_under(&HOSTED_REGISTRIES, host)
 }
 
 /// `host` without the port it names, if any: `ghcr.io` of `ghcr.io:443`, `[::1]` of `[::1]:5000`.
@@ -225,7 +256,10 @@ pub fn registry_host(typed: &str) -> Result<String, NotARegistry> {
         return Ok(DOCKER_HUB.to_owned());
     }
     let image = format!("{host}/image");
+    let port = host.strip_prefix(without_port(host)).unwrap_or_default();
     if host.len() > MAX_REGISTRY_HOST
+        || (port.strip_prefix(':'))
+            .is_some_and(|port| !port.parse().is_ok_and(|port: u16| port > 0))
         || image_registry(&image) != Some(host)
         || !is_image_reference(&image)
     {
@@ -676,6 +710,8 @@ mod tests {
             "http://ghcr.io",
             "a b.io",
             "ghcr.io?x",
+            "ghcr.io:99999",
+            "ghcr.io:0",
         ] {
             assert!(
                 matches!(registry_host(typed), Err(NotARegistry::Unreadable(_))),
@@ -689,6 +725,29 @@ mod tests {
             );
         }
         assert!(!is_ployz_host("notployz.app"));
+    }
+
+    // Catches a lookalike of a known registry saved without a person saying who runs it.
+    #[test]
+    fn only_a_known_registry_itself_is_hosted() {
+        for host in [
+            "docker.io",
+            "ghcr.io",
+            "eu.gcr.io",
+            "europe-west1-docker.pkg.dev",
+            "acme.azurecr.io",
+        ] {
+            assert!(is_hosted_registry(host), "{host}");
+        }
+        for host in [
+            "ghcr.io.acme.test",
+            "evilazurecr.io",
+            "ghcr.io:5000",
+            "reg.acme.com",
+            "10.0.0.7:5000",
+        ] {
+            assert!(!is_hosted_registry(host), "{host}");
+        }
     }
 
     #[test]

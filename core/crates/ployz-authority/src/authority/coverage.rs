@@ -305,7 +305,7 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
     (
         SET_REGISTRY_LOGIN_CAPABILITY,
         Bound(
-            "residual: a swapped or removed login fails later private pulls, a drop; a login Cloud holds is only its own, since a saved one opens on Servers alone and goes to the registry it was sealed for, and creation still needs a signed spec",
+            "residual: a swapped or removed login fails later private pulls, a drop; a login Cloud holds is only its own, since a saved one opens on Servers alone and goes to the registry it was sealed for, which is a known one or one its saver said runs outside Ployz, and creation still needs a signed spec",
         ),
     ),
     (LIST_REGISTRY_LOGINS_CAPABILITY, Read),

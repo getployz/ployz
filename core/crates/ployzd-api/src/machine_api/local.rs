@@ -1374,7 +1374,7 @@ impl MachineRpc for MachineService {
             return local_error(error);
         }
         let host = request.change.host().to_owned();
-        match local.set_registry_login(request.change).await {
+        match local.set_registry_login(request).await {
             Ok(changed) => respond(RegistryLoginSet { host, changed }),
             Err(error) => local_error(error),
         }
@@ -1899,7 +1899,7 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
         .with_details(serde_json::json!({
             "servers": servers,
             "capability": ployz_core::SET_REGISTRY_LOGIN_CAPABILITY,
-            "next": "ployz server upgrade",
+            "next": "upgrade each one with ployz server upgrade, or if it's gone, remove it with ployz server rm, then save the login again",
         }))),
         LocalMachineError::ServersNotHeard(ref servers) => Ok(RpcError::unavailable(
             error.to_string(),
@@ -1909,6 +1909,18 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             "next": "start each one, or remove it with ployz server rm, then save the login again",
         }))),
         LocalMachineError::NotARegistry(_) => Ok(RpcError::invalid_argument(error.to_string())),
+        LocalMachineError::RegistryNotVouched(_) => Ok(RpcError::new(
+            RpcErrorCode::ConfirmationRequired,
+            error.to_string(),
+        )),
+        LocalMachineError::LoginNotSaved(ref refused) => {
+            Ok(RpcError::caused(refused.rpc_code(), &error))
+        }
+        LocalMachineError::DomainKeepsLogin(ref host) => {
+            let next = format!("ployz registry logout {host}");
+            Ok(RpcError::new(RpcErrorCode::Conflict, error.to_string())
+                .with_details(serde_json::json!({ "next": next })))
+        }
         // Once this Server holds the key again, the same join goes through.
         LocalMachineError::JoinNeedsClusterKey { ref joiner } => Ok(RpcError::unavailable(
             error.to_string(),

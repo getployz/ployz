@@ -64,7 +64,7 @@ Save a login for the registry once, with a read-only token. Every server pulls w
 servers you add later:
 
 ```sh
-# CLI-only for now: it asks for the token
+# CLI-only for now
 ployz registry login ghcr.io --username octo
 ```
 
@@ -75,7 +75,8 @@ The token is sealed on your computer, so Ployz Cloud can't read it. Run the comm
 replace it. `ployz registry logout ghcr.io` stops using it; running services stay up. Servers keep
 old logins, sealed, so revoke the token too, also after removing a server you don't trust.
 
-- **A registry on your own servers** needs a subdomain with an A record to them, not a CNAME.
+- **A registry that runs on Ployz** can't have a login. Ployz asks where an unknown one runs;
+  scripts pass `--not-on-ployz`.
 - **Amazon ECR** isn't supported.
 
 ## Override the start command

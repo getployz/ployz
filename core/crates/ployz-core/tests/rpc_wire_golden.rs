@@ -69,9 +69,12 @@ fn membership_and_machine_dtos_keep_their_wire_text() {
         ReadClusterNameRequest => json!({});
         ClusterNamed => json!({ "name": null });
         SetRegistryLoginRequest => json!({
-            "change": { "save": { "host": "ghcr.io", "sealed": "A".repeat(64) } },
+            "change": { "save": { "host": "reg.acme.com", "sealed": "A".repeat(64) } },
+            "not_on_ployz": true,
         });
-        SetRegistryLoginRequest => json!({ "change": { "remove": "ghcr.io" } });
+        SetRegistryLoginRequest => json!({
+            "change": { "remove": "ghcr.io" }, "not_on_ployz": false,
+        });
         RegistryLoginSet => json!({ "host": "ghcr.io", "changed": true });
         ListRegistryLoginsRequest => json!({});
         RegistryLogins => json!({ "hosts": ["docker.io", "ghcr.io"] });

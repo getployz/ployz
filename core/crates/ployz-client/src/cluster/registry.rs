@@ -25,7 +25,8 @@ pub fn host(registry: &str) -> Result<String, Failure> {
 }
 
 /// Seal `auth` for `host` to `seal_for`, the Cluster Sealing Key [`crate::sealing_pin`]
-/// checked, and save it.
+/// checked, and save it. `not_on_ployz` is the person's word that the registry and its
+/// sign-in run elsewhere.
 ///
 /// # Errors
 /// Returns the Server's refusal, which names each Server that must be upgraded first.
@@ -34,6 +35,7 @@ pub async fn save(
     seal_for: &SealingPublicKey,
     host: &str,
     auth: &RegistryAuth,
+    not_on_ployz: bool,
 ) -> Result<RegistryLoginSet, Failure> {
     let login = seal_login(seal_for, host, auth).map_err(|error| {
         Failure::caused(
@@ -42,7 +44,7 @@ pub async fn save(
             error,
         )
     })?;
-    change(client, RegistryLoginChange::Save(login)).await
+    change(client, RegistryLoginChange::Save(login), not_on_ployz).await
 }
 
 /// Stop using the login kept for `host`.
@@ -50,13 +52,23 @@ pub async fn save(
 /// # Errors
 /// Returns the Server's refusal.
 pub async fn remove(client: &Client, host: String) -> Result<RegistryLoginSet, Failure> {
-    change(client, RegistryLoginChange::Remove(host)).await
+    change(client, RegistryLoginChange::Remove(host), false).await
 }
 
-async fn change(client: &Client, change: RegistryLoginChange) -> Result<RegistryLoginSet, Failure> {
+async fn change(
+    client: &Client,
+    change: RegistryLoginChange,
+    not_on_ployz: bool,
+) -> Result<RegistryLoginSet, Failure> {
     require(client, SET_REGISTRY_LOGIN_CAPABILITY).await?;
     Ok(client
-        .call_shared::<op::SetRegistryLogin>(SetRegistryLoginRequest { change }, Call::once())
+        .call_shared::<op::SetRegistryLogin>(
+            SetRegistryLoginRequest {
+                change,
+                not_on_ployz,
+            },
+            Call::once(),
+        )
         .await
         .map_err(crate::connect::rpc_error)?)
 }

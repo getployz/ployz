@@ -421,6 +421,10 @@ pub struct ClusterDoorsDeclared {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SetRegistryLoginRequest {
     pub change: crate::RegistryLoginChange,
+    /// The person says that neither the registry nor the place it signs people in runs on
+    /// Ployz. Saving needs it unless [`crate::is_hosted_registry`] knows the registry.
+    #[serde(default)]
+    pub not_on_ployz: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

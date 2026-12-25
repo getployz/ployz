@@ -3139,7 +3139,6 @@ fn create_refusal(error: Error) -> Result<ContainerRefusal, Error> {
                 | LoginRefused::OtherHost { .. }
                 | LoginRefused::Insecure(_)
                 | LoginRefused::Ployz(_)
-                | LoginRefused::Hidden(_)
                 | LoginRefused::Mirrored,
             ),
         ) => ContainerRefusalReason::ImagePullFailed,

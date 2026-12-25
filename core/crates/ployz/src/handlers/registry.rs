@@ -8,7 +8,7 @@ use ployz_core::{RegistryAuth, RpcErrorCode, cluster_sealing_key};
 use serde_json::json;
 
 use super::{Error, leaf_matches, with_client};
-use crate::cli::{base, positional, switch, value};
+use crate::cli::{Rerun, base, positional, switch, value};
 use crate::cluster::registry;
 use crate::ui::{self, Table};
 
@@ -32,7 +32,8 @@ pub(crate) fn login_command(command: Command) -> Command {
     .after_help(concat!(
         "Examples:\n",
         "  ployz registry login ghcr.io --username octo\n",
-        "  ployz registry login ghcr.io --username octo --password-stdin < token.txt"
+        "  ployz registry login ghcr.io --username octo --password-stdin < token.txt\n",
+        "  ployz registry login registry.acme.com --username octo --not-on-ployz"
     ))
     .arg(positional("registry", true).help("The registry's host, such as ghcr.io or docker.io"))
     .arg(
@@ -43,6 +44,10 @@ pub(crate) fn login_command(command: Command) -> Command {
     .arg(
         switch("password-stdin", None)
             .help("Read the token or password from stdin instead of asking for it"),
+    )
+    .arg(
+        switch("not-on-ployz", None)
+            .help("Say that the registry and its sign-in don't run on Ployz"),
     )
 }
 
@@ -74,6 +79,11 @@ pub(crate) fn login(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
         .map(|name| name.trim().to_owned())
         .filter(|name| !name.is_empty())
         .ok_or_else(|| Error::usage("--username is empty."))?;
+    let mut not_on_ployz = leaf.get_flag("not-on-ployz");
+    if !not_on_ployz && !ployz_core::is_hosted_registry(&host) {
+        ask_where_it_runs(root, &host)?;
+        not_on_ployz = true;
+    }
     let password = if leaf.get_flag("password-stdin") {
         read_token(std::io::stdin())?
     } else {
@@ -90,7 +100,7 @@ pub(crate) fn login(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
             let machines = client.machines().await?;
             let claimed = cluster_sealing_key(machines.iter().map(|row| &row.machine));
             let seal_for = seal_to.key(client, claimed).await?;
-            let saved = registry::save(client, &seal_for, &host, &auth).await?;
+            let saved = registry::save(client, &seal_for, &host, &auth, not_on_ployz).await?;
             let sentence = format!(
                 "Saved the login for {}. Every Server pulls its images with it.",
                 saved.host
@@ -137,6 +147,27 @@ pub(crate) fn logout(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Err
 fn named_host(leaf: &ArgMatches) -> Result<String, Error> {
     let typed = (leaf.get_one::<String>("registry")).map_or("", String::as_str);
     registry::host(typed)
+}
+
+/// Go on once the person says that registry `host` runs outside Ployz.
+fn ask_where_it_runs(root: &ArgMatches, host: &str) -> Result<(), Error> {
+    ui::confirm(
+        &format!(
+            "Ployz Cloud could read a login for a registry that runs on Ployz.\n\
+             Do {host} and its sign-in both run somewhere else?"
+        ),
+        |why| {
+            Error::coded(
+                RpcErrorCode::ConfirmationRequired,
+                format!(
+                    "Ployz Cloud could read a login for a registry that runs on Ployz, and {why}. \
+                     If {host} and its sign-in both run somewhere else, add --not-on-ployz."
+                ),
+            )
+            .hint(Rerun::again(root).switch("not-on-ployz"))
+        },
+        "No login was saved.",
+    )
 }
 
 fn read_token(stdin: impl Read) -> Result<String, Error> {

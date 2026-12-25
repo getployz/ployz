@@ -415,6 +415,18 @@ pub enum Error {
     ServersNotHeard(Vec<MachineName>),
     #[error(transparent)]
     NotARegistry(#[from] ployz_core::NotARegistry),
+    /// Nobody said where a registry this release doesn't know runs.
+    #[error(
+        "Ployz Cloud could read a login for a registry that runs on Ployz. Say that {0} and its sign-in don't. Nothing was saved."
+    )]
+    RegistryNotVouched(String),
+    #[error("{0}. Nothing was saved.")]
+    LoginNotSaved(crate::docker_image::LoginRefused),
+    /// A spec that publishes the domain of a registry this Cluster keeps a login for.
+    #[error(
+        "This Cluster keeps a login for {0}, and a registry that runs on Ployz can't have one. Remove the login, then deploy again."
+    )]
+    DomainKeepsLogin(String),
     /// This Machine holds no Sealing Key, or one that isn't the Cluster's, so it can't
     /// hand one to a joiner. The join stays unused for a retry.
     #[error(

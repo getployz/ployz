@@ -1749,3 +1749,45 @@ async fn a_copy_no_version_made_replaces_a_version_but_not_the_edits_of_it() {
     let edited = Signed::sign(&edited, &ci()).unwrap();
     server.admit(&spec, &[edited, root]).await.unwrap();
 }
+
+/// Catches a registry moved onto Ployz while the Cluster keeps its login, which would then go
+/// wherever Ployz Cloud points that domain.
+#[tokio::test]
+async fn a_deploy_publishing_a_domain_a_login_is_kept_for_waits_for_its_removal() {
+    use crate::machine::waypost::setting::Value as Setting;
+    use ployz_core::RegistryLoginChange;
+
+    let fixture = fixture().await;
+    let write = async |change| {
+        let owner = &fixture.machine.owner;
+        owner
+            .mutate(move |store| store.write_setting(Setting::RegistryLogin(change)))
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let deploy = async |hostname: &str| {
+        let mut spec = opening_shared(&fixture);
+        spec["ports"] = json!([{"mode": "ingress", "hostname": hostname,
+            "load_balancer_port": 443, "container_port": 5000, "http_protocol": "https"}]);
+        let version = root(&fixture, &spec, Timestamp::now(), false);
+        let operator = fixture.machine.clone().at_operator_scope();
+        operator
+            .admit_spec(&want(&approved(&spec)), None, &[version], Admit::Record)
+            .await
+            .map(|admitted| admitted.is_some())
+    };
+    let login = ployz_core::SealedLogin {
+        host: "reg.acme.test:5000".to_owned(),
+        sealed: ployz_core::Ciphertext::from_bytes(vec![1; 48]),
+    };
+    assert!(write(RegistryLoginChange::Save(login.clone())).await);
+    let refused = deploy("reg.acme.test").await.unwrap_err();
+    assert!(
+        matches!(&refused, Error::DomainKeepsLogin(host) if *host == login.host),
+        "{refused:?}"
+    );
+    assert!(deploy("web.acme.test").await.unwrap());
+    assert!(write(RegistryLoginChange::Remove(login.host)).await);
+    assert!(deploy("reg.acme.test").await.unwrap());
+}

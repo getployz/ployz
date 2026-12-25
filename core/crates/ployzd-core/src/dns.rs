@@ -2,7 +2,6 @@
 //! admitted publication on the Machine gateway whether or not the daemon runs.
 
 mod forward;
-pub(crate) mod lookup;
 mod process;
 mod projection;
 mod publication;

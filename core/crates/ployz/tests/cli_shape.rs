@@ -1942,6 +1942,11 @@ fn registry_login_takes_its_token_only_from_stdin_or_a_prompt() {
     let (code, stderr) = run_human(&["registry", "login", "ghcr.io", "--username", "octo"]);
     assert_eq!(code, Some(4), "{stderr}");
     assert!(stderr.contains("--password-stdin"), "{stderr}");
+    // Nor anyone to say where a registry Ployz doesn't know runs.
+    let args = ["registry", "login", "ghcr.io.acme.test", "-u", "octo"];
+    let (code, stderr) = run_human(&args);
+    assert_eq!(code, Some(4), "{stderr}");
+    assert!(stderr.contains("--not-on-ployz"), "{stderr}");
     for args in [
         &["registry", "login", "ghcr.io", "octo", "ghp_pasted"][..],
         &["registry", "login", "acme-x7q2.ployz.app", "-u", "octo"],

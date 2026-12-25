@@ -25,11 +25,13 @@ ployz registry login [OPTIONS] --username <username> <registry>
 | `<registry>` | The registry's host, such as ghcr.io or docker.io. |
 | `-u, --username <username>` | Your username at the registry. |
 | `--password-stdin` | Read the token or password from stdin instead of asking for it. |
+| `--not-on-ployz` | Say that the registry and its sign-in don't run on Ployz. |
 
 ```text
 Examples:
   ployz registry login ghcr.io --username octo
   ployz registry login ghcr.io --username octo --password-stdin < token.txt
+  ployz registry login registry.acme.com --username octo --not-on-ployz
 ```
 
 See [deploy/docker-image.md](../../deploy/docker-image.md).

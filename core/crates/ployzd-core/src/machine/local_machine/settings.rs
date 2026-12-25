@@ -1,13 +1,16 @@
 //! Write a Cluster setting through the same admission turn as received ones.
 
+use std::time::Duration;
+
 use ployz_core::{
-    CertificateHost, ClusterName, IngressDoors, RegistryLoginChange,
+    CertificateHost, ClusterName, HOSTNAME_VERIFY_PATH, IngressDoors, MachineId, PortPublication,
+    RegistryLoginChange, SetRegistryLoginRequest,
     authority::{BucketApproval, bucket},
 };
 
 use super::{Error, LocalMachine, backup::BackupError};
 use crate::{
-    docker_image::Served,
+    docker_image::LoginRefused,
     machine::waypost::setting::{CertificateFingerprint, Value},
     owners::{MachineView, ViewedMachines},
 };
@@ -76,15 +79,26 @@ impl LocalMachine {
     /// Returns whether anything changed: a login nobody saved takes no room to remove.
     ///
     /// # Errors
-    /// Refuses a login no Server of this Cluster could use, and any login while a listed
-    /// Server can't read one: that Server would miss every later join and removal too.
-    pub async fn set_registry_login(&self, change: RegistryLoginChange) -> Result<bool, Error> {
+    /// Refuses a login no Server of this Cluster could use, one for a registry that may run
+    /// on Ployz, and any login while a listed Server can't read one: that Server would miss
+    /// every later join and removal too.
+    pub async fn set_registry_login(
+        &self,
+        request: SetRegistryLoginRequest,
+    ) -> Result<bool, Error> {
+        let SetRegistryLoginRequest {
+            change,
+            not_on_ployz,
+        } = request;
         let host = ployz_core::registry_host(change.host())?;
         if host != change.host() {
             return Err(ployz_core::NotARegistry::Unreadable(change.host().to_owned()).into());
         }
         match &change {
             RegistryLoginChange::Save(login) => {
+                if !not_on_ployz && !ployz_core::is_hosted_registry(&host) {
+                    return Err(Error::RegistryNotVouched(host));
+                }
                 let record = self.record();
                 let live = self.machines.as_ref().and_then(MachineView::current);
                 let view = ViewedMachines::reproject(&record, live.as_deref());
@@ -105,24 +119,24 @@ impl LocalMachine {
                 if !unheard.is_empty() {
                     return Err(Error::ServersNotHeard(unheard));
                 }
-                let served = live.as_ref().map_or_else(Served::default, |live| {
-                    let copies =
-                        (record.assignments().iter()).flat_map(|row| live.containers(row).0);
-                    let addresses = view.observations.iter().flat_map(|row| {
-                        let endpoints = row.advertised_endpoints.iter().map(|at| at.0.ip());
-                        row.public_ip.into_iter().chain(endpoints)
+                if !ployz_core::is_hosted_registry(&host) {
+                    let name = ployz_core::without_port(&host);
+                    let served = live.as_ref().is_some_and(|live| {
+                        (record.assignments().iter())
+                            .flat_map(|server| live.containers(server).0)
+                            .any(|copy| publishes(&copy.resolved_spec.ports, name))
                     });
-                    Served {
-                        domains: copies
-                            .flat_map(|copy| {
-                                ployz_core::explicit_ingress_hosts(&copy.resolved_spec.ports)
-                            })
-                            .map(ToString::to_string)
-                            .collect(),
-                        servers: addresses.collect(),
+                    if served || is_ployz_server(name).await {
+                        return Err(Error::LoginNotSaved(LoginRefused::Ployz(host)));
                     }
-                });
-                self.docker()?.require_usable_login(login, &served).await?;
+                }
+                (self.docker()?.require_usable_login(login).await).map_err(|error| {
+                    if let crate::docker::Error::RegistryLogin(refused) = error {
+                        Error::LoginNotSaved(refused)
+                    } else {
+                        error.into()
+                    }
+                })?;
             }
             RegistryLoginChange::Remove(host) => {
                 if !self.record().registries().contains_key(host.as_str()) {
@@ -131,6 +145,16 @@ impl LocalMachine {
             }
         }
         self.write_setting(Value::RegistryLogin(change)).await
+    }
+
+    /// Refuse `ports` that publish the domain of a registry this Cluster keeps a login for:
+    /// the login would then go wherever Ployz Cloud points that domain.
+    pub(super) fn refuse_kept_registry(&self, ports: &[PortPublication]) -> Result<(), Error> {
+        let mut kept = self.registry_logins().into_iter();
+        match kept.find(|host| publishes(ports, ployz_core::without_port(host))) {
+            Some(host) => Err(Error::DomainKeepsLogin(host)),
+            None => Ok(()),
+        }
     }
 
     /// The registries this Cluster keeps a login for now.
@@ -151,4 +175,28 @@ impl LocalMachine {
         self.write_setting(Value::Certificate { host, fingerprint })
             .await
     }
+}
+
+fn publishes(ports: &[PortPublication], name: &str) -> bool {
+    ployz_core::explicit_ingress_hosts(ports).any(|host| host.as_str() == name)
+}
+
+/// Whether a Ployz Server answers at `name`, however DNS leads there. It catches a person's
+/// mistake, so no answer counts as no.
+async fn is_ployz_server(name: &str) -> bool {
+    let Ok(client) = ployz_core::http_client_builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(3))
+        .build()
+    else {
+        return false;
+    };
+    let asked = async |scheme: &str| {
+        let asked = client.get(format!("{scheme}://{name}{HOSTNAME_VERIFY_PATH}"));
+        let mut answer = asked.send().await.ok()?.error_for_status().ok()?;
+        let body = answer.chunk().await.ok()??;
+        MachineId::parse(std::str::from_utf8(&body).ok()?.trim()).ok()
+    };
+    let (http, https) = tokio::join!(asked("http"), asked("https"));
+    http.or(https).is_some()
 }

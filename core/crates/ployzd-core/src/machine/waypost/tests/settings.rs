@@ -7,7 +7,7 @@ use crate::machine::{
 };
 use ployz_core::{
     CertificateHost, ClusterName, IngressDoors, MachineUpdate, PlatformPurpose,
-    RegistryLoginChange, SealedLogin,
+    RegistryLoginChange, SealedLogin, SetRegistryLoginRequest,
     authority::{BucketApproval, BucketRecord, Member, SignerKey, Timestamp},
 };
 
@@ -1097,12 +1097,21 @@ async fn a_registry_login_is_not_saved_until_every_server_can_read_it() {
     let Three { a, b, c, _dir } = Three::new().await;
     let [b_id, c_id] = [&b, &c].map(|site| site.local.record().id());
     let now = [ployz_core::SET_REGISTRY_LOGIN_CAPABILITY];
-    let save = async |view: ViewedMachines| {
+    let asked = |change, not_on_ployz| SetRegistryLoginRequest {
+        change,
+        not_on_ployz,
+    };
+    let save_for = async |view: ViewedMachines, host: &str| {
         let local = a.local.clone();
         let local = local.with_machine_view(Some(MachineView::fixed(view)));
-        let saved = local.set_registry_login(RegistryLoginChange::Save(ghcr(1)));
+        let login = SealedLogin {
+            host: host.to_owned(),
+            ..ghcr(1)
+        };
+        let saved = local.set_registry_login(asked(RegistryLoginChange::Save(login), false));
         saved.await.unwrap_err()
     };
+    let save = async |view| save_for(view, "ghcr.io").await;
     let view = || ViewedMachines::from_assignments(&a.local.record());
     let node = |n: u8| MachineName::parse(format!("node-{n}")).unwrap();
 
@@ -1119,10 +1128,18 @@ async fn a_registry_login_is_not_saved_until_every_server_can_read_it() {
     // Every Server reads it, so only what this one needs to check the login is missing.
     let refused = save(view().heard_from(b_id, &now).heard_from(c_id, &now)).await;
     assert!(matches!(refused, Refused::DockerUnavailable), "{refused:?}");
+    // Whoever asks, a registry this release doesn't know needs someone's word first.
+    for host in ["reg.acme.test", "ghcr.io.acme.test", "evilazurecr.io"] {
+        let refused = save_for(view(), host).await;
+        assert!(
+            matches!(&refused, Refused::RegistryNotVouched(named) if named == host),
+            "{refused:?}"
+        );
+    }
     assert!(changes(&a.local).is_empty());
 
     // Nothing to remove takes no room, and a host is kept only as images name it.
-    let remove = |host: &str| RegistryLoginChange::Remove(host.to_owned());
+    let remove = |host: &str| asked(RegistryLoginChange::Remove(host.to_owned()), false);
     assert!(!a.local.set_registry_login(remove("ghcr.io")).await.unwrap());
     for host in ["GHCR.io", "index.docker.io", "acme-x7q2.ployz.app"] {
         let refused = a.local.set_registry_login(remove(host)).await;
