@@ -2,7 +2,7 @@
 //! `ployz deploy`.
 
 use clap::{ArgMatches, Command};
-use ployz_client::lost::Lost;
+use ployz_client::lost::{Held, Lost};
 use ployz_core::{
     DockerVolumeName, Hint, ProvisionedVolumeMaximumBytes, RequestedServiceSpec, RpcError,
     ServiceName, VolumeBirth,
@@ -274,6 +274,13 @@ async fn let_go(authoring: &Authoring, lost: &Lost, out: Answer) -> Result<Done,
         "{} Removing it deletes the settings and secrets your other Servers keep of it, for good.",
         super::super::deploy::lost::only_ran(&[lost]).join(" ")
     ));
+    if let Some(Held::Data { volumes }) = &lost.held
+        && volumes.iter().any(|volume| !volume.starts_with('/'))
+    {
+        crate::ui::warn(format!(
+            "Any backups of its data stay, but no longer show they came from {service}."
+        ));
+    }
     crate::ui::confirm(
         &format!("Remove {service} from {namespace}?"),
         |unasked| {

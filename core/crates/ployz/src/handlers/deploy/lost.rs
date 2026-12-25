@@ -15,8 +15,9 @@ use crate::ui;
 
 /// The specs of the lost Services this deploy starts again: those a person at a terminal
 /// says yes to, and with `--plan` those it would ask about. The rest of the deploy goes on
-/// without the ones they turn down, and one `patch` removes isn't asked about. `--yes` doesn't stand in for the person: a Server that is
-/// only cut off from here still runs its Services, which would then run twice.
+/// without the ones they turn down, and one `patch` removes isn't asked about. `--yes` doesn't
+/// stand in for the person: a Server that is only cut off from here still runs its Services,
+/// which would then run twice.
 ///
 /// # Errors
 /// When a Service named on the command line can't start again, or nobody can say yes to it.
