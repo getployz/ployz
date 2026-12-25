@@ -257,7 +257,7 @@ async fn deploy_patch(
         &CancellationToken::new(),
         None,
         &super::FirstCopies::new(),
-        &BTreeSet::new(),
+        &super::Beside::default(),
     )
     .await
 }
@@ -706,7 +706,7 @@ async fn deploy_first_copy(fake: &mut Fake) -> Result<Option<super::Deployed>, P
         &CancellationToken::new(),
         None,
         &first,
-        &BTreeSet::new(),
+        &super::Beside::default(),
     )
     .await
 }

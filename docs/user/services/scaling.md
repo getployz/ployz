@@ -34,7 +34,9 @@ toward or away from servers isn't in this release.
 
 1. [Add a server](../servers/add-a-server.md#add-one-server-that-joins-right-away). It joins your other servers and takes web
    traffic, like the rest.
-2. Run `ployz deploy` to spread your replicas onto it. Replicas only move when you deploy.
+2. Run `ployz deploy`, even with nothing staged. Your global services start a replica on it, and
+   services with replicas to spare move some there. The rest keep running untouched. Replicas only
+   move when you deploy.
 
 A replica the deploy restarts, for a new image, starts wherever a new replica of that service
 would go, which may be another server. The deploy names each move, and the old replica stops once

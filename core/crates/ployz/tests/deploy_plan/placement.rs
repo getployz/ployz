@@ -244,6 +244,128 @@ fn a_tidied_service_loses_its_leftovers_and_gains_no_copy() {
     assert_eq!(planned(CopyRotation::Pending), []);
 }
 
+/// A Deploy that changes nothing still puts copies on a Server that joined, and leaves every
+/// Service that has its copies where they belong, or that isn't running well, as it is.
+#[test]
+fn an_unchanged_service_is_placed_again_only_when_a_server_should_take_a_copy() {
+    use ployz_core::patch::{Base, Patch, overlay};
+    let joined = || machine('3', "joined");
+    let off = MachineObservation::new(joined().machine, MembershipObservation::Down);
+    let mut takes_none = joined();
+    takes_none.machine.accepts_services = false;
+    let elsewhere = in_region(joined(), "syd");
+    let pinned = |mut spec: RequestedServiceSpec| {
+        spec.container.image = format!("ghcr.io/getployz/api@sha256:{}", "a".repeat(64));
+        spec
+    };
+    let global = pinned(requested(ServiceMode::Global));
+    let mut held = kept_in(global.clone(), "fsn");
+    held.name = ServiceName::parse("held").unwrap();
+    let three = pinned(replicated("web", 3));
+    let two = pinned(replicated("web", 2));
+    let bare = requested(ServiceMode::Global);
+    let healthy = ContainerRuntimeObservation::Running {
+        health: HealthObservation::Healthy,
+    };
+    let stopped = ContainerRuntimeObservation::Exited { code: 0 };
+    let crashing = ContainerRuntimeObservation::Restarting;
+    for (why, spec, on, runtime, third, starts, removes) in [
+        ("a Global", &global, "12", &healthy, joined(), "3", 0),
+        (
+            "a Global everywhere",
+            &global,
+            "123",
+            &healthy,
+            joined(),
+            "",
+            0,
+        ),
+        ("spare replicas", &three, "112", &healthy, joined(), "3", 1),
+        ("spread replicas", &three, "123", &healthy, joined(), "", 0),
+        ("fewer replicas", &two, "12", &healthy, joined(), "", 0),
+        ("a Server that is off", &global, "12", &healthy, off, "", 0),
+        (
+            "one taking no Services",
+            &global,
+            "12",
+            &healthy,
+            takes_none,
+            "",
+            0,
+        ),
+        (
+            "one placement leaves out",
+            &held,
+            "12",
+            &healthy,
+            elsewhere,
+            "",
+            0,
+        ),
+        (
+            "a stopped Service",
+            &global,
+            "12",
+            &stopped,
+            joined(),
+            "",
+            0,
+        ),
+        (
+            "a crashing Service",
+            &global,
+            "12",
+            &crashing,
+            joined(),
+            "",
+            0,
+        ),
+        ("an unpinned image", &bare, "12", &healthy, joined(), "", 0),
+    ] {
+        let copies: Vec<_> = (on.chars().zip('a'..))
+            .map(|(server, hex)| {
+                let mut copy = container(hex, server, spec, &service_id('a'));
+                copy.try_update(|parts| parts.runtime = runtime.clone())
+                    .unwrap();
+                copy
+            })
+            .collect();
+        let namespace = Namespace::parse("app").unwrap();
+        let base = Base::of(copies.iter().map(|copy| &copy.resolved_spec), true).observing(&copies);
+        let mut unchanged = overlay(&Patch::empty(namespace.clone()), &base);
+        unchanged.place(&base, &BTreeSet::from([service_id('a')]));
+        let intent = unchanged
+            .intent(&base, &BTreeSet::new(), namespace, PlanOptions::default())
+            .unwrap();
+        let snapshot = DeploySnapshot {
+            machines: vec![
+                in_region(machine('1', "first"), "fsn"),
+                in_region(machine('2', "second"), "fsn"),
+                third,
+            ],
+            containers: copies,
+            ..Default::default()
+        };
+        let steps = intent.map_or_else(Vec::new, |intent| {
+            operations(&preview_deploy(&intent, &snapshot).unwrap())
+        });
+        let started: Vec<_> = (steps.iter())
+            .filter(|step| matches!(step, DeployOperation::RunContainer { .. }))
+            .map(DeployOperation::machine_id)
+            .collect();
+        assert_eq!(
+            started,
+            starts.chars().map(machine_id).collect::<Vec<_>>(),
+            "{why}"
+        );
+        let removed = (steps.iter())
+            .filter(|step| matches!(step, DeployOperation::RemoveContainer { .. }))
+            .count();
+        assert_eq!(removed, removes, "{why}");
+        assert_eq!(steps.len(), started.len() + removed, "{why}: {steps:?}");
+    }
+}
+
 /// A copy on Server `1` of `spec`, which that Server reports was replaced by `by`.
 fn copy_of(
     hex: char,

@@ -38,8 +38,9 @@ refused or stops, its changes stay staged and the bottom bar says why.
 ### What a deploy ships
 
 A deploy ships what you staged. A service that runs an image by tag, like `nginx:1.29-alpine`,
-runs the image the tag points to now, by its digest. Everything else keeps running as it is. See
-[Use a private image](docker-image.md#use-a-private-image) for images that need a login.
+runs the image the tag points to now, by its digest. `ployz deploy` also
+[fills a server you added](../services/scaling.md#add-a-server). Nothing else changes. Some images
+[need a login](docker-image.md#use-a-private-image).
 
 ## When a deploy removes services
 

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use clap::ArgMatches;
 use ployz_client::deploy::lease::Held;
-use ployz_client::patch::{Deployed, Unread};
+use ployz_client::patch::{Beside, Deployed, Unread, misplaced};
 use ployz_core::authority::Signer;
 use ployz_core::authority::deploy::content_addressed;
 use ployz_core::patch::{Base, Change, Edit, Patch, ServiceChange, overlay};
@@ -116,9 +116,14 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
         let staged = takes(&asked, &held);
         let (patch, from_staging) = shipped(&authoring, &staged, &held, &asked).await?;
         let namespace = authoring.namespace.clone();
-        let tidied = tidied(&authoring, &asked);
-        let tidying: BTreeSet<ServiceId> = tidied.keys().copied().collect();
-        if patch.is_empty() && tidied.is_empty() {
+        let mut tidied = tidied(&authoring, &asked);
+        let placed = placed(&mut authoring, &asked, &patch, &tidied).await;
+        tidied.retain(|id, _| !placed.contains(id));
+        let beside = Beside {
+            tidied: tidied.keys().copied().collect(),
+            placed,
+        };
+        if patch.is_empty() && tidied.is_empty() && beside.placed.is_empty() {
             let said = match asked.tags_only {
                 true => format!("Every tag in {namespace} already runs its newest image."),
                 false => format!(
@@ -144,7 +149,7 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
         let removals = landed.removals;
         if asked.plan {
             let (landed, preview) =
-                ployz_client::patch::preview(&mut authoring.client, &patch, &tidying).await?;
+                ployz_client::patch::preview(&mut authoring.client, &patch, &beside).await?;
             let steps: Vec<String> = (preview.iter())
                 .flat_map(|preview| preview.operations.iter())
                 .map(line)
@@ -194,7 +199,7 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
             &cancellation,
             Some(sender),
             &no_first_copies,
-            &tidying,
+            &beside,
         );
         let telling = async {
             let mut told = BTreeSet::new();
@@ -254,6 +259,45 @@ fn tidied(authoring: &Authoring, asked: &Asked) -> BTreeMap<ServiceId, ServiceNa
         .filter(|(id, name, _)| replaced.contains(id) && asked.names(id, name))
         .map(|(id, name, _)| (id, name.clone()))
         .collect()
+}
+
+/// The Services this run may touch and `patch` leaves alone whose copies belong elsewhere now,
+/// as after a Server joined. One that can't be placed keeps its copies, and holds back neither
+/// the others nor what is staged.
+async fn placed(
+    authoring: &mut Authoring,
+    asked: &Asked,
+    patch: &Patch,
+    tidied: &BTreeMap<ServiceId, ServiceName>,
+) -> BTreeSet<ServiceId> {
+    if asked.tags_only {
+        return BTreeSet::new();
+    }
+    let among: BTreeMap<ServiceId, ServiceName> = (authoring.base().placeable())
+        .filter(|(id, name)| asked.names(id, name) && !patch.services().contains_key(id))
+        .map(|(id, name)| (id, name.clone()))
+        .collect();
+    if among.is_empty() {
+        return BTreeSet::new();
+    }
+    let tidied = tidied.keys().copied().collect();
+    let namespace = &authoring.namespace;
+    let client = &mut authoring.client;
+    let all = among.keys().copied().collect();
+    if let Ok(placed) = misplaced(client, namespace, all, &tidied).await {
+        return placed;
+    }
+    let mut placed = BTreeSet::new();
+    for (id, name) in among {
+        match misplaced(client, namespace, BTreeSet::from([id]), &tidied).await {
+            Ok(one) => placed.extend(one),
+            Err(error) => ui::warn_cause(
+                format!("{name} keeps the copies it has: a deploy can't place it now"),
+                &error,
+            ),
+        }
+    }
+    placed
 }
 
 /// The Services this run may touch that serve more than one version, as after a Deploy that

@@ -14,10 +14,11 @@ use ployz_core::authority::{
 use ployz_core::patch::{Base, Conflict, LastRan, Overlay, Patch, Target, overlay};
 use ployz_core::{
     AcquireDeployLeaseRequest, ContainerObservation, CopyRotation, DeployEvent, DeployIntent,
-    DeployLeaseAcquired, DeployLeaseId, DeployLeaseReleased, DeployLeaseRenewed, DeployOutcome,
-    DeploymentLogId, DockerVolumeName, EnvironmentValues, ExecutionError, Gen, LiveServices,
-    MachineId, MachineObservation, Namespace, Operator, PlanOptions, ResolvedServiceSpec, RpcError,
-    SealingPublicKey, ServiceContainer, ServiceId, ServiceMode, ServiceName,
+    DeployLeaseAcquired, DeployLeaseId, DeployLeaseReleased, DeployLeaseRenewed, DeployOperation,
+    DeployOutcome, DeploymentLogId, DockerVolumeName, EnvironmentValues, ExecutionError, Gen,
+    LiveServices, MachineId, MachineObservation, Namespace, Operator, PlanOptions,
+    ResolvedServiceSpec, RpcError, SealingPublicKey, ServiceContainer, ServiceId, ServiceMode,
+    ServiceName,
 };
 use serde::Serialize;
 use thiserror::Error;
@@ -113,6 +114,15 @@ impl crate::coded::Coded for PatchDeployError {
             | Self::Unsettled => None,
         }
     }
+}
+
+/// The Services a Deploy touches beside its Patch, which changes none of them.
+#[derive(Clone, Debug, Default)]
+pub struct Beside {
+    /// Those to remove the replaced copies of.
+    pub tidied: BTreeSet<ServiceId>,
+    /// Those to place again as they run, as [`misplaced`] finds them.
+    pub placed: BTreeSet<ServiceId>,
 }
 
 /// What a Patch's Deploy did.
@@ -624,8 +634,8 @@ fn planned(plan: DeployPlan, census: CensusTail) -> Planned<(DeployPlan, CensusT
     }
 }
 
-/// Deploy `patch`, signing each changed Service's version with `signer`, and remove the
-/// replaced copies of the Services in `tidied`. `None` when its plan changes nothing on any
+/// Deploy `patch` and what is `beside` it, signing a version of each Service it changes or
+/// places again with `signer`. `None` when its plan changes nothing on any
 /// Server, as when an earlier run of it already finished.
 ///
 /// # Errors
@@ -638,7 +648,7 @@ pub async fn deploy(
     cancellation: &CancellationToken,
     progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
     first_copies: &FirstCopies,
-    tidied: &BTreeSet<ServiceId>,
+    beside: &Beside,
 ) -> Result<Option<Deployed>, PatchDeployError> {
     let mut live = Live {
         client,
@@ -652,12 +662,12 @@ pub async fn deploy(
         cancellation,
         progress,
         first_copies,
-        tidied,
+        beside,
     )
     .await
 }
 
-/// What deploying `patch` and tidying `tidied` would do, without taking a lease or changing
+/// What deploying `patch` and what is `beside` it would do, without taking a lease or changing
 /// a Server: the overlay, and the plan's preview when it changes anything.
 ///
 /// # Errors
@@ -665,7 +675,7 @@ pub async fn deploy(
 pub async fn preview(
     client: &mut Client,
     patch: &Patch,
-    tidied: &BTreeSet<ServiceId>,
+    beside: &Beside,
 ) -> Result<(Overlay, Option<ployz_core::DeployPreview>), PatchDeployError> {
     let mut live = Live {
         client,
@@ -676,7 +686,7 @@ pub async fn preview(
         &mut live,
         patch,
         &FirstCopies::new(),
-        tidied,
+        beside,
         placement_seed(),
     )
     .await?;
@@ -684,6 +694,36 @@ pub async fn preview(
         Some((overlay, planned)) => (overlay, Some(planned.plan.0.preview().clone())),
         None => (Overlay::default(), None),
     })
+}
+
+/// The Services of `among` the planner would start, move or drop a copy of though nothing
+/// changes them, as after a Server joined. One in `tidied` counts only when it would do more
+/// than remove copies.
+///
+/// # Errors
+/// As [`preview`], also when just one of them can't be placed.
+pub async fn misplaced(
+    client: &mut Client,
+    namespace: &Namespace,
+    among: BTreeSet<ServiceId>,
+    tidied: &BTreeSet<ServiceId>,
+) -> Result<BTreeSet<ServiceId>, PatchDeployError> {
+    let beside = Beside {
+        placed: among,
+        ..Beside::default()
+    };
+    let (overlay, preview) = preview(client, &Patch::empty(namespace.clone()), &beside).await?;
+    let ids: BTreeMap<_, _> = (overlay.targets.iter())
+        .filter_map(|target| Some((&target.spec.name, target.service_id?)))
+        .collect();
+    Ok((preview.iter())
+        .flat_map(|preview| &preview.operations)
+        .filter_map(|row| Some((*ids.get(row.service_name.as_ref()?)?, &row.operation)))
+        .filter(|(id, operation)| {
+            !(tidied.contains(id) && matches!(operation, DeployOperation::RemoveContainer { .. }))
+        })
+        .map(|(id, _)| id)
+        .collect())
 }
 
 /// The Managed Volumes a Deploy may make the first copy of, by name on the Server, each on
@@ -697,7 +737,7 @@ pub(crate) async fn run<F: Fleet>(
     cancellation: &CancellationToken,
     progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
     first_copies: &FirstCopies,
-    tidied: &BTreeSet<ServiceId>,
+    beside: &Beside,
 ) -> Result<Option<Deployed>, PatchDeployError> {
     let namespace = patch.namespace();
     let cluster = fleet.cluster().await?;
@@ -713,7 +753,7 @@ pub(crate) async fn run<F: Fleet>(
     let mut replans = 0;
     let run_seed = placement_seed();
     let (overlay, planned) = loop {
-        let (overlay, mut planned) = match plan(fleet, patch, first_copies, tidied, run_seed).await
+        let (overlay, mut planned) = match plan(fleet, patch, first_copies, beside, run_seed).await
         {
             Ok(Some(planned)) => planned,
             Ok(None) => {
@@ -789,12 +829,12 @@ fn placement_seed() -> u64 {
 }
 
 /// Land `patch` on what the Servers run now, pin its tags, and plan its Deploy. `None`
-/// when the Patch names nothing to deploy and nothing is to be tidied.
+/// when the Patch names nothing to deploy and nothing is beside it.
 async fn plan<F: Fleet>(
     fleet: &mut F,
     patch: &Patch,
     first_copies: &FirstCopies,
-    tidied: &BTreeSet<ServiceId>,
+    beside: &Beside,
     placement_seed: u64,
 ) -> Result<Option<(Overlay, Planned<F::Plan>)>, PatchDeployError> {
     let namespace = patch.namespace();
@@ -806,6 +846,7 @@ async fn plan<F: Fleet>(
     if !overlay.conflicts.is_empty() {
         return Err(PatchDeployError::Conflicts(overlay.conflicts));
     }
+    overlay.place(&base, &beside.placed);
     // A built image has no tag to pin: only its digest ties the signature to content.
     if let Some(target) = (overlay.targets.iter()).find(|target| {
         let image = &target.spec.container.image;
@@ -833,7 +874,7 @@ async fn plan<F: Fleet>(
         placement_seed,
         ..PlanOptions::default()
     };
-    let intent = match overlay.intent(&base, tidied, namespace.clone(), options) {
+    let intent = match overlay.intent(&base, &beside.tidied, namespace.clone(), options) {
         Ok(Some(intent)) => intent.with_first_copies(first_copies.clone()),
         Ok(None) => return Ok(None),
         Err(conflicts) => return Err(PatchDeployError::Conflicts(conflicts.to_vec())),
