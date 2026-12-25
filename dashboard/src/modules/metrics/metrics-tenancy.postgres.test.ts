@@ -448,10 +448,12 @@ it.each([
   { name: "a query that answers neither 0 nor 1", conditions: ["SELECT 2"], error: "answered \"2\", not 0 or 1" },
   { name: "a query that answers nothing", conditions: ["SELECT 1 WHERE 0"], error: "answered \"\", not 0 or 1" },
   { name: "two queries", conditions: ["SELECT 1", "SELECT 0"], error: "2 `only when` lines" },
-])("stops the migration at a statement guarded by $name", async ({ conditions, error }) => {
+  { name: "no query", conditions: [""], error: "ClickHouse refused a statement" },
+  { name: "a wrong answer in a file with Windows line endings", conditions: ["SELECT 2"], newline: "\r\n", error: "answered \"2\", not 0 or 1" },
+])("stops the migration at a statement guarded by $name", async ({ conditions, newline = "\n", error }) => {
   const dir = await mkdtemp(join(tmpdir(), "observe-ddl-"));
   try {
-    await writeFile(join(dir, "0001.sql"), `${conditions.map((query) => `-- only when: ${query}\n`).join("")}SELECT 1\n;\n`);
+    await writeFile(join(dir, "0001.sql"), [...conditions.map((query) => `-- only when: ${query}`), "SELECT 1", ";", ""].join(newline));
     await expect(migrate({ OBSERVE_DDL_DIR: dir })).rejects.toThrow(error);
   } finally {
     await rm(dir, { recursive: true });
