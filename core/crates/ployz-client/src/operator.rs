@@ -615,7 +615,9 @@ pub struct LogScope {
 
 /// Open log streams for `args`; none means every Service in `namespace`, or in the
 /// whole Cluster without one. `deployment` keeps only the containers that
-/// Deployment created.
+/// Deployment created. The streams open together and are taken in the order asked,
+/// whichever answers first: that orders the names printed, and the failure told is the
+/// first in that order.
 pub async fn open_service_logs(
     client: &mut Client,
     scope: &LogScope,
@@ -632,7 +634,6 @@ pub async fn open_service_logs(
     for target in log_targets(&services, &scope.asked, args, namespace, deployment) {
         let (service, containers) = match target {
             Ok(target) => target,
-            // Told only if every stream named before it opens.
             Err(error) => {
                 refused = Some(error);
                 break;
@@ -657,8 +658,6 @@ pub async fn open_service_logs(
             asks.push((observation, identity, request));
         }
     }
-    // `buffered` yields in the order asked, whichever answers first, and that orders the
-    // printed names and picks the failure told.
     let mut opening = stream::iter(asks)
         .map(|(observation, identity, request)| async move {
             let target = MachineTarget::from(&observation.machine_id);
