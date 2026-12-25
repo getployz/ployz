@@ -66,12 +66,13 @@ ones too:
 1. In **Organization**, open **Registry logins** and click **Add login**.
 2. Enter the **Registry**, like `ghcr.io`, **Username** and **Token**, then click **Save**.
 
-Then deploy a private tag, like `ghcr.io/acme/web:1.4`. From the CLI, save it
-with `ployz registry login ghcr.io --username octo`.
+Then deploy a tag, like `ghcr.io/acme/web:1.4`. From the CLI,
+`ployz registry login ghcr.io --username octo` saves it; `ployz registry logout ghcr.io`
+removes it.
 
-The token is sealed on your computer, so Ployz Cloud can't read it. Add the registry again to
-replace it. **Remove** stops using it; running services stay up. Servers keep old logins, sealed,
-so revoke the token too, also after removing a server you don't trust.
+The token is sealed on your computer, so Ployz Cloud can't read it. Save it again to replace it.
+**Remove** stops using it; running services stay up. Servers keep old logins, sealed, so revoke
+the token too, also after removing a server you don't trust.
 
 - **A registry that runs on Ployz** can't have a login.
 - **Amazon ECR** isn't supported.

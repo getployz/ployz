@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useHydrated } from "@tanstack/react-router";
 import { PackageIcon } from "lucide-react";
 import { ConfirmDialog } from "#/components/confirm-dialog";
 import { SettingsEmpty, SettingsListItem } from "#/components/settings/settings-list";
@@ -11,14 +12,16 @@ import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import { AddLoginDialog } from "#/modules/registry-logins/add-login-dialog";
 import { registryLoginsQuery, useRemoveLogin } from "#/modules/registry-logins/registry-logins.queries";
 
+/** The list streams in after the page's HTML, so the first browser render has to match the server's, which had no list. */
 export function RegistryLoginsSettings({ organizationSlug }: { organizationSlug: string }) {
   const logins = useQuery(registryLoginsQuery(organizationSlug));
   const operate = useMemberGate(organizationSlug, "servers:operate").allowed;
   const remove = useRemoveLogin(organizationSlug);
   const [removing, setRemoving] = useState<string | null>(null);
-  const hosts = logins.data;
+  const hydrated = useHydrated();
+  const hosts = hydrated ? logins.data : undefined;
   return <SettingsSection id="registry-logins" title="Registry logins">
-    {hosts === undefined ? <SettingsEmpty title={logins.isError ? logins.error.message : "Loading…"} /> : null}
+    {hosts === undefined ? <SettingsEmpty title={hydrated && logins.isError ? logins.error.message : "Loading…"} /> : null}
     {hosts?.length === 0 && !operate ? <SettingsEmpty title="No logins yet" /> : null}
     {hosts?.map((host) => <SettingsListItem key={host} media={<PackageIcon />} label={<span className="font-mono">{host}</span>} commit="none"
       actions={operate ? <Button variant="outline" size="sm" aria-label={`Remove ${host}`} onClick={() => setRemoving(host)}>Remove</Button> : undefined} />)}

@@ -122,9 +122,10 @@ export const pinTags = Effect.fn("LiveCluster.pin")(function* (actor: Actor, inp
   yield* publicRegistries(input.tags);
   // The registry's own words stay in Cloud's log: they can carry what a private host answered.
   const pins = yield* Effect.forEach(input.tags, (tag) => pinImageDigests([tag]).pipe(
-    Effect.tapError((error) => Effect.logWarning("Pinning image digests failed.", error.cause)),
     Effect.catch((error) => rpcErrorCode(error) === "unauthenticated" ? pinPrivate(organization.id, tag)
-      : Effect.fail(new Conflict({ message: `Couldn't read ${tag}'s digest from ${registryHost(tag)}.`, userFacing: true }))),
+      : Effect.logWarning("Pinning image digests failed.", error.cause).pipe(
+        Effect.andThen(Effect.fail(new Conflict({ message: `Couldn't read ${tag}'s digest from ${registryHost(tag)}.`, userFacing: true }))),
+      )),
   ), { concurrency: "unbounded" });
   return pins.flat();
 });
