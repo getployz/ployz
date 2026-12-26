@@ -546,6 +546,7 @@ fn a_new_service_waits_only_for_a_silent_server_that_may_hold_its_name_or_domain
         key: ran.key(),
     };
     let record = vec![RowOp::Put(ran), unread];
+    let kept = std::cell::RefCell::new(None);
     let ships = |ops: Option<Vec<RowOp>>, namespace: &str, name: &str, host: Option<&str>| {
         let rows = ops.map(|ops| {
             let mut rows = ployz_core::RuntimeRows::new();
@@ -563,7 +564,7 @@ fn a_new_service_waits_only_for_a_silent_server_that_may_hold_its_name_or_domain
             }
             rows.view().clone()
         });
-        let live = super::Observed::of(
+        let mut live = super::Observed::of(
             Vec::new(),
             ployz_core::derive_live_services(ployz_core::PartialResult {
                 successes: Vec::new(),
@@ -572,6 +573,7 @@ fn a_new_service_waits_only_for_a_silent_server_that_may_hold_its_name_or_domain
             }),
             rows,
         );
+        live.kept.clone_from(&kept.borrow());
         let namespace = Namespace::parse(namespace).unwrap();
         let mut draft = copy.resolved_spec.to_requested();
         draft.name = ServiceName::parse(name).unwrap();
@@ -602,6 +604,30 @@ fn a_new_service_waits_only_for_a_silent_server_that_may_hold_its_name_or_domain
         "the entry restarted"
     );
     assert!(!ships(None, "app", "web", None), "the entry can't be read");
+
+    // The copies kept of what it ran outlive the entry's restart.
+    let spec = ployz_core::PeerSpec {
+        machine_id: silent.id,
+        machine_name: silent.name.clone(),
+        namespace: Namespace::parse("app").unwrap(),
+        r#gen: Gen::FIRST,
+        stopped: false,
+        spec: copy.resolved_spec.clone(),
+        copied_at: ployz_core::authority::Timestamp::now(),
+    };
+    let keeping = |whole| {
+        let specs = vec![spec.clone()];
+        let answer = ployz_core::PeerSpecs { specs, whole };
+        *kept.borrow_mut() = Some(vec![answer].into());
+    };
+    keeping(vec![]);
+    assert!(!ships(Some(vec![]), "app", "web", None), "one is missing");
+    keeping(vec![silent.id]);
+    for restarted in [Some(vec![]), None] {
+        assert!(ships(restarted.clone(), "app", "web", None));
+        assert!(!ships(restarted.clone(), "app", "api", None));
+        assert!(!ships(restarted, "shop", "web", Some("shop.example.com")));
+    }
 }
 
 #[tokio::test]

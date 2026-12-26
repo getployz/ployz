@@ -31,6 +31,7 @@ pub mod global_slot;
 pub mod image;
 pub use image::{PinError, pin_image, pin_public};
 pub mod ingress;
+pub mod lost;
 pub mod namespace;
 pub mod namespace_clean;
 pub mod operator;

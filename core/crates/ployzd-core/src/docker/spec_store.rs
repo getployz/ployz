@@ -13,7 +13,7 @@ use hex::encode as hex_encode;
 use ployz_core::{
     Admission, BranchHead, ConfigMount, ConfigSpec, ContainerId, ContainerKind, ContainerRun,
     CopyRotation, DeployRecord, DeploymentLogId, DockerVolumeName, KeptServiceVersion, KeptVolume,
-    MachineId, Namespace, PeerSpec, QualifiedService, RecallVersionsRequest, ResolvedServiceSpec,
+    MachineId, Namespace, PeerSpecs, QualifiedService, RecallVersionsRequest, ResolvedServiceSpec,
     ServiceId, ServiceKey, ServingCopy, SlotKey, VersionMemory,
     authority::{RuleId, ServiceVersion, Signed, Timestamp, VersionId},
 };
@@ -1042,7 +1042,7 @@ impl MachineSpecStore {
     }
 
     /// The specs this Machine keeps for the other Servers.
-    pub async fn peer_specs(&self) -> Result<Vec<PeerSpec>, Error> {
+    pub async fn peer_specs(&self) -> Result<PeerSpecs, Error> {
         self.run(|connection| peer_specs::all(connection)).await
     }
 
@@ -1055,16 +1055,30 @@ impl MachineSpecStore {
             .await
     }
 
-    /// Drop the specs kept for `machine`'s Services in `gone` and keep `copied`, together.
+    /// Whether every Service `machine` ran at its last change copied here is kept.
+    pub(crate) async fn peer_specs_whole(&self, machine: MachineId) -> Result<bool, Error> {
+        self.run(move |connection| peer_specs::is_whole(connection, machine))
+            .await
+    }
+
+    /// Drop the specs kept for `service`, whichever Server ran it.
+    pub async fn drop_peer_specs(&self, service: ServiceKey) -> Result<usize, Error> {
+        self.write(move |connection| peer_specs::drop_service(connection, &service))
+            .await
+    }
+
+    /// Drop the specs kept for `machine`'s Services in `gone` and keep `copied`, together, and
+    /// whether they are now `whole`.
     pub(crate) async fn update_peer_specs(
         &self,
         machine: MachineId,
         gone: Vec<ServiceKey>,
         copied: Vec<Copied>,
+        whole: bool,
     ) -> Result<(), Error> {
         self.write(move |connection| {
             let transaction = connection.transaction()?;
-            peer_specs::update(&transaction, machine, &gone, &copied)?;
+            peer_specs::update(&transaction, machine, &gone, &copied, whole)?;
             transaction.commit()?;
             Ok(())
         })

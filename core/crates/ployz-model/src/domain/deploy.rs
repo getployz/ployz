@@ -81,6 +81,11 @@ pub struct PlanOptions {
     #[serde(skip)]
     #[ts(skip)]
     pub tidied: BTreeSet<ServiceName>,
+    /// The ID of each Service that starts again after every Server that ran it stopped
+    /// answering. Never serialized.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub returning: std::collections::BTreeMap<ServiceName, ServiceId>,
     #[serde(skip)]
     #[ts(skip)]
     pub admitted_prune: AdmittedPrune,

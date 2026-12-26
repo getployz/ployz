@@ -22,14 +22,15 @@ use ployz_core::{
     ContainerLimitsUpdated, ContainerLocator, ContainerNow, ContainerObservation,
     ContainerPlacementUpdated, ContainerRefusal, ContainerRefusalReason,
     ContainerRuntimeObservation, ContainerWant, CopyRotation, DeployHistory, DockerVolumeName,
-    Drain, EnsuredContainer, ImageIngestOpened, ImageIngestReason, ImagePulled, ImagesRemoved,
-    KeptVolumeRemoval, KeptVolumeRemovalOutcome, KeptVolumes, KeptVolumesRemoved,
-    ListDeployHistoryRequest, ListKeptVolumesRequest, ListPeerSpecsRequest,
+    Drain, DropPeerSpecsRequest, EnsuredContainer, ImageIngestOpened, ImageIngestReason,
+    ImagePulled, ImagesRemoved, KeptVolumeRemoval, KeptVolumeRemovalOutcome, KeptVolumes,
+    KeptVolumesRemoved, ListDeployHistoryRequest, ListKeptVolumesRequest, ListPeerSpecsRequest,
     ListServiceVersionsRequest, LocalMachinePhase, MachineStorageObservation, Namespace,
-    NewContainer, PeerPullSent, PeerSpecs, PruneImagesRequest, PullImageFromMachineRequest,
-    PullImageRequest, QualifiedService, RecallVersionsRequest, RemoveKeptVolumesRequest,
-    ReservedKind, ResolvedServiceSpec, RotationTarget, RpcError, RunRotation, RunTarget,
-    ServiceVersions, StopOptions, VersionsRecalled, VolumeRemoved,
+    NewContainer, PeerPullSent, PeerSpecs, PeerSpecsDropped, PruneImagesRequest,
+    PullImageFromMachineRequest, PullImageRequest, QualifiedService, RecallVersionsRequest,
+    RemoveKeptVolumesRequest, ReservedKind, ResolvedServiceSpec, RotationTarget, RpcError,
+    RunRotation, RunTarget, ServiceKey, ServiceVersions, StopOptions, VersionsRecalled,
+    VolumeRemoved,
 };
 use ployz_core::{
     AnswerWhen, ContainerRun, DeploymentLogId, Gen, HealthFailure, HealthPoll, HealthVerdict,
@@ -1197,8 +1198,23 @@ impl LocalMachine {
     /// Returns when Docker is unavailable or the record can't be read.
     pub async fn list_peer_specs(&self, _: ListPeerSpecsRequest) -> Result<PeerSpecs, Error> {
         let specs = self.docker()?.specs();
-        Ok(PeerSpecs {
-            specs: (specs.peer_specs().await).map_err(crate::docker::Error::from)?,
+        Ok((specs.peer_specs().await).map_err(crate::docker::Error::from)?)
+    }
+
+    /// Drop the specs this Machine keeps for one Service of the other Servers.
+    ///
+    /// # Errors
+    ///
+    /// Returns when Docker is unavailable or the record can't be written.
+    pub async fn drop_peer_specs(
+        &self,
+        request: DropPeerSpecsRequest,
+    ) -> Result<PeerSpecsDropped, Error> {
+        let service = ServiceKey::new(request.namespace, request.service_id);
+        let dropped = (self.docker()?.specs().drop_peer_specs(service).await)
+            .map_err(crate::docker::Error::from)?;
+        Ok(PeerSpecsDropped {
+            dropped: u32::try_from(dropped).unwrap_or(u32::MAX),
         })
     }
 

@@ -32,6 +32,7 @@ use crate::deploy::lease::{Held, LeaseAsk, LeaseCalls, LeaseError, Leases};
 use crate::deploy::pipeline::{CensusTail, Rows, read_rows};
 use crate::deploy::{Approvals, Approved, DeployError, DeployPlan, RuleProofs, cleanup::fresh_run};
 use crate::image::{PinError, pin_image};
+use crate::lost::Copies;
 
 /// How long a Server keeps this run's lease without a renewal: past a re-plan's read of
 /// every Server and its registry lookups, which renew nothing.
@@ -147,13 +148,15 @@ impl crate::coded::Coded for PatchDeployError {
     }
 }
 
-/// The Services a Deploy touches beside its Patch, which changes none of them.
+/// The Services a Deploy touches beside its Patch, which changes none of the first two.
 #[derive(Clone, Debug, Default)]
 pub struct Beside {
     /// Those to remove the replaced copies of.
     pub tidied: BTreeSet<ServiceId>,
     /// Those to place again as they run, as [`misplaced`] finds them.
     pub placed: BTreeSet<ServiceId>,
+    /// Those to start again, each as it last ran. A person agreed to each one.
+    pub returning: Vec<ResolvedServiceSpec>,
 }
 
 /// Whether a plan places a Service with a copy that isn't well, which restarts its copies.
@@ -259,10 +262,13 @@ pub struct Observed {
     replaced: BTreeMap<Namespace, BTreeSet<ServiceId>>,
     /// The entry's rows, read only when a Server didn't answer.
     rows: Option<ployz_core::RuntimeView>,
+    /// The copies kept of each Server's specs, read only when `rows` can't tell what a Server
+    /// that didn't answer ran.
+    kept: Option<Copies>,
 }
 
 impl Observed {
-    fn of(
+    pub(crate) fn of(
         machines: Vec<MachineObservation>,
         live: LiveServices<RpcError>,
         rows: Option<ployz_core::RuntimeView>,
@@ -309,15 +315,49 @@ impl Observed {
             beside,
             replaced,
             rows,
+            kept: None,
         }
     }
 
-    /// What the Servers that didn't answer last ran, or `None` when the entry can't tell.
-    fn last_ran(&self, namespace: &Namespace) -> Option<LastRan> {
-        let silent = (self.failures.iter().map(|failure| failure.machine_id))
+    /// The Servers that didn't answer.
+    pub(crate) fn silent(&self) -> BTreeSet<MachineId> {
+        (self.failures.iter().map(|failure| failure.machine_id))
             .chain(self.omitted.iter().copied())
-            .collect();
-        LastRan::read(self.rows.as_ref()?, &silent, namespace)
+            .collect()
+    }
+
+    /// Those of them whose last Services the entry's rows don't tell, as after it restarted.
+    fn unvouched(&self) -> BTreeSet<MachineId> {
+        let mut silent = self.silent();
+        if let Some(rows) = &self.rows {
+            let vouched = rows.vouched();
+            silent.retain(|machine| !vouched.contains(machine));
+        }
+        silent
+    }
+
+    /// What the Servers that didn't answer last ran, or `None` when no Server that did can
+    /// tell.
+    fn last_ran(&self, namespace: &Namespace) -> Option<LastRan> {
+        let unvouched = self.unvouched();
+        let kept = match unvouched.is_empty() {
+            true => Vec::new(),
+            false => self.kept.as_ref()?.of(&unvouched)?,
+        };
+        let vouched = &self.silent() - &unvouched;
+        let seen = match &self.rows {
+            Some(rows) => LastRan::read(rows, &vouched, namespace)?,
+            None => LastRan::default(),
+        };
+        Some(seen.and_kept(namespace, kept))
+    }
+
+    /// Whether a Server that answered has a copy of Service `id`, a stopped one too, or runs
+    /// another as `name`.
+    pub(crate) fn holds(&self, namespace: &Namespace, id: ServiceId, name: &ServiceName) -> bool {
+        (self.copies.get(namespace).into_iter().flatten())
+            .map(|copy| &copy.resolved_spec)
+            .any(|spec| spec.service_id == id || spec.name == *name)
     }
 
     /// The Services of `namespace` that still run a replaced copy beside the newest version.
@@ -374,9 +414,17 @@ impl Observed {
 /// # Errors
 /// Returns when the Servers can't be listed.
 pub async fn read_live(client: &mut Client) -> Result<Observed, RpcError> {
+    read_live_within(client, crate::connect::target_read_timeout()).await
+}
+
+/// [`read_live`], waiting `budget` on each Server.
+///
+/// # Errors
+/// As [`read_live`].
+pub async fn read_live_within(client: &mut Client, budget: Duration) -> Result<Observed, RpcError> {
     let machines = client.machines().await.map_err(crate::connect::rpc_error)?;
     let live = client
-        .live_services_from(&machines, EnvironmentValues::Included)
+        .live_services_until(&machines, EnvironmentValues::Included, budget, |_| false)
         .await
         .map_err(crate::connect::rpc_error)?;
     let complete = live.containers.failures.is_empty() && live.containers.omissions.is_empty();
@@ -387,7 +435,11 @@ pub async fn read_live(client: &mut Client) -> Result<Observed, RpcError> {
             Rows::Unsupported | Rows::Unread(_) => None,
         },
     };
-    Ok(Observed::of(machines, live, rows))
+    let mut observed = Observed::of(machines, live, rows);
+    if !observed.unvouched().is_empty() {
+        observed.kept = Some(Copies::read(client, &observed).await);
+    }
+    Ok(observed)
 }
 
 /// The part of `staged` the Servers already run, whoever deployed it: what its staging can
@@ -1130,7 +1182,8 @@ async fn plan<F: Fleet>(
     let base = fleet
         .read(namespace)
         .await
-        .map_err(PatchDeployError::Read)?;
+        .map_err(PatchDeployError::Read)?
+        .returning(&beside.returning);
     let mut overlay = overlay(patch, &base);
     if !overlay.conflicts.is_empty() {
         return Err(PatchDeployError::Conflicts(overlay.conflicts));

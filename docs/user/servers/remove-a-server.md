@@ -85,9 +85,8 @@ When the server still shows as up but doesn't answer, forget it from the CLI:
 ployz server forget web-2
 ```
 
-It names each volume whose only copy is on the server, then asks. Since a forgotten server may still
-run its replicas, it says no copies were seen on your other servers rather than that a service runs
-none.
+It names each volume whose only copy is on the server, or, when the server doesn't answer, the
+services only it ran. Then it asks.
 
 When it's your only server, **Forget server** forgets it as in
 [Forget servers you deleted](#forget-servers-you-deleted). When none of several servers answers,

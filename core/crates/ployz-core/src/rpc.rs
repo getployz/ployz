@@ -574,6 +574,7 @@ define_responses! {
     VersionsApplied(VersionsApplied) => "versions_applied";
     DeployHistory(DeployHistory) => "deploy_history";
     PeerSpecs(PeerSpecs) => "peer_specs";
+    PeerSpecsDropped(PeerSpecsDropped) => "peer_specs_dropped";
     HeldRules(HeldRules) => "held_rules";
     RuleHeld(RuleHeld) => "rule_held";
     RuleCopyFound(RuleCopyFound) => "rule_copy_found";

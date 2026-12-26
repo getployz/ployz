@@ -14,6 +14,7 @@ use crate::cloud::account::Credential;
 use crate::cloud::login::{Account, CredentialStore, LoginError, Organization};
 use crate::scope::Scope;
 use crate::ui::{Fields, Next};
+use ployz_client::lost::{Found, Held, Lost, Unsure};
 
 pub(super) fn command(command: Command) -> Command {
     scoped(crate::cli::base(
@@ -106,6 +107,11 @@ struct Status {
     sealing_key: Option<KeyHolders>,
     /// Each Server whose Trash holds data only a person deletes.
     trash: Vec<WaitingTrash>,
+    /// The Services only a Server that is gone ran, but for those a person had stopped and
+    /// previews, or `None` when that can't be told from here.
+    lost: Option<Vec<Lost>>,
+    /// The Servers that may be up though they didn't say what they run.
+    unsure: Vec<Unsure>,
     scope: Scope,
     /// The Environment, what is staged in it, its Deployments and what needs attention
     /// there came from the Config Store: null and empty until the Servers keep them.
@@ -124,13 +130,16 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
     let this_machine = this_machine(runtime.block_on(local_machine()).as_ref());
     let identity = runtime.block_on(identity(&config))?;
     let hint = identity.is_none().then(|| "ployz login".to_owned());
-    let (holders, trash) = runtime.block_on(cluster(matches, identity.is_some()));
+    let (holders, trash, Found { lost, unsure }) =
+        runtime.block_on(cluster(matches, identity.is_some()));
     let sealing_key = holders.map(KeyHolders::from);
     let status = Status {
         this_machine,
         identity,
         sealing_key,
         trash,
+        lost,
+        unsure,
         scope: scope(matches)?,
         environment: None,
         staged: None,
@@ -152,23 +161,38 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
 
 const CLUSTER_WITHIN: Duration = Duration::from_secs(10);
 
-/// Who holds the Sealing Key, or `None` when no Cluster answers in time, and what waits in
-/// the Trash of each Server that answers.
+/// Who holds the Sealing Key, or `None` when no Cluster answers in time, what waits in the
+/// Trash of each Server that answers, and what none of them runs any longer.
 async fn cluster(
     matches: &ArgMatches,
     signed_in: bool,
-) -> (Option<crate::recovery_copy::Holders>, Vec<WaitingTrash>) {
+) -> (
+    Option<crate::recovery_copy::Holders>,
+    Vec<WaitingTrash>,
+    Found,
+) {
     let connect = super::route::connect_or_none(matches, None);
     let Ok(Ok(Some(mut client))) = tokio::time::timeout(CLUSTER_WITHIN, connect).await else {
-        return (None, Vec::new());
+        return (None, Vec::new(), Found::default());
     };
     let mut asked = client.clone();
+    let mut reading = client.clone();
+    let lost = tokio::time::timeout(CLUSTER_WITHIN, async {
+        let within = crate::connect::observe_read_timeout();
+        let live = (ployz_client::patch::read_live_within(&mut reading, within).await).ok()?;
+        let mut found = ployz_client::lost::read(&reading, &live).await;
+        if let Some(lost) = &mut found.lost {
+            lost.retain(|lost| !matches!(lost.held, Some(Held::Stopped | Held::Preview)));
+        }
+        Some(found)
+    });
     let holders = tokio::time::timeout(
         CLUSTER_WITHIN,
         crate::recovery_copy::read_holders(&mut client),
     );
-    let (holders, trash) = tokio::join!(holders, waiting_trash(&mut asked, signed_in));
-    (holders.ok().and_then(Result::ok), trash)
+    let (holders, trash, lost) = tokio::join!(holders, waiting_trash(&mut asked, signed_in), lost);
+    let lost = lost.ok().flatten().unwrap_or_default();
+    (holders.ok().and_then(Result::ok), trash, lost)
 }
 
 async fn waiting_trash(client: &mut crate::connect::Client, signed_in: bool) -> Vec<WaitingTrash> {
@@ -293,6 +317,27 @@ fn status_record(status: &Status) -> Fields {
             ),
         );
     }
+    let mut places = std::collections::BTreeMap::<_, Vec<&Lost>>::new();
+    for lost in status.lost.iter().flatten() {
+        (places.entry((&lost.namespace, &lost.server)))
+            .or_default()
+            .push(lost);
+    }
+    for ((namespace, _), lost) in places {
+        if let [first, ..] = lost[..] {
+            record.push(
+                format!("not running in {namespace}"),
+                format!(
+                    "{} Next: {}",
+                    super::deploy::lost::only_ran(&lost).join(" "),
+                    super::deploy::lost::deploy_command(first)
+                ),
+            );
+        }
+    }
+    for line in super::deploy::lost::cant_tell(&status.unsure) {
+        record.push("servers", line);
+    }
     let Some(identity) = &status.identity else {
         record.push("signed in as", "no one");
         return record;
@@ -352,6 +397,8 @@ mod tests {
             identity: None,
             sealing_key: None,
             trash: Vec::new(),
+            lost: None,
+            unsure: Vec::new(),
             scope: Scope::default(),
             environment: None,
             staged: None,

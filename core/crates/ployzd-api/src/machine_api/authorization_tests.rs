@@ -640,6 +640,9 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
         (ployz_core::BREAK_DEPLOY_LEASE_CAPABILITY, _) => {
             unary::<op::BreakDeployLease>(json!({"environment": "web"}))
         }
+        (ployz_core::DROP_PEER_SPECS_CAPABILITY, _) => {
+            unary::<op::DropPeerSpecs>(json!({"namespace": "web", "service_id": "0".repeat(32)}))
+        }
         (ployz_core::ENSURE_IMAGE_INGEST_CAPABILITY, _) => {
             unary::<op::EnsureImageIngest>(json!({}))
         }

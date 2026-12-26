@@ -84,27 +84,38 @@ still be sent to the offline server. Services that ran only there are down.
 If `ployz exec -T db -- true` cannot find a running container while a server is not answering,
 it names the missing servers and exits 3. The service may still run there, so an incomplete
 answer does not mean it is gone. `ployz ps` and `ployz logs` also name servers that did not answer.
-They and `ployz status` give each server 3 seconds to answer, so a server that just went down
-delays them about 3 seconds.
+They give each server 3 seconds to answer.
 
 To bring services back:
 
-1. Run `ployz deploy`, even with nothing staged, or `ployz deploy web worker` for only some
-   services. A service that still has a replica on another server gets its lost ones back there.
+1. Run `ployz deploy` in a terminal, even with nothing staged, or `ployz deploy web worker` for
+   some services. A service with a replica on another server gets its lost ones back there.
 
-   A service that ran only on the offline server, as one with a volume there does, doesn't start
-   elsewhere, and the deploy doesn't name it. Bring that server back, or
-   [add the service again](services.md) under another name and domain, with its variables. Under
-   its old name or domain, the deploy refuses until that server is back.
+   For services only the offline server ran, it shows their image, domains, variables and secret
+   names, and asks before starting them elsewhere. They keep their secrets and config files; other
+   files outside a volume stay on the old server. Changes from the last 20 seconds may be missing.
+   Your other servers need about 5 minutes to agree it's off. Until then, the deploy says so.
+   If it's still on, both copies run until it answers and you deploy again.
+
+   These don't start elsewhere:
+   - A service with a volume or a host folder: its data is on the offline server.
+   - A service whose built image was only there. Build it again.
+   - A service someone had stopped, until you name it: `ployz deploy worker`.
+   - A preview, until its pull request's next push.
+
+   With `--yes`, in CI, from a coding agent or the dashboard, a deploy leaves these services
+   out. To drop one, run `ployz service rm web`: it deletes its settings for good.
+
+   A new service starts on your other servers, unless the offline server last ran one with its
+   name or domain: then the deploy names the server and starts nothing until it's back.
 
    A server that stopped answering moments ago may not show **Offline** yet. The deploy skips it
    the same way: it names the server, starts nothing there, and exits 3. The new replicas start
    serving on your other servers, but the deploy finishes only once they mark that server
    offline. If that takes more than 5 minutes, the service fails and the deploy names the server.
    A service with a Docker volume isn't attempted when no answering server holds the volume,
-   because it may be on that server. From 0.3.10 the same holds for an online server whose volume
-   list doesn't arrive: only the services with a volume on it aren't attempted, where before the
-   whole deploy failed. Any service fails before it changes anything when the deploy
+   because it may be on that server. The same holds for an online server whose volume
+   list doesn't arrive. Any service fails before it changes anything when the deploy
    can't read which replicas that server runs.
    If Ployz is stopped or frozen on a server that is still on, or
    [large packets to it are dropped](../troubleshooting/servers.md#large-packets-to-a-server-are-dropped),
@@ -116,14 +127,9 @@ To bring services back:
    within 10 seconds. One that answers in time, however slowly, is deployed as usual. A skipped
    server's replicas start on your other servers. Each service whose replicas moved says so on its
    row, as in `switched 1/1; web-3 skipped, copies started on web-1, any copy on web-3 still answers`,
-   and `--json` lists a `moved_off` warning naming the service, the skipped server and where its
-   replicas started. Before 0.4 the row read only `switched 1/1`. The next deploy that reaches
-   web-3 replaces the replica left there and takes the extra one off web-1, and that service's row
-   reads `switched 1/1, removed from 1 other server`. A service that
-   references another, such as a cache running on a different server, no longer fails with
-   `Dependency … failed its health gate`. Its proxy keeps sending requests to the replicas it
-   knew, so the ones the switch replaced keep running for it. Your other servers stop sending them
-   requests, except to one with no new replica beside it on its server. The deploy names each one
+   and `--json` lists a `moved_off` warning. The next deploy that reaches
+   web-3 replaces the replica left there and takes the extra one off web-1. If web-3's proxy
+   may still send requests to replaced replicas, they keep running for it. The deploy names each
    by the CONTAINER ID column of `docker ps` on that server, and exits 3, like
    `my-app--production/web copy 3f9c1e2a7b04 left running on web-1, no longer serving (proxy on web-3 did not confirm). The next deploy removes it.`
    Once web-3 answers, `ployz deploy` removes them, even with nothing new to ship.

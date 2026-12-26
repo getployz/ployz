@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use ployz_core::{MachineId, Namespace, PeerSpec, ServiceId, ServiceKey};
+use ployz_core::{MachineId, Namespace, PeerSpec, PeerSpecs, ServiceId, ServiceKey};
 use rusqlite::{Connection, Transaction, params};
 
 use super::spec_store::Error;
@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS peer_specs (
     kept       TEXT NOT NULL CHECK (json_valid(kept)),
     PRIMARY KEY (machine, namespace, service_id)
 );
+CREATE TABLE IF NOT EXISTS peer_specs_whole (machine TEXT PRIMARY KEY);
 ";
 
 /// A spec to keep, with a digest of the redacted copy `machine` announced it under.
@@ -51,12 +52,29 @@ pub(super) fn seen(
     Ok(held)
 }
 
+/// Whether every Service `machine` ran at its last change copied here is kept.
+pub(super) fn is_whole(connection: &Connection, machine: MachineId) -> Result<bool, Error> {
+    Ok(connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM peer_specs_whole WHERE machine = ?1)",
+        [machine.as_str()],
+        |row| row.get(0),
+    )?)
+}
+
 pub(super) fn update(
     transaction: &Transaction<'_>,
     machine: MachineId,
     gone: &[ServiceKey],
     copied: &[Copied],
+    whole: bool,
 ) -> Result<(), Error> {
+    transaction.execute(
+        match whole {
+            true => "INSERT OR IGNORE INTO peer_specs_whole (machine) VALUES (?1)",
+            false => "DELETE FROM peer_specs_whole WHERE machine = ?1",
+        },
+        [machine.as_str()],
+    )?;
     for service in gone {
         transaction.execute(
             "DELETE FROM peer_specs WHERE machine = ?1 AND namespace = ?2 AND service_id = ?3",
@@ -83,9 +101,27 @@ pub(super) fn update(
     Ok(())
 }
 
-pub(super) fn all(connection: &Connection) -> Result<Vec<PeerSpec>, Error> {
+/// Drop what is kept for `service`, whichever Server ran it. Returns how many specs that was.
+pub(super) fn drop_service(connection: &Connection, service: &ServiceKey) -> Result<usize, Error> {
+    Ok(connection.execute(
+        "DELETE FROM peer_specs WHERE namespace = ?1 AND service_id = ?2",
+        [service.namespace.as_str(), service.service_id.as_str()],
+    )?)
+}
+
+pub(super) fn all(connection: &Connection) -> Result<PeerSpecs, Error> {
     let mut statement = connection
         .prepare("SELECT kept FROM peer_specs ORDER BY machine, namespace, service_id")?;
     let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
-    rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+    let specs = rows
+        .map(|row| Ok(serde_json::from_str(&row?)?))
+        .collect::<Result<_, Error>>()?;
+    let mut statement =
+        connection.prepare("SELECT machine FROM peer_specs_whole ORDER BY machine")?;
+    let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+    let mut whole = Vec::new();
+    for row in rows {
+        whole.extend(MachineId::parse(row?).ok());
+    }
+    Ok(PeerSpecs { specs, whole })
 }

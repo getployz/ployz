@@ -202,6 +202,26 @@ fn replicated_plan_removes_containers_beyond_the_requested_count() {
     ));
 }
 
+/// A Service whose only Server is gone starts under the ID it had, so the copy there is its
+/// own once that Server is back.
+#[test]
+fn a_returning_service_starts_under_its_own_id() {
+    let requested = requested(ServiceMode::Global);
+    let snapshot = DeploySnapshot {
+        machines: vec![machine('1', "first")],
+        ..Default::default()
+    };
+    let options = PlanOptions {
+        returning: BTreeMap::from([(requested.name.clone(), service_id('a'))]),
+        ..PlanOptions::default()
+    };
+    let plan = plan_deploy([&requested], &snapshot, options).unwrap();
+    assert!(matches!(
+        operations(&plan).as_slice(),
+        [DeployOperation::RunContainer { spec, .. }] if spec.service_id == service_id('a')
+    ));
+}
+
 /// A Service only being tidied keeps its copies where they are, though a Server that came
 /// back would take one now, and removes nothing while too few serve.
 #[test]

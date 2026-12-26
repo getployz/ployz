@@ -2911,7 +2911,14 @@ fn plan_one_service<'snapshot>(
         .flatten()
         .filter(|service| service.identity.namespace == *namespace);
     let (service_id, current, hooks) = match existing {
-        None => (ServiceId::random(), &[][..], &[][..]),
+        None => {
+            let returning = options.returning.get(&requested.name).copied();
+            (
+                returning.unwrap_or_else(ServiceId::random),
+                &[][..],
+                &[][..],
+            )
+        }
         Some(service) => {
             if service.members().any(|container| {
                 !same_service_mode_kind(

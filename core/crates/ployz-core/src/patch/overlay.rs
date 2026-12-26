@@ -30,6 +30,8 @@ pub struct Base {
     complete: bool,
     /// What the ones that didn't answer last ran, when a Server that answered knows.
     last_ran: Option<LastRan>,
+    /// The Services to start again as they last ran, none of which `services` holds.
+    returning: BTreeMap<ServiceId, ResolvedServiceSpec>,
 }
 
 /// What the Servers that didn't answer ran when they last reported, by the rows a Server that
@@ -59,13 +61,29 @@ impl LastRan {
             .filter(|copy| silent.contains(&copy.machine_id))
             .filter(|copy| copy.kind == ContainerKind::ServiceContainer)
         {
-            let spec = &copy.resolved_spec;
-            if copy.namespace == *namespace {
-                last.names.insert(spec.name.clone());
-            }
-            (last.hostnames).extend(explicit_ingress_hosts(&spec.ports).cloned());
+            last.ran(copy.namespace == *namespace, &copy.resolved_spec);
         }
         Some(last)
+    }
+
+    /// `self`, with what the copies kept of a Server's `specs` say it ran.
+    #[must_use]
+    pub fn and_kept<'a>(
+        mut self,
+        namespace: &Namespace,
+        specs: impl IntoIterator<Item = (&'a Namespace, &'a ResolvedServiceSpec)>,
+    ) -> Self {
+        for (of, spec) in specs {
+            self.ran(of == namespace, spec);
+        }
+        self
+    }
+
+    fn ran(&mut self, here: bool, spec: &ResolvedServiceSpec) {
+        if here {
+            self.names.insert(spec.name.clone());
+        }
+        (self.hostnames).extend(explicit_ingress_hosts(&spec.ports).cloned());
     }
 
     fn holds(&self, draft: &RequestedServiceSpec) -> bool {
@@ -176,7 +194,22 @@ impl Base {
             beside: BTreeMap::new(),
             complete,
             last_ran: None,
+            returning: BTreeMap::new(),
         }
+    }
+
+    /// `self`, with Services no Server that answered runs, to start again under their own IDs.
+    /// One `self` runs by now, as after an earlier Deploy or once its Server is back, isn't.
+    #[must_use]
+    pub fn returning<'a>(
+        mut self,
+        specs: impl IntoIterator<Item = &'a ResolvedServiceSpec>,
+    ) -> Self {
+        self.returning = (specs.into_iter())
+            .filter(|spec| !self.services.contains_key(&spec.service_id))
+            .map(|spec| (spec.service_id, spec.clone()))
+            .collect();
+        self
     }
 
     /// `self`, with what the Servers that didn't answer last ran.
@@ -400,7 +433,18 @@ pub enum ConflictKind {
 #[must_use]
 pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
     let mut overlay = Overlay::default();
+    for (id, spec) in &base.returning {
+        let edits = match patch.services().get(id) {
+            Some(ServiceChange::Remove { .. }) => continue,
+            Some(ServiceChange::Edit { edits, .. }) => edits.as_slice(),
+            None => &[],
+        };
+        overlay.bring_back(*id, spec, edits, base);
+    }
     for (id, change) in patch.services() {
+        if base.returning.contains_key(id) && matches!(change, ServiceChange::Edit { .. }) {
+            continue;
+        }
         let Some(installed) = base.services.get(id) else {
             let kind = match (change, base.complete) {
                 (ServiceChange::Remove { .. }, true) => continue,
@@ -488,6 +532,13 @@ pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
             continue;
         }
         match base.named(&draft.name).as_slice() {
+            [] if (base.returning.values()).any(|spec| spec.name == draft.name) => {
+                overlay.conflicts.push(Conflict {
+                    service: draft.name.clone(),
+                    service_id: None,
+                    kind: ConflictKind::Taken,
+                });
+            }
             [] if base.may_clash(draft) => overlay.conflicts.push(Conflict {
                 service: draft.name.clone(),
                 service_id: None,
@@ -554,6 +605,39 @@ pub fn already_runs(patch: &Patch, base: &Base) -> Patch {
 }
 
 impl Overlay {
+    /// Start Service `id` again as `spec`, with the `edits` staged for it.
+    fn bring_back(
+        &mut self,
+        id: ServiceId,
+        spec: &ResolvedServiceSpec,
+        edits: &[Edit],
+        base: &Base,
+    ) {
+        let mut landing = spec.to_requested();
+        let landed = super::land_edits(edits, &mut landing);
+        let taken = (!base.named(&spec.name).is_empty()).then_some(ConflictKind::Taken);
+        let invalid = (landed.invalid_configs)
+            .map(|super::InvalidConfigs(why)| ConflictKind::InvalidConfigs { why });
+        let refused: Vec<_> = (landed.moved.into_iter())
+            .map(|field| ConflictKind::Moved { field })
+            .chain(invalid)
+            .chain(taken)
+            .map(|kind| Conflict {
+                service: spec.name.clone(),
+                service_id: Some(id),
+                kind,
+            })
+            .collect();
+        if refused.is_empty() {
+            self.targets.push(Target {
+                service_id: Some(id),
+                spec: landing,
+                settled: false,
+            });
+        }
+        self.conflicts.extend(refused);
+    }
+
     /// One target for a Service whose specs, each with the Patch landed, are `landed`, or
     /// a [`ConflictKind::Mixed`] when they still differ.
     fn settle(
@@ -681,6 +765,10 @@ impl Overlay {
         if named.is_empty() && tidied.is_empty() {
             return Ok(None);
         }
+        options.returning = (self.targets.iter())
+            .filter_map(|target| Some((target.spec.name.clone(), target.service_id?)))
+            .filter(|(_, id)| base.returning.contains_key(id))
+            .collect();
         options.tidied = tidied.iter().map(|name| (*name).clone()).collect();
         options.selected = (named.union(&tidied))
             .map(|name| ServiceAttempt {
