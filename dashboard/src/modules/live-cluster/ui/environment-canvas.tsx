@@ -6,6 +6,7 @@ import { BoxIcon, DatabaseIcon } from "lucide-react";
 import { useMemo } from "react";
 import { Badge } from "#/components/ui/badge";
 import { ENVIRONMENT_RESOURCE_ROUTE_TO, ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE_ROUTE_TO } from "#/lib/environment-routes";
+import { useStructurallyShared } from "#/lib/structural-sharing";
 import { cn } from "#/lib/utils";
 import { sourceLine } from "#/modules/drafts/staged-source";
 import { type CanvasService, copiesState, volumeName } from "../environment-model";
@@ -64,7 +65,7 @@ export function EnvironmentCanvas({ services, volumes, serverName }: {
   volumes: ReadonlyArray<DockerVolume>;
   serverName: (id: string) => string;
 }) {
-  const nodes = useMemo(() => {
+  const placedById = useMemo(() => {
     const placed: Array<ServiceNode | VolumeNode> = services.map((service, index) => ({
       id: service.key, type: "liveService", data: { service },
       position: { x: (index % PER_ROW) * COLUMN, y: Math.floor(index / PER_ROW) * ROW },
@@ -74,8 +75,11 @@ export function EnvironmentCanvas({ services, volumes, serverName }: {
       id: `${volume.id.machine_id}:${volume.id.name}`, type: "liveVolume", data: { volume, server: serverName(volume.id.machine_id) },
       position: { x: (index % PER_ROW) * COLUMN, y: below + Math.floor(index / PER_ROW) * (ROW / 2) },
     }));
-    return placed;
+    return Object.fromEntries(placed.map((node) => [node.id, node]));
   }, [services, volumes, serverName]);
+  /** By ID, so an unchanged card keeps its node and isn't drawn again when another one changes, comes or goes. */
+  const shared = useStructurallyShared(placedById);
+  const nodes = useMemo(() => Object.values(shared), [shared]);
   return (
     <div className="absolute inset-0">
       <ReactFlowProvider>
