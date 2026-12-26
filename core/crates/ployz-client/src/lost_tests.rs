@@ -362,6 +362,16 @@ async fn a_service_is_lost_only_when_every_server_that_ran_it_is_known_to_be_off
             },
         )
         .await;
+        let cut: &[char] = match case {
+            "the entry is cut off from all" | "two dead" => &['2', '3'],
+            "only this client is cut off from it"
+            | "all up, no Device key"
+            | "only the entry is cut off from it"
+            | "the entry's clock jumped, and it still hears the other" => &[],
+            _ => &['2'],
+        };
+        let cut = (all.iter().filter(|(server, ..)| cut.contains(server))).map(|(.., on)| on.id);
+        assert_eq!(cut_off(&client).await, cut.collect(), "{case}");
         let live = crate::patch::read_live(&mut client).await.unwrap();
         let found = read(&client, &live).await;
         let names = found.lost.map(|lost| {

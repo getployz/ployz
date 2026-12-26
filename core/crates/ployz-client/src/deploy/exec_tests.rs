@@ -313,6 +313,7 @@ struct Scripted {
     /// Suspect Machines, by name, which every listing leaves unanswered.
     suspect: BTreeMap<MachineId, &'static str>,
     route_reads: Mutex<BTreeMap<MachineId, usize>>,
+    off: BTreeSet<MachineId>,
     down: BTreeSet<MachineId>,
     /// The Machines a route read says hold up its observer's proxy.
     held_up_by: Vec<MachineId>,
@@ -417,6 +418,7 @@ impl Scripted {
             undialed: BTreeMap::new(),
             suspect: BTreeMap::new(),
             route_reads: Mutex::new(BTreeMap::new()),
+            off: BTreeSet::new(),
             down: BTreeSet::new(),
             held_up_by: Vec::new(),
             unhealthy_in: BTreeMap::new(),
@@ -1519,6 +1521,10 @@ impl CopyLifecycle for Scripted {
             unanswered,
             omitted: self.down.clone(),
         })
+    }
+
+    async fn servers_cut_off(&self) -> BTreeSet<MachineId> {
+        self.off.clone()
     }
 
     async fn replicated_containers(&self) -> Result<Vec<ContainerObservation>, RpcError> {

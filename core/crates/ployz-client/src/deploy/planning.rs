@@ -1212,7 +1212,7 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
             skips_proxy_wait,
             strays: planned.strays,
             left_volumes: (snapshot.containers.iter())
-                .filter(|copy| not_switched.holds(copy))
+                .filter(|copy| copy.namespace == *namespace && not_switched.holds(copy))
                 .filter_map(|old| {
                     let new = (snapshot.containers.iter())
                         .find(|copy| Some(copy.container_id) == old.replaced_by)?;

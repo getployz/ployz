@@ -3093,6 +3093,53 @@ async fn an_unconfirmed_stop_first_hold_brings_the_old_copy_back_in() {
     client.assert_done();
 }
 
+/// Nothing reaches the old copy through a Server that is off, so its proxy holds up no
+/// stop. One that may be up, or that answers again, still does.
+#[tokio::test(start_paused = true)]
+async fn only_the_proxy_of_a_server_that_is_off_is_left_out_of_a_stop_first_hold() {
+    for (case, ack, is_off, replaced) in [
+        ("off", Ack::Missing, true, true),
+        ("silent, maybe up", Ack::Missing, false, false),
+        (
+            "back and still routing the old copy",
+            Ack::Never,
+            true,
+            false,
+        ),
+    ] {
+        let (machine, other) = (machine('1'), machine('2'));
+        let (old, new) = (container('a'), container('b'));
+        let plan = vec![global_replacement(&machine, &old, UpdateOrder::StopFirst)];
+        let mut steps = vec![observed(Call::Inspect(machine, old), running())];
+        if replaced {
+            steps.extend([
+                ok(Call::Stop(machine, old)),
+                created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+                observed(Call::Inspect(machine, old), exited(0)),
+                ok(Call::Remove(machine, old)),
+            ]);
+        }
+        let client = Scripted {
+            acks: BTreeMap::from([(other, ack)]),
+            off: is_off.then_some(other).into_iter().collect(),
+            ..Scripted::new(steps)
+        }
+        .with_copy(&machine, &old, CopyRotation::In);
+
+        let (outcome, warnings) =
+            execute_reported(&plan, &[machine, other], &client, &CancellationToken::new()).await;
+
+        assert_eq!(
+            matches!(outcome, DeployOutcome::Success { .. }),
+            replaced,
+            "{case}: {outcome:?}, {warnings:?}"
+        );
+        let kept = (!replaced).then_some(CopyRotation::In);
+        assert_eq!(client.rotation(&old), kept, "{case}");
+        client.assert_done();
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_refused_restore_after_an_interrupted_hold_is_reported() {
     let machine = machine('1');
@@ -3505,6 +3552,19 @@ async fn a_deploy_that_undoes_a_volume_switch_names_the_volume_with_the_later_wr
         })
         .unwrap();
     }
+    // Another Project's Service of the same name was cut short too, on other Volumes.
+    let elsewhere = snapshot.containers.clone().into_iter().map(|mut copy| {
+        copy.try_update(|parts| {
+            let spec = serde_json::to_string(&parts.resolved_spec).unwrap();
+            let spec = spec.replace("data", "files");
+            parts.resolved_spec = serde_json::from_str(&spec).unwrap();
+            parts.namespace = Namespace::parse("other").unwrap();
+        })
+        .unwrap();
+        copy
+    });
+    let elsewhere: Vec<_> = elsewhere.collect();
+    snapshot.containers.extend(elsewhere);
     let plan = crate::deploy::plan_deploy(&new_image_intent(), &snapshot).unwrap();
 
     let outcome = super::super::execute_operation_sequence(

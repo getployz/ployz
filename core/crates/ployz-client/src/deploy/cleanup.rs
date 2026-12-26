@@ -314,6 +314,7 @@ pub async fn wait_listed_until<C: CopyLifecycle>(
         &copies.ids,
         |routed| routes_all(routed, &copies.ids),
         gaps,
+        &BTreeSet::new(),
         cancellation,
         deadline,
     )
@@ -335,6 +336,7 @@ pub async fn wait_none_listed<C: CopyLifecycle>(
         service,
         &copies.ids,
         |routed| routes_none(routed, &copies.ids),
+        &BTreeSet::new(),
         &BTreeSet::new(),
         cancellation,
         Instant::now() + ACK_WAIT,
@@ -358,10 +360,62 @@ pub async fn wait_unlisted<C: CopyLifecycle>(
         &copies,
         |routed| routes_none(routed, &copies),
         &BTreeSet::new(),
+        &BTreeSet::new(),
         cancellation,
         Instant::now() + ACK_WAIT,
     )
     .await
+}
+
+/// [`wait_unlisted`] that is done without the proxies of Servers that are off or cut off.
+/// `copy`'s own Server has no link to those, so no request reaches `copy` through them.
+/// One that answers again is waited on like any other.
+async fn wait_unlisted_or_cut_off<C: CopyLifecycle>(
+    client: &C,
+    copy: &Copy,
+    cancellation: &CancellationToken,
+) -> Result<Waited, RpcError> {
+    if !copy.publishes_hostname {
+        return Ok(Waited::Done);
+    }
+    let deadline = Instant::now() + ACK_WAIT;
+    let copies = BTreeSet::from([copy.container_id]);
+    let wait = |cut_off| {
+        let copies = &copies;
+        async move {
+            wait_routes(
+                client,
+                Observer::Machine(copy.machine_id),
+                &copy.service,
+                copies,
+                |routed| routes_none(routed, copies),
+                &BTreeSet::new(),
+                cut_off,
+                cancellation,
+                deadline,
+            )
+            .await
+        }
+    };
+    let none = BTreeSet::new();
+    let cut_off = {
+        let mut waited = std::pin::pin!(wait(&none));
+        let cut_off = async {
+            loop {
+                tokio::time::sleep(ROUTE_WITHIN).await;
+                let cut_off = client.servers_cut_off().await;
+                if !cut_off.is_empty() {
+                    break cut_off;
+                }
+            }
+        };
+        tokio::select! {
+            biased;
+            waited = &mut waited => return waited,
+            cut_off = cut_off => cut_off,
+        }
+    };
+    wait(&cut_off).await
 }
 
 #[expect(
@@ -375,6 +429,7 @@ async fn wait_routes<C: CopyLifecycle>(
     copies: &BTreeSet<ContainerId>,
     satisfied: impl Fn(&BTreeMap<ContainerId, Routed>) -> bool,
     gaps: &BTreeSet<MachineId>,
+    cut_off: &BTreeSet<MachineId>,
     cancellation: &CancellationToken,
     deadline: Instant,
 ) -> Result<Waited, RpcError> {
@@ -428,13 +483,10 @@ async fn wait_routes<C: CopyLifecycle>(
         // Some proxy took the change, so it replicated: the ones still silent past
         // their bound are stopped or wedged, not slow.
         let stragglers = !confirmed.is_empty() && progressed.elapsed() >= STRAGGLER_WAIT;
-        if read.complete
-            && (stragglers
-                || waiting
-                    .machines
-                    .iter()
-                    .all(|machine| gaps.contains(machine)))
-        {
+        if read.complete && waiting.only_silent() && all_in(&waiting.machines, cut_off) {
+            return Ok(Waited::Done);
+        }
+        if read.complete && (stragglers || all_in(&waiting.machines, gaps)) {
             // A gap Server is away even when its stale row arrived.
             let away = waiting.machines.clone();
             return Ok(Waited::Gapped(Unconfirmed {
@@ -454,6 +506,10 @@ async fn wait_routes<C: CopyLifecycle>(
             () = cancellation.cancelled() => return Ok(Waited::Cancelled),
         }
     }
+}
+
+fn all_in(machines: &[MachineId], set: &BTreeSet<MachineId>) -> bool {
+    machines.iter().all(|machine| set.contains(machine))
 }
 
 pub async fn wait_in_on<C: CopyLifecycle>(
@@ -649,7 +705,7 @@ pub async fn hold<C: CopyLifecycle>(
         }
         Err(error) => return Err(error),
     }
-    wait_unlisted(client, copy, cancellation)
+    wait_unlisted_or_cut_off(client, copy, cancellation)
         .await
         .map(Rotated::from)
 }
@@ -664,6 +720,8 @@ pub enum EmptyPolicy {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProxyWait {
     UntilUnlisted,
+    /// Without the proxies of Servers that are off or cut off.
+    UntilUnlistedOrCutOff,
     Skip,
 }
 
@@ -679,7 +737,7 @@ impl ProxyWait {
     #[must_use]
     pub const fn drain(self) -> Drain {
         match self {
-            Self::UntilUnlisted => Drain::DEFAULT,
+            Self::UntilUnlisted | Self::UntilUnlistedOrCutOff => Drain::DEFAULT,
             Self::Skip => Drain::FENCED,
         }
     }
@@ -942,7 +1000,14 @@ pub async fn retire<C: CopyLifecycle>(
             .await
             .map(Rotated::from);
     }
-    let unlisted = wait_unlisted(client, copy, cancellation).await?;
+    let unlisted = match proxy_wait {
+        ProxyWait::UntilUnlistedOrCutOff => {
+            wait_unlisted_or_cut_off(client, copy, cancellation).await?
+        }
+        ProxyWait::UntilUnlisted | ProxyWait::Skip => {
+            wait_unlisted(client, copy, cancellation).await?
+        }
+    };
     match Rotated::from(unlisted) {
         Rotated::Done => remove(client, copy, Drain::DEFAULT, anonymous_volumes)
             .await

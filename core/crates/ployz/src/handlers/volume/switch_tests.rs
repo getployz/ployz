@@ -1,5 +1,3 @@
-use ployz_core::ServiceOutcome;
-
 use super::*;
 
 /// `spec`, as only a Server that is gone ran it.
@@ -117,28 +115,42 @@ fn every_path_on_the_volume_moves_with_it_and_keeps_the_real_size_limit() {
 }
 
 #[test]
-fn a_copy_that_failed_its_health_check_leaves_what_it_wrote_where_the_answer_says() {
+fn a_switch_that_stopped_says_where_the_service_and_its_writes_are() {
     let db = db(&[("data", "/data")], None).unwrap();
-    let ended = |result| DeployOutcome::<()>::Success {
-        completed: Vec::new(),
-        services: vec![ServiceOutcome {
-            service: db.service.clone(),
-            result,
-        }],
-    };
-    assert!(went_back(&ended(ServiceResult::Old), &db.service));
-    assert!(!went_back(&ended(ServiceResult::Unconfirmed), &db.service));
-    let onto = DockerVolumeName::parse("data-2").unwrap();
-    for stopped in [false, true] {
-        let said = stopped_short(&[&db], &onto, stopped);
-        assert!(said.contains("to data-2 stays there"), "{said}");
-        assert_eq!(said.contains("didn't start"), !stopped, "{said}");
+    for (left, stopped, expected) in [
+        (
+            Some(Stand::Back),
+            true,
+            "Stopped. db went back to data. Anything written to data-2 stays there.",
+        ),
+        (
+            Some(Stand::Back),
+            false,
+            "The switch to data-2 didn't finish, and db went back to data. Anything written to data-2 stays there.",
+        ),
+        (
+            Some(Stand::Unreached),
+            true,
+            "Stopped. db started on data-2, but can't be reached yet.",
+        ),
+        (
+            Some(Stand::Switched),
+            false,
+            "db switched to data-2, but not every step finished.",
+        ),
+        (
+            Some(Stand::Down),
+            false,
+            "The switch to data-2 didn't finish, and no copy of db runs now.",
+        ),
+        (
+            Some(Stand::Unsettled),
+            false,
+            "The switch to data-2 didn't finish.",
+        ),
+        (None, true, "Stopped. The switch to data-2 didn't finish."),
+    ] {
+        let said = stopped_short(left, std::slice::from_ref(&db), "data-2", stopped);
+        assert_eq!(said, expected);
     }
-
-    let gone = Switching::lost(&lost(&[("data", "/data")], false), None).unwrap();
-    let said = stopped_short(&[&gone], &onto, false);
-    assert!(
-        !said.contains("went back"),
-        "nothing runs on the old Volume: {said}"
-    );
 }
