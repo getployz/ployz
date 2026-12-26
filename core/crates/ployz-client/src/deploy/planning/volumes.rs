@@ -300,7 +300,9 @@ impl<'snapshot> VolumePlan<'snapshot> {
                 }
                 unheard.get_or_insert(machine);
             }
-            if let Some(machine) = unheard {
+            if let Some(machine) = unheard
+                && !self.fills(volume)
+            {
                 return Err(self.holder_unknown(volume, machine));
             }
         } else if let Some(name) = managed_volume_name(volume) {
@@ -318,6 +320,13 @@ impl<'snapshot> VolumePlan<'snapshot> {
             }
         }
         Ok(VolumeLocality::Absent)
+    }
+
+    /// Whether this Deploy fills `volume` from a snapshot or a backup. Only the Server its
+    /// birth names can make it, so one that doesn't answer holds no copy of it.
+    fn fills(&self, volume: &ServiceVolume) -> bool {
+        (volume.source.birth()).is_some_and(|birth| birth.restored)
+            && managed_volume_name(volume).is_some_and(|name| self.first_copies.contains_key(name))
     }
 
     fn unread_storage(&self) -> Option<(ployz_core::MachineName, Unread)> {

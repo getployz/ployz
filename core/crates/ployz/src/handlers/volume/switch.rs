@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use clap::{Arg, ArgMatches, Command};
+use ployz_client::lost::Lost;
 use ployz_client::patch::{Beside, Deployed, FirstCopies, PatchDeployError};
 use ployz_core::patch::{Edit, MountedVolume, Patch};
 use ployz_core::{
@@ -47,12 +48,14 @@ pub(super) struct Switching {
     pub(super) on: Mounted,
     /// Whether it mounts other Volumes too, so a command names this one by path.
     several: bool,
+    /// What only a Server that is gone ran of it, when no other Server runs it.
+    pub(super) lost: Option<Lost>,
 }
 
 /// A Volume a Service mounts and every path it mounts it at.
 #[derive(Clone, Debug)]
-pub(super) struct Mounted {
-    pub(super) volume: MountedVolume,
+pub(in crate::handlers) struct Mounted {
+    pub(in crate::handlers) volume: MountedVolume,
     pub(super) at: Vec<ContainerPath>,
 }
 
@@ -93,10 +96,21 @@ impl Switching {
             service: service.clone(),
             on: on.clone(),
             several,
+            lost: None,
         })
     }
 
-    /// The Service `--service` names among those that run.
+    /// `lost`, on the Volume it mounted at `path`, or else on its only one.
+    pub(super) fn lost(lost: &Lost, path: Option<&ContainerPath>) -> Result<Self, Error> {
+        let at = (lost.service_id, &lost.service);
+        Ok(Self {
+            lost: Some(lost.clone()),
+            ..Self::at(at, &lost.spec.to_requested(), path)?
+        })
+    }
+
+    /// The Service `--service` names among those that run, and those only a Server that is gone
+    /// ran when `authoring` read them.
     pub(super) fn typed(authoring: &Authoring, typed: &str) -> Result<Self, Error> {
         let (service, path) = match typed.split_once(":/") {
             Some((service, path)) => (
@@ -105,6 +119,9 @@ impl Switching {
             ),
             None => (typed, None),
         };
+        if let Some(lost) = authoring.lost_named(service) {
+            return Self::lost(lost, path.as_ref());
+        }
         let nothing = Patch::empty(authoring.namespace.clone());
         match authoring.named(&authoring.base(), &nothing, service)? {
             Named::Running { id, name, specs } => match specs.first() {
@@ -146,7 +163,7 @@ fn here(root: &ArgMatches, words: &[&str]) -> Result<String, Error> {
 }
 
 /// Each Volume `spec` mounts that an edit can name, with its paths.
-pub(super) fn mounted(spec: &RequestedServiceSpec) -> Vec<Mounted> {
+pub(in crate::handlers) fn mounted(spec: &RequestedServiceSpec) -> Vec<Mounted> {
     let mut mounts: Vec<Mounted> = Vec::new();
     for mount in spec.volume_graph().mounts() {
         let Some(volume) = MountedVolume::at(spec, &mount.target) else {
@@ -365,9 +382,14 @@ pub(super) fn unfinished(
     let deployed = deployed.filter(|deployed| !run::finished_everywhere(deployed))?;
     let back = back(deployed, services);
     let error = Error::coded(RpcErrorCode::Internal, stopped_short(&back, to));
-    Some(match back.is_empty() {
-        true => error.hint(Rerun::again(root)).outcome(),
-        false => error.outcome(),
+    let again = Rerun::again(root);
+    Some(match &back[..] {
+        [] => error.hint(again).outcome(),
+        // The copy it left behind isn't on the Volume this line names, so it names the Service.
+        [first, ..] if first.lost.is_some() => {
+            error.hint(again.set("service", &first.flag())).outcome()
+        }
+        [..] => error.outcome(),
     })
 }
 
@@ -390,6 +412,12 @@ fn stopped_short(back: &[&Switching], to: &DockerVolumeName) -> String {
         return format!("The switch to {to} didn't finish.");
     };
     let names: Vec<_> = back.iter().map(|switching| &switching.service).collect();
+    if first.lost.is_some() {
+        return format!(
+            "{} didn't start on {to}. The backup is still there to try again.",
+            joined(&names)
+        );
+    }
     format!(
         "{} didn't start on {to} and went back to {}. Anything written to {to} stays there.",
         joined(&names),
@@ -399,4 +427,4 @@ fn stopped_short(back: &[&Switching], to: &DockerVolumeName) -> String {
 
 #[cfg(test)]
 #[path = "switch_tests.rs"]
-pub(super) mod tests;
+pub(in crate::handlers) mod tests;

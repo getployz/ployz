@@ -1,6 +1,6 @@
 use crate::cluster::ClientExt as _;
 use crate::volume::restore::copies;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use chrono::DateTime;
 use clap::{ArgAction, ArgMatches, Command};
@@ -18,8 +18,9 @@ use crate::cli::{Rerun, base, config_path, positional};
 use crate::cloud;
 use crate::cloud::account::Credential;
 use crate::cloud::login::CredentialStore;
-use crate::cluster::{Call, Deadline};
+use crate::cluster::{Call, Deadline, Peer, Routes};
 use crate::connect::{Client, TARGET_RPC_TIMEOUT};
+use crate::context::{Config, Connection};
 use crate::device::DeviceSigning;
 use crate::handlers::shared::disk::size;
 use crate::handlers::{Error, leaf_matches, runtime};
@@ -168,7 +169,10 @@ pub(in crate::handlers) fn restore(
         }
     });
     let (server, restored) = runtime()?.block_on(async {
-        let server = connect(root).await?;
+        let mut server = connect(root).await?;
+        if let Reach::Socket(client) = server.reach {
+            server.reach = Reach::Socket(reaching_all(root, client, server.id).await?);
+        }
         let restored = match replace {
             None => restore_on(root, &server, id, None).await?,
             Some(replace) => restore_replacing(root, &server, id, replace).await?,
@@ -745,6 +749,34 @@ async fn connect(root: &ArgMatches) -> Result<Server, Error> {
         id,
         name,
     })
+}
+
+/// `client`, which entered by Server `entry`, with a route to every other one it can reach,
+/// since each must say it holds no copy of what a restore puts back.
+async fn reaching_all(
+    root: &ArgMatches,
+    mut client: Client,
+    entry: MachineId,
+) -> Result<Client, Error> {
+    let matches = leaf_matches(root);
+    let config = config_path(matches)?;
+    let context = matches.get_one::<String>("context").map(String::as_str);
+    let own = client.connection().clone().with_machine_id(entry);
+    let mut routes = saved_routes(&config, context, own);
+    if let Some(device) = crate::device::key::load(&crate::device::key::path(&config))? {
+        routes = routes.from_directory(&Peer::listed(&client.machines().await?), device);
+    }
+    Ok(client.with_routes(routes))
+}
+
+/// `own`, the connection a person picked, and those the context they are in saves.
+fn saved_routes(config: &Path, context: Option<&str>, own: Connection) -> Routes {
+    let saved = Config::load(config).ok().and_then(|config| {
+        let context = config.contexts.get(config.context_name(context)?)?;
+        Some(context.connections.clone())
+    });
+    let every = std::iter::once(own).chain(saved.into_iter().flatten());
+    Routes::chosen(every.collect(), false)
 }
 
 async fn through_cloud(root: &ArgMatches, name: &str) -> Result<Server, Error> {

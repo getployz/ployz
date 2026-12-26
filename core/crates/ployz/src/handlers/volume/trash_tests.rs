@@ -3,7 +3,7 @@ use ployz_core::{
     RpcErrorCode, RuntimeChange, RuntimeRows, RuntimeView, SlotId, TrashId, VolumeCopy,
 };
 
-use super::{empty_request, empty_retry, named, proven};
+use super::{Config, Connection, Routes, empty_request, empty_retry, named, proven, saved_routes};
 use crate::global_fixtures::machine;
 use crate::volume::restore::{Seen, Unseen};
 
@@ -268,4 +268,33 @@ fn the_retry_of_a_refused_empty_through_cloud_names_its_server_and_entries() {
         crate::cli::leaf_matches(&retry).get_one::<String>("server"),
         Some(&"web-1".to_owned())
     );
+}
+
+/// Picking the Server whose Trash it is leaves the context's others to ask.
+#[test]
+fn a_restore_on_one_server_of_a_context_reaches_the_others() {
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join("config.yaml");
+    let ssh = |machine: char| format!("ssh://root@192.0.2.{}", machine.to_digit(16).unwrap());
+    let connection = |machine| {
+        let connection: Connection = ssh(machine).parse().unwrap();
+        connection.with_machine_id(id(machine))
+    };
+    let connections = vec![connection('a'), connection('b')];
+    let context = crate::context::Context { connections };
+    let contexts = [("prod".to_owned(), context)].into();
+    let saved = Config::new(&config, Some("prod".to_owned()), contexts);
+    saved.save().unwrap();
+
+    let routes = saved_routes(&config, None, connection('a'));
+    let named = |routes: &Routes| -> std::collections::BTreeSet<_> {
+        (routes.connections().iter())
+            .filter_map(|connection| connection.machine_id().copied())
+            .collect()
+    };
+    assert_eq!(named(&routes), [id('a'), id('b')].into());
+    assert!(!routes.single());
+
+    let unsaved = saved_routes(&home.path().join("none.yaml"), None, connection('a'));
+    assert_eq!(named(&unsaved), [id('a')].into());
 }

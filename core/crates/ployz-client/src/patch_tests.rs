@@ -14,7 +14,10 @@ use ployz_core::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{Approval, Fleet, PatchDeployError, Planned, current, fill_and_run, run};
+use super::{
+    Approval, Beside, FirstCopies, Fleet, PatchDeployError, Planned, Unwell, current, fill_and_run,
+    plan, run,
+};
 use crate::deploy::Approvals;
 use crate::deploy::lease::{Held, LeaseCalls};
 use crate::global_fixtures::{machine as fixture, requested, running_on, service_id};
@@ -41,6 +44,8 @@ struct Fake {
     copies: BTreeMap<MachineId, Vec<DockerVolumeName>>,
     /// What each read finds running, the last one again after it; the plain Service when empty.
     runs: Mutex<VecDeque<RequestedServiceSpec>>,
+    /// Only a Server that is gone ran it, so no read finds it.
+    lost: bool,
     ruled: BTreeSet<ServiceName>,
     moves: BTreeSet<ServiceName>,
     /// What the Server answers each ask to fill a Volume.
@@ -131,6 +136,9 @@ impl Fleet for Fake {
 
     async fn read(&mut self, _namespace: &Namespace) -> Result<Base, RpcError> {
         self.note("read".into());
+        if self.lost {
+            return Ok(Base::of(&[], true));
+        }
         let mut runs = self.runs.lock().unwrap();
         let spec = match runs.len() {
             0 => requested(ServiceMode::Global),
@@ -1250,7 +1258,8 @@ fn filled() -> Result<VolumeCopyView, RpcError> {
 
 async fn fill_and_switch(fake: &mut Fake) -> Result<Option<super::Deployed>, PatchDeployError> {
     let cancellation = CancellationToken::new();
-    fill_and_run(fake, &switch(), &signed_switch(), &cancellation, None).await
+    let beside = (&switch(), &Beside::default());
+    fill_and_run(fake, beside, &signed_switch(), &cancellation, None).await
 }
 
 fn on_old_volume(plans: usize) -> Fake {
@@ -1325,6 +1334,67 @@ async fn a_service_changed_after_the_signature_keeps_running_as_it_was_changed()
         assert_eq!(fake.count("confirm"), 0, "{why}");
         assert_eq!(fake.count("acquire"), fake.count("release"), "{why}");
     }
+}
+
+/// What a lost Server ran is in no read, so both what a person signs and what runs after the
+/// fill come from the kept spec: the same Service, on the new Volume.
+#[tokio::test]
+async fn a_service_only_a_lost_server_ran_lands_on_the_volume_its_backup_fills() {
+    let kept = on(&mounted("data", false), "db")
+        .to_resolved(service_id('a'), ResolvedUpdateConfig::default())
+        .unwrap();
+    let returning = Beside {
+        returning: vec![kept.clone()],
+        ..Beside::default()
+    };
+    let lost = || Fake {
+        lost: true,
+        ..on_old_volume(1)
+    };
+    let filling = FirstCopies::from([(mounted("data-2", true).name, machine('1'))]);
+    let beside = (&returning, Unwell::LeftOut);
+    let planned = plan(&mut lost(), &switch(), &filling, beside, 1).await;
+    let (landed, _) = planned.unwrap().unwrap();
+    let [target] = &landed.targets[..] else {
+        panic!("{landed:?}");
+    };
+    let mut expected = kept.to_requested();
+    let edit = Edit::Volume {
+        target: ployz_core::ContainerPath::parse("/data").unwrap(),
+        from: Box::new(mounted("data", false)),
+        to: Box::new(mounted("data-2", true)),
+    };
+    edit.land(&mut expected).unwrap();
+    assert_eq!(target.service_id, Some(kept.service_id));
+    assert_eq!(target.spec, expected);
+
+    let copy = serde_json::json!({
+        "cluster": SealingPublicKey::from_bytes([1; 32]),
+        "namespace": "shop--production",
+        "proposal": { "operation": "0f8fad5bd9cb469fa16570867728950e", "index": 0 },
+        "signer": SignerKey::Device(ployz_core::DeviceKey::from_bytes([7; 32])),
+        "machine": machine('1'),
+        "source": "shop--production_data",
+        "origin": VolumeOrigin::of(&mounted("data", false).birth).unwrap(),
+        "point": "42",
+        "taken_at": 900,
+        "into": "shop--production_data-2",
+        "birth": mounted("data-2", true).birth,
+    });
+    let step = serde_json::json!({ "body": copy.to_string(), "signatures": [] });
+    let unsigned = FillMount {
+        copy: serde_json::from_value(copy).unwrap(),
+        step: serde_json::from_value(step).unwrap(),
+        versions: Vec::new(),
+    };
+    let mut fake = lost();
+    let onto = (&switch(), &returning);
+    let refused = fill_and_run(&mut fake, onto, &unsigned, &CancellationToken::new(), None).await;
+    assert!(
+        matches!(&refused, Err(PatchDeployError::Changed { .. })),
+        "nobody signed for it: {refused:?}"
+    );
+    assert_eq!(fake.count("fill") + fake.count("acquire"), 0);
 }
 
 #[tokio::test]

@@ -3883,6 +3883,48 @@ fn the_approved_first_server_wins_over_free_space_and_a_conflicting_plan_waits()
     assert_eq!(blocked.len(), 1);
 }
 
+/// A Server that is off may hold any other first copy already. One a restore fills can only
+/// be on the Server its birth names, so the Service a lost Server ran comes back without it.
+#[test]
+fn only_a_volume_a_restore_fills_starts_while_a_server_is_down() {
+    let mut snapshot = copies_snapshot(&[], vec![]);
+    snapshot.storage_capacity.remove(&machine_id('2'));
+    for machine in &mut snapshot.machines {
+        (machine.machine.runtime.capabilities).insert(ployz_core::VOLUME_ORIGIN_CAPABILITY.into());
+        if machine.machine.id == machine_id('2') {
+            machine.membership = MembershipObservation::Down;
+        }
+    }
+    let planned = |restored: bool, filling: bool| {
+        let mut intent = automatic_provisioned_intent();
+        let service = intent.target.first_mut().expect("provisioned service");
+        service.mount_graph = service.mount_graph.with_births(|name| {
+            Some(ployz_core::VolumeBirth {
+                namespace: intent.namespace.clone(),
+                name: name.to_string(),
+                made_at: ployz_core::authority::Timestamp::from_millis(100).unwrap(),
+                nonce: ployz_core::BirthNonce::from_bytes([32; 16]),
+                adopts: None,
+                first_on: Some(machine_id('1')),
+                restored,
+            })
+        });
+        let filled = filling.then(|| (app_volume("data"), machine_id('1')));
+        first_copies_planned(
+            &intent.with_first_copies(filled.into_iter().collect()),
+            &snapshot,
+        )
+    };
+    let (creates, blocked) = planned(true, true);
+    assert_eq!(creates, [(machine_id('1'), Some(ployz_core::FirstCopy {}))]);
+    assert!(blocked.is_empty(), "{blocked:?}");
+    for (restored, filling) in [(false, true), (true, false), (false, false)] {
+        let (creates, blocked) = planned(restored, filling);
+        assert!(creates.is_empty(), "{restored} {filling}");
+        assert_eq!(blocked.len(), 1, "{restored} {filling}");
+    }
+}
+
 /// While no Server holds a copy, a Volume an earlier Deployment placed starts only on
 /// that Server, so a late step of that Deployment can't leave a second first copy. A
 /// Writer a Move put elsewhere is registered where it is.

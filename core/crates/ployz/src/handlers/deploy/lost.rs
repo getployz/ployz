@@ -5,8 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_client::lost::{Held, Lost, Seen, Unsure};
 use ployz_core::patch::confirm::{SignedLine, signed_lines};
-use ployz_core::patch::{Base, Patch, ServiceChange};
-use ployz_core::{Hint, Place, ResolvedServiceSpec, RpcError};
+use ployz_core::patch::{Base, MountedVolume, Patch, ServiceChange};
+use ployz_core::{
+    DockerVolumeName, Hint, Place, RequestedServiceSpec, ResolvedServiceSpec, RpcError, ServiceId,
+};
 
 use super::super::Error;
 use super::super::authoring::{Authoring, acting_as_agent, sealed_here};
@@ -43,7 +45,7 @@ pub(super) fn agreed(
     for lost in held {
         if named {
             return Err(Error::conflict(format!(
-                "{} Nothing was deployed.",
+                "Nothing was deployed. {}",
                 why_held(lost)
             )));
         }
@@ -76,7 +78,8 @@ pub(super) fn agreed(
                 return Ok(Vec::new());
             }
         }
-        review(authoring, &starting);
+        let specs = (starting.iter()).map(|lost| (lost.service_id, lost.spec.to_requested()));
+        review(authoring, specs);
         ui::warn(LEFT_THERE);
         if !starting.iter().all(|lost| lost.server_left) {
             ui::warn(
@@ -116,15 +119,18 @@ fn says(unasked: Option<ui::Unasked>, agent: bool, yes: bool, named: bool) -> Sa
     }
 }
 
-/// Print what the person's key signs to start `starting`: image, domains, variables, and
-/// each secret by name. That no listed Service has a secret's identity goes unsaid, since each
-/// one's own secrets come back with it.
-fn review(authoring: &Authoring, starting: &[&Lost]) {
+/// Print what the person's key signs to start `returning` lost Services: image, domains,
+/// variables, and each secret by name. That no listed Service has a secret's identity goes
+/// unsaid, since each one's own secrets come back with it.
+pub(in crate::handlers) fn review(
+    authoring: &Authoring,
+    returning: impl IntoIterator<Item = (ServiceId, RequestedServiceSpec)>,
+) {
     let mut patch = Patch::empty(authoring.namespace.clone());
     let mut ids = BTreeMap::new();
-    for lost in starting {
-        patch.put_new(lost.spec.to_requested());
-        ids.insert(lost.service.to_string(), lost.service_id);
+    for (id, spec) in returning {
+        ids.insert(spec.name.to_string(), id);
+        patch.put_new(spec);
     }
     let base: Base = authoring.base();
     let lines = signed_lines(&patch, &base, &sealed_here(&authoring.config))
@@ -145,13 +151,34 @@ pub(crate) fn only_ran(lost: &[&Lost]) -> Vec<String> {
     }
     (servers.into_iter())
         .map(|((left, server), services)| {
-            let gone = match left {
-                true => "which left the Cluster",
-                false => "which isn't answering",
-            };
-            format!("{} ran only on {server}, {gone}.", listed(&services))
+            format!(
+                "{} ran only on {server}, {}.",
+                listed(&services),
+                gone(left)
+            )
         })
         .collect()
+}
+
+/// How a Server whose Services are lost is gone.
+pub(in crate::handlers) fn gone(left: bool) -> &'static str {
+    match left {
+        true => "which left the Cluster",
+        false => "which isn't answering",
+    }
+}
+
+/// The Volume a restore brings `lost` back with, or `None` when it keeps data anywhere else.
+pub(in crate::handlers) fn restorable(lost: &Lost) -> Option<DockerVolumeName> {
+    let Some(Held::Data { volumes }) = &lost.held else {
+        return None;
+    };
+    let spec = lost.spec.to_requested();
+    let mounts = spec.volume_graph().mounts();
+    let volume = mounts
+        .iter()
+        .find_map(|mount| MountedVolume::at(&spec, &mount.target))?;
+    (volumes.len() == 1).then_some(volume.name)
 }
 
 /// A sentence for each Server of `unsure` that may be off, whose Services aren't listed.
@@ -180,8 +207,15 @@ pub(crate) fn why_held(lost: &Lost) -> String {
                 true => String::new(),
                 false => format!(" Bring {server} back to run it."),
             };
+            let restore = match restorable(lost) {
+                Some(volume) => format!(
+                    "To run it on another Server from a backup: {}. Your backups: ployz backup list",
+                    command(lost, &format!("ployz volume restore {volume} --from BACKUP"))
+                ),
+                None => "Any backups in your bucket are safe, but Ployz can only restore a Service to another Server when one Managed Volume holds all its data.".to_owned(),
+            };
             format!(
-                "{service} can't start on another Server: its data ({}) is on {server}.{back} Any backups in your bucket are safe. Restoring them to another Server comes in a later release.",
+                "{service} can't start on another Server without its data ({}), which is on {server}.{back} {restore}",
                 volumes.join(", ")
             )
         }
@@ -210,13 +244,18 @@ pub(crate) fn listed(lost: &[&Lost]) -> String {
 
 /// The deploy of the Environment `lost` was in.
 pub(crate) fn deploy_command(lost: &Lost) -> String {
+    command(lost, "ployz deploy")
+}
+
+/// `command` in the Environment `lost` was in.
+fn command(lost: &Lost, command: &str) -> String {
     match lost.namespace.place() {
         Place::Environment {
             project,
             environment,
             ..
-        } => format!("ployz deploy --project {project} --env {environment}"),
-        Place::Preview { .. } | Place::System | Place::Bare { .. } => "ployz deploy".to_owned(),
+        } => format!("{command} --project {project} --env {environment}"),
+        Place::Preview { .. } | Place::System | Place::Bare { .. } => command.to_owned(),
     }
 }
 

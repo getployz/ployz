@@ -1,4 +1,4 @@
-use super::super::switch::tests::birth;
+use super::super::switch::tests::{birth, lost as gone};
 use super::*;
 
 fn volume() -> VolumeName {
@@ -119,4 +119,45 @@ fn a_backup_of_another_volume_is_refused_and_the_right_one_keeps_its_size_limit(
         assert_eq!(point.size.get(), 20_000_000_000);
         assert!(point.backup.is_some());
     }
+}
+
+/// Each is refused before anything changes: a snapshot is on the Server that is gone, and one
+/// Volume from a backup would start a Service without the rest of its data.
+#[test]
+fn a_lost_service_comes_back_only_from_a_backup_of_all_its_data() {
+    let backup = "ab".repeat(32);
+    let one = gone(&[("data", "/data")], false);
+    assert!(returns(&one, &backup).is_ok());
+    let refused = |lost: &Lost, from: &str| returns(lost, from).unwrap_err().report().code;
+    assert_eq!(refused(&one, "manual-1"), RpcErrorCode::Conflict);
+    let two = gone(&[("data", "/data"), ("wal", "/wal")], false);
+    assert_eq!(refused(&two, &backup), RpcErrorCode::Conflict);
+}
+
+#[test]
+fn a_lost_service_starts_on_the_only_server_left_or_the_one_named() {
+    let [first, third] = ["machine-1", "machine-3"].map(|name| MachineName::parse(name).unwrap());
+    let one = [(&first, machine('1'))];
+    let two = [(&first, machine('1')), (&third, machine('3'))];
+    assert_eq!(chosen(&one, "db", None).unwrap(), machine('1'));
+    assert_eq!(chosen(&two, "db", Some("machine-3")).unwrap(), machine('3'));
+    for (answered, typed, code) in [
+        (&two[..], None, RpcErrorCode::from(ui::CHOICE_REQUIRED)),
+        (&two[..], Some("machine-2"), RpcErrorCode::NotFound),
+        (&[][..], None, RpcErrorCode::Unavailable),
+    ] {
+        let refused = chosen(answered, "db", typed).unwrap_err();
+        assert_eq!(refused.report().code, code, "{typed:?}");
+    }
+}
+
+/// No Server that answers holds the Volume, so the kept spec's birth is what tells its
+/// backups from another Volume's.
+#[test]
+fn a_lost_service_s_own_spec_says_which_backups_are_its() {
+    let lost = Switching::lost(&gone(&[("data", "/data")], false), None).unwrap();
+    assert_eq!(
+        origin(&volume(), &[lost], None),
+        Some(VolumeOrigin::of(&birth("data", 1)).unwrap())
+    );
 }
