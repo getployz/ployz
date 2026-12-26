@@ -132,17 +132,22 @@ impl Copies {
         })
     }
 
-    /// The Services every copy says ran only on Servers that are `off` or left the Cluster,
-    /// and that no Server that answered `live` runs. `None` when a Server that is neither
+    /// The Services that ran on Servers that are `off` or left the Cluster, and that no other
+    /// Server runs: one that answered `live` says so itself, however old the copies others keep
+    /// of it are, and the copies of a silent one say it. `None` when a Server that is neither
     /// answered nor `off` has no whole copies: it may run any of them.
     #[must_use]
     pub fn lost(&self, live: &Observed, off: &BTreeSet<MachineId>) -> Option<Vec<Lost>> {
-        if !(&live.silent() - off).is_subset(&self.whole) {
+        let unsure = &live.silent() - off;
+        if !unsure.is_subset(&self.whole) {
             return None;
         }
         let listed: BTreeSet<_> = live.machines.iter().map(|seen| seen.machine.id).collect();
-        let (kept, gone): (Vec<_>, Vec<_>) =
-            (self.specs.iter()).partition(|copy| (&listed - off).contains(&copy.machine_id));
+        let of = |copy: &&PeerSpec, servers: &BTreeSet<_>| servers.contains(&copy.machine_id);
+        let kept: Vec<_> = (self.specs.iter())
+            .filter(|copy| of(copy, &unsure))
+            .collect();
+        let gone = (self.specs.iter()).filter(|copy| !of(copy, &(&listed - off)));
         let mut newest = BTreeMap::<(&Namespace, &ServiceName), &PeerSpec>::new();
         for copy in gone {
             let (id, name) = (copy.spec.service_id, &copy.spec.name);
