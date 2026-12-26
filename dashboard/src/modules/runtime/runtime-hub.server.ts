@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { RuntimeChange } from "@ployz/sdk";
+import type { MachinesView, RuntimeChange } from "@ployz/sdk";
 import { Effect, Exit, Option, Schema, Scope } from "effect";
 import type { ObserveRows, PloyzProviderError, PloyzSession, RuntimeRowsFold } from "#/modules/runtime/ployz.server";
 import { followChanges, lacksClusterKey, predatesSealing, speaksOlderProtocol } from "#/modules/runtime/ployz.server";
@@ -143,8 +143,10 @@ export const makeRuntimeHubs = Effect.fnUntraced(function* (deps: HubDeps) {
       if (change.t === "rows") at = change.at;
       if (change.t === "ready") reached = true;
       if (reached && at !== null) hub.at = at;
-      if (ops.length > 0) opened.observe(ops, fold, () => !hub.closed && hub.status.status === "live");
-      const browser = rowOpsForBrowser(ops, () => fold.view());
+      let readOnce: MachinesView | undefined;
+      const machines = () => readOnce ??= fold.machines();
+      if (ops.length > 0) opened.observe(ops, machines, () => !hub.closed && hub.status.status === "live");
+      const browser = rowOpsForBrowser(ops, machines);
       applyBrowserOps(hub.rows, browser);
       if (browser.length > 0 || change.t === "ready") hub.hook(hub.rows, browser);
       if (change.t === "ready") {
