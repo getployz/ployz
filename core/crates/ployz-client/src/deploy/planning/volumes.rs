@@ -1517,6 +1517,9 @@ fn volume_constraints<'spec>(
                                 machine: pinned.machine.name.to_string(),
                                 unfit: if excluded {
                                     Unfit::Excluded
+                                } else if volume.source.birth().is_some_and(|birth| birth.restored)
+                                {
+                                    Unfit::NoRoomToRestore
                                 } else {
                                     Unfit::Full
                                 },

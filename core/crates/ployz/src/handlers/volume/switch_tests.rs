@@ -128,11 +128,15 @@ fn a_copy_that_failed_its_health_check_leaves_what_it_wrote_where_the_answer_say
     };
     assert!(went_back(&ended(ServiceResult::Old), &db.service));
     assert!(!went_back(&ended(ServiceResult::Unconfirmed), &db.service));
-    let said = stopped_short(&[&db], &DockerVolumeName::parse("data-2").unwrap());
-    assert!(said.contains("to data-2 stays there"), "{said}");
+    let onto = DockerVolumeName::parse("data-2").unwrap();
+    for stopped in [false, true] {
+        let said = stopped_short(&[&db], &onto, stopped);
+        assert!(said.contains("to data-2 stays there"), "{said}");
+        assert_eq!(said.contains("didn't start"), !stopped, "{said}");
+    }
 
     let gone = Switching::lost(&lost(&[("data", "/data")], false), None).unwrap();
-    let said = stopped_short(&[&gone], &DockerVolumeName::parse("data-2").unwrap());
+    let said = stopped_short(&[&gone], &onto, false);
     assert!(
         !said.contains("went back"),
         "nothing runs on the old Volume: {said}"

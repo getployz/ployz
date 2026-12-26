@@ -517,6 +517,9 @@ mod tests {
         let typed = [&typed[..], &["--service", "db:/var/lib/data"]].concat();
         let (_, line) = again(&typed);
         assert_eq!(line, format!("ployz {}", typed.join(" ")));
+        let capitals = digest.to_uppercase();
+        let (_, line) = again(&["volume", "restore", "data", "--from", &capitals]);
+        assert_eq!(line, format!("ployz volume restore data --from {digest}"));
     }
 
     #[test]

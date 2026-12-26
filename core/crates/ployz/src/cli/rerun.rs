@@ -544,6 +544,11 @@ fn container_path(typed: &str) -> Option<Shown> {
         .map(|path| super::shown::of(&path))
 }
 
+/// A backup's digest, which a command takes in capitals too.
+fn backup(typed: &str) -> Option<Shown> {
+    named::<ManifestDigest>(&typed.to_ascii_lowercase())
+}
+
 fn image(typed: &str) -> Option<Shown> {
     ImageReference::parse(typed).map(|image| super::shown::of(&image))
 }
@@ -606,9 +611,7 @@ const PARSED: [(&str, Parse); 50] = [
     ("file", parsed::<ConfigFileName>),
     ("first", label),
     ("fix", minted),
-    ("from", |typed| {
-        any(typed, &[label, named::<ManifestDigest>, path])
-    }),
+    ("from", |typed| any(typed, &[label, backup, path])),
     ("from-env-file", path),
     ("host", parsed::<IngressHost>),
     ("id", minted),

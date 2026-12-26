@@ -3422,14 +3422,17 @@ fn stopped_partway(dead: &DeploymentLogId, steps: Vec<Step>) -> Scripted {
 }
 
 fn new_image_plan(client: &Scripted) -> crate::deploy::DeployPlan {
+    crate::deploy::plan_deploy(&new_image_intent(), &client.snapshot()).unwrap()
+}
+
+fn new_image_intent() -> crate::deploy::DeployIntent {
     let mut requested = spec(None, None, None);
     requested.container.image = "alpine:new".into();
-    let intent = crate::deploy::DeployIntent::apply_one(
+    crate::deploy::DeployIntent::apply_one(
         test_namespace(),
         serde_json::from_value(serde_json::to_value(&requested).unwrap()).unwrap(),
         crate::deploy::PlanOptions::default(),
-    );
-    crate::deploy::plan_deploy(&intent, &client.snapshot()).unwrap()
+    )
 }
 
 async fn deploy_new_image(client: &Scripted) -> DeployOutcome<ExecutionError> {
@@ -3473,6 +3476,50 @@ async fn a_deploy_brings_back_what_a_stopped_deploy_left_and_stops_before_any_st
     );
     assert_eq!(client.rotation(&container('a')), Some(CopyRotation::In));
     client.assert_done();
+}
+
+/// The old copy is back on its own Volume, so a person must learn where what the new one
+/// wrote is.
+#[tokio::test]
+async fn a_deploy_that_undoes_a_volume_switch_names_the_volume_with_the_later_writes() {
+    let dead = DeploymentLogId::parse("dead-run").unwrap();
+    let client = stopped_partway(&dead, vec![ok(Call::Restore(machine('1'), dead.clone()))]);
+    client.record(container('a'), |copy| {
+        copy.replaced_by = Some(container('c'))
+    });
+    let mut snapshot = client.snapshot();
+    for copy in &mut snapshot.containers {
+        let volume = match copy.container_id == container('a') {
+            true => "data",
+            false => "data-2",
+        };
+        copy.try_update(|parts| {
+            let mut spec = serde_json::to_value(&parts.resolved_spec).unwrap();
+            let namespace = &parts.namespace;
+            spec["volumes"] = serde_json::json!([{"reference": "data", "source": {
+                "kind": "provisioned", "name": format!("{namespace}_{volume}"), "maximum_bytes": 1024,
+                "scope": {"namespace": namespace, "logical_name": volume},
+            }}]);
+            spec["mounts"] = serde_json::json!([{"volume": "data", "target": "/data"}]);
+            parts.resolved_spec = serde_json::from_value(spec).unwrap();
+        })
+        .unwrap();
+    }
+    let plan = crate::deploy::plan_deploy(&new_image_intent(), &snapshot).unwrap();
+
+    let outcome = super::super::execute_operation_sequence(
+        &plan,
+        &run_id(),
+        &client,
+        &CancellationToken::new(),
+        None,
+    )
+    .await;
+
+    assert_eq!(
+        stopped_with(&outcome),
+        "api's last deploy stopped partway. Its old version is back, on data. Anything written to data-2 stays there. Deploy again."
+    );
 }
 
 #[tokio::test]

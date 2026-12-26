@@ -9,9 +9,9 @@ use ployz_client::patch::{Beside, Deployed, FirstCopies, PatchDeployError};
 use ployz_core::patch::{Edit, MountedVolume, Patch};
 use ployz_core::{
     ContainerPath, CopyRole, DeployEvent, DeployOutcome, DockerVolumeName,
-    DockerVolumeStorageObservation, Hint, MachineId, Namespace, PartialResult,
-    ProvisionedVolumeMaximumBytes, RequestedServiceSpec, RpcError, RpcErrorCode, ServiceId,
-    ServiceName, ServiceResult, VolumeBirth, VolumeInventory, VolumeName,
+    DockerVolumeStorageObservation, ExecutionError, FailedOperation, Hint, MachineId, Namespace,
+    OperationStatus, PartialResult, ProvisionedVolumeMaximumBytes, RequestedServiceSpec, RpcError,
+    RpcErrorCode, ServiceId, ServiceName, ServiceResult, VolumeBirth, VolumeInventory, VolumeName,
 };
 use serde_json::json;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -20,6 +20,7 @@ use super::super::authoring::{Authoring, Named};
 use super::super::deploy::run;
 use super::super::{joined, place, review};
 use super::located::named;
+use super::restore;
 use crate::cli::{Rerun, base, positional, value};
 use crate::handlers::{Error, cancellation_on_ctrl_c, leaf_matches, runtime};
 use crate::ui::{self, Answer, Done};
@@ -130,6 +131,31 @@ impl Switching {
             },
             Named::Draft(spec) => Err(Error::conflict(format!("{} doesn't run yet.", spec.name))),
         }
+    }
+
+    /// This Service where a switch cut short began: on the Volume of the old copy still held
+    /// for it, or as it is when no copy of it is in service. `None` once its switch is
+    /// finished.
+    pub(super) fn cut_short(&self, authoring: &Authoring) -> Result<Option<Self>, Error> {
+        let (live, namespace) = (&authoring.live, &authoring.namespace);
+        if let Some(old) = live.handed_off(namespace, self.id) {
+            let (service, path) = ((self.id, &self.service), self.on.at.first());
+            return Self::at(service, &old.to_requested(), path).map(Some);
+        }
+        Ok((!live.serves(namespace, self.id)).then(|| self.clone()))
+    }
+
+    /// The refusal of a switch to the Volume it is on already, though no copy is in service.
+    pub(super) fn not_in_service(&self, root: &ArgMatches, namespace: &Namespace) -> Error {
+        let (service, volume) = (&self.service, &self.on.volume.name);
+        let start = Rerun::then(
+            root,
+            &["service", "start", &format!("{namespace}/{service}")],
+        );
+        Error::conflict(format!(
+            "{service} is on {volume}, but isn't in service. Nothing changed."
+        ))
+        .hint(Hint::Next(start.line()))
     }
 
     /// `--service`'s value for this Service.
@@ -252,14 +278,26 @@ pub(in crate::handlers) fn mount(root: &ArgMatches, out: Answer) -> Result<Done,
     let service = crate::handlers::required(matches, "service")?;
     runtime()?.block_on(async {
         let mut authoring = Authoring::open(root).await?;
-        let switching = Switching::typed(&authoring, &service)?;
-        let (service, old) = (&switching.service, &switching.on.volume.name);
-        if old.as_str() == volume.as_str() {
-            return Ok(out.done(
-                &json!({ "service": service, "volume": volume, "switched": false }),
-                format!("{service} already runs on {volume}."),
-            )?);
+        let typed = service;
+        let mut switching = Switching::typed(&authoring, &typed)?;
+        let leaving = switching.on.volume.birth.clone();
+        if switching.on.volume.name.as_str() == volume.as_str() {
+            match switching.cut_short(&authoring)? {
+                None => {
+                    restore::finished(&authoring.config, &leaving);
+                    let service = &switching.service;
+                    return Ok(out.done(
+                        &json!({ "service": service, "volume": volume, "switched": false }),
+                        format!("{service} already runs on {volume}."),
+                    )?);
+                }
+                Some(began) if began.on.volume.name == switching.on.volume.name => {
+                    return Err(switching.not_in_service(root, &authoring.namespace));
+                }
+                Some(began) => switching = began,
+            }
         }
+        let (service, old) = (switching.service.clone(), switching.on.volume.name.clone());
         let name = logical(&volume);
         let listed = (authoring.client)
             .list_volumes(&authoring.live.machines)
@@ -276,11 +314,12 @@ pub(in crate::handlers) fn mount(root: &ArgMatches, out: Answer) -> Result<Done,
                 "{volume} can't be switched to: no Service has run on it since its Server was updated."
             ))
         })?;
-        let patch = patch(
-            &authoring.namespace,
-            std::slice::from_ref(&switching),
-            (&name, held.size, birth),
-        );
+        let namespace = authoring.namespace.clone();
+        let onto = |switching: &Switching| {
+            let services = std::slice::from_ref(switching);
+            patch(&namespace, services, (&name, held.size, birth))
+        };
+        let mut patch = onto(&switching);
         let nothing = Beside::default();
         ployz_client::patch::preview(&mut authoring.client, &patch, &nothing)
             .await
@@ -301,25 +340,42 @@ pub(in crate::handlers) fn mount(root: &ArgMatches, out: Answer) -> Result<Done,
             )?;
         }
         let signer = signer(&authoring)?;
+        if leaving != *birth {
+            restore::finished(&authoring.config, &leaving);
+        }
         let cancellation = cancellation_on_ctrl_c();
-        let (progress, events) = tokio::sync::mpsc::unbounded_channel();
         let first = FirstCopies::new();
-        let deploying = ployz_client::patch::deploy(
-            &mut authoring.client,
-            &patch,
-            &signer,
-            &cancellation,
-            Some(progress),
-            &first,
-            &nothing,
-        );
-        let (deployed, ()) = tokio::join!(deploying, telling(events));
-        let deployed = deployed.map_err(|error| refused(root, error))?;
+        let mut again = false;
+        let deployed = loop {
+            let (progress, events) = tokio::sync::mpsc::unbounded_channel();
+            let deploying = ployz_client::patch::deploy(
+                &mut authoring.client,
+                &patch,
+                &signer,
+                &cancellation,
+                Some(progress),
+                &first,
+                &nothing,
+            );
+            let (deployed, ()) = tokio::join!(deploying, telling(events));
+            let deployed = deployed.map_err(|error| refused(root, error))?;
+            if again || !only_put_back(deployed.as_ref()) {
+                break deployed;
+            }
+            again = true;
+            authoring.live = ployz_client::patch::read_live(&mut authoring.client).await?;
+            let now = Switching::typed(&authoring, &typed)?;
+            if now.on.volume.name != name {
+                switching = now;
+                patch = onto(&switching);
+            }
+        };
         let short = unfinished(
             root,
             deployed.as_ref(),
             std::slice::from_ref(&switching),
             &name,
+            cancellation.is_cancelled(),
         );
         let undo = switching.undo(root)?;
         let answer = json!({
@@ -332,6 +388,7 @@ pub(in crate::handlers) fn mount(root: &ArgMatches, out: Answer) -> Result<Done,
         if let Some(error) = short {
             return Err(out.failed_after(answer, error));
         }
+        restore::finished(&authoring.config, birth);
         let done = out.done(&answer, format!("Switched {service} to {volume}."))?;
         ui::hint(&Hint::Undo(undo));
         Ok(done)
@@ -351,9 +408,29 @@ pub(super) fn signer(authoring: &Authoring) -> Result<ployz_core::authority::Sig
 
 pub(super) async fn telling(mut events: UnboundedReceiver<DeployEvent>) {
     let mut told = BTreeSet::new();
-    while let Some(event) = events.recv().await {
+    while let Some(mut event) = events.recv().await {
+        if let DeployEvent::Progress { rows, .. } = &mut event {
+            rows.retain(
+                |row| !matches!(&row.status, OperationStatus::Failed { error } if put_back(error)),
+            );
+        }
         run::tell(&event, &mut told);
     }
+}
+
+/// Whether a Deploy did nothing but put back what one cut short left, so that the same one
+/// again does the switch.
+pub(super) fn only_put_back(deployed: Option<&Deployed>) -> bool {
+    matches!(
+        deployed.map(|deployed| &deployed.outcome),
+        Some(DeployOutcome::Failed { failed: FailedOperation::Operation { error, .. }, .. })
+            if put_back(error)
+    )
+}
+
+fn put_back(error: &ExecutionError) -> bool {
+    matches!(error, ExecutionError::StoppedPartway { services }
+        if services.iter().all(|partway| partway.failed_on.is_empty()))
 }
 
 /// A refusal in the words `ployz deploy` gives it, with the command that clears the way.
@@ -372,23 +449,25 @@ pub(super) fn refused(root: &ArgMatches, error: PatchDeployError) -> Error {
     }
 }
 
-/// Why `services` didn't all move onto `to`, or `None` when they did.
+/// Why `services` didn't all move onto `to`, or `None` when they did. `stopped` is a person's
+/// Ctrl-C.
 pub(super) fn unfinished(
     root: &ArgMatches,
     deployed: Option<&Deployed>,
     services: &[Switching],
     to: &DockerVolumeName,
+    stopped: bool,
 ) -> Option<Error> {
     let deployed = deployed.filter(|deployed| !run::finished_everywhere(deployed))?;
     let back = back(deployed, services);
-    let error = Error::coded(RpcErrorCode::Internal, stopped_short(&back, to));
+    let error = Error::coded(RpcErrorCode::Internal, stopped_short(&back, to, stopped));
     let again = Rerun::again(root);
     Some(match &back[..] {
-        [] => error.hint(again).outcome(),
         [first, ..] if first.lost.is_some() => {
             error.hint(again.set("service", &first.flag())).outcome()
         }
-        [..] => error.outcome(),
+        [_, ..] if !stopped => error.outcome(),
+        [..] => error.hint(again).outcome(),
     })
 }
 
@@ -406,22 +485,23 @@ fn went_back<E>(outcome: &DeployOutcome<E>, service: &ServiceName) -> bool {
 
 /// What a person must know of a switch that didn't finish: a new copy that ran before it was
 /// found unhealthy may have written, and that isn't on the Volume the old one is back on.
-fn stopped_short(back: &[&Switching], to: &DockerVolumeName) -> String {
+fn stopped_short(back: &[&Switching], to: &DockerVolumeName, stopped: bool) -> String {
     let Some(first) = back.first() else {
         return format!("The switch to {to} didn't finish.");
     };
     let names: Vec<_> = back.iter().map(|switching| &switching.service).collect();
+    let (names, on) = (joined(&names), &first.on.volume.name);
     if first.lost.is_some() {
+        let ended = if stopped { "Stopped. " } else { "" };
         return format!(
-            "{} didn't start on {to}. The backup is still there to try again.",
-            joined(&names)
+            "{ended}{names} didn't start on {to}. The backup is still there to try again."
         );
     }
-    format!(
-        "{} didn't start on {to} and went back to {}. Anything written to {to} stays there.",
-        joined(&names),
-        first.on.volume.name
-    )
+    let ended = match stopped {
+        true => format!("Stopped. {names} went back to {on}."),
+        false => format!("{names} didn't start on {to} and went back to {on}."),
+    };
+    format!("{ended} Anything written to {to} stays there.")
 }
 
 #[cfg(test)]

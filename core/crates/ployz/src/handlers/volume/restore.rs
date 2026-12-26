@@ -26,6 +26,8 @@ use ployz_core::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sha2::{Digest, Sha256};
+use tokio_util::sync::CancellationToken;
 
 use super::super::authoring::{Authoring, acting_as_agent};
 use super::super::deploy::lost;
@@ -76,6 +78,8 @@ struct Point {
     backup: Option<BackupSource>,
     /// The size limit of the Volume it was taken of, so everything in it fits.
     size: ProvisionedVolumeMaximumBytes,
+    /// Whether nothing left says which Volume a backup is of.
+    unproven: bool,
 }
 
 pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
@@ -93,19 +97,38 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
             (cluster.and_then(ployz_core::Sealing::held_key)).ok_or(PatchDeployError::NoCluster)?;
         let kept = Kept::new(&authoring.config, &cluster, &source, &from);
         let begun = kept.read();
-        let services = match &service {
+        let mut services = match &service {
             Some(typed) => vec![Switching::typed(&authoring, typed)?],
             None => on(&authoring, volume.as_str())?,
         };
-        let Some(first) = services.first() else {
-            let Some((done, into)) = switched_by(&authoring, begun.as_ref())? else {
-                return Err(nobody_on(root, &authoring, &volume));
+        if let Some(begun) = &begun {
+            let into = begun.copy.birth.name.as_str();
+            let mut switched = match &service {
+                Some(_) => services.clone(),
+                None => running_on(&authoring, into)?,
             };
-            kept.forget();
-            return Ok(out.done(
-                &json!({ "volume": volume, "from": from, "into": into }),
-                format!("Already switched {} to {into}.", names(&done)),
-            )?);
+            switched.retain(|switching| {
+                switching.lost.is_none() && switching.on.volume.birth == begun.copy.birth
+            });
+            services.retain(|left| !switched.iter().any(|switching| switching.id == left.id));
+            for switching in &switched {
+                match switching.cut_short(&authoring)? {
+                    Some(at) if at.on.volume.name == switching.on.volume.name => {
+                        return Err(switching.not_in_service(root, &namespace));
+                    }
+                    at => services.extend(at),
+                }
+            }
+            if services.is_empty() && !switched.is_empty() {
+                kept.forget();
+                return Ok(out.done(
+                    &json!({ "volume": volume, "from": from, "into": into }),
+                    format!("Already switched {} to {into}.", names(&switched)),
+                )?);
+            }
+        }
+        let Some(first) = services.first() else {
+            return Err(nobody_on(root, &authoring, &volume));
         };
         let old = &first.on.volume.name;
         let listed = (authoring.client)
@@ -189,6 +212,11 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
         for line in lines {
             ui::note(line);
         }
+        if point.unproven {
+            ui::note(format!(
+                "Nothing shows whether this backup is of {volume}. Check it with ployz backup list."
+            ));
+        }
         person_only(ui::unasked(), acting_as_agent())
             .map_err(|error| error.hint(Rerun::again(root)))?;
         ui::confirm(
@@ -198,10 +226,16 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
         )?;
         let signer = switch::signer(&authoring)?;
         ui::note(format!("Copying {volume} into {into}."));
+        for switching in &services {
+            finished(&authoring.config, &switching.on.volume.birth);
+        }
         let signing = (&signer, begun);
+        let cancellation = cancellation_on_ctrl_c();
+        let with = (&kept, &cancellation);
         let deployed =
-            fill_and_switch(root, &mut authoring, (&patch, &beside, terms), signing, &kept).await?;
-        let short = switch::unfinished(root, deployed.as_ref(), &services, &into);
+            fill_and_switch(root, &mut authoring, (&patch, &beside, terms), signing, with).await?;
+        let stopped = cancellation.is_cancelled();
+        let short = switch::unfinished(root, deployed.as_ref(), &services, &into, stopped);
         let old_answers = |switching: &&Switching| switching.lost.is_none();
         let undo = (services.iter())
             .filter(old_answers)
@@ -272,19 +306,6 @@ fn path_of(spec: &RequestedServiceSpec, volume: &str) -> Option<ContainerPath> {
     mounted.at.into_iter().next()
 }
 
-/// What an earlier run switched, and to which Volume, when it stopped before it could say so.
-fn switched_by<'a>(
-    authoring: &Authoring,
-    begun: Option<&'a FillMount>,
-) -> Result<Option<(Vec<Switching>, &'a str)>, Error> {
-    let Some(begun) = begun else {
-        return Ok(None);
-    };
-    let into = begun.copy.birth.name.as_str();
-    let done = running_on(authoring, into)?;
-    Ok((!done.is_empty()).then_some((done, into)))
-}
-
 fn nobody_on(root: &ArgMatches, authoring: &Authoring, volume: &VolumeName) -> Error {
     if !authoring.unsure.is_empty() {
         return may_still_run(root, &authoring.unsure, volume);
@@ -335,7 +356,15 @@ async fn point(
             ))
         })?;
         let source = origin(volume, services, source_held.as_ref());
-        return backed_up(&backups, from, volume, home, source.as_ref());
+        let point = backed_up(&backups, from, volume, home, source.as_ref())?;
+        let named_otherwise = (listed.successes.iter())
+            .flat_map(|listing| &listing.value.incarnations)
+            .filter_map(|held| held.birth.as_ref())
+            .any(|birth| VolumeOrigin::of(birth).ok() == point.origin);
+        return match point.unproven && named_otherwise {
+            true => Err(of_another(volume)),
+            false => Ok(point),
+        };
     }
     let missing = || {
         Error::not_found(format!("{volume} has no snapshot {from}."))
@@ -363,10 +392,11 @@ async fn point(
         origin: origin(volume, services, Some(&held)),
         backup: None,
         size: held.size,
+        unproven: false,
     })
 }
 
-/// Whether `--from` names a backup, by its digest, rather than a snapshot.
+/// Whether `--from` names a backup, by its digest in either case, and not a snapshot.
 fn is_backup(from: &str) -> bool {
     from.len() == 64 && from.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
@@ -492,10 +522,7 @@ fn backed_up(
                 .hint(Hint::Inspect("ployz backup list".into()))
         })?;
     if source.is_some_and(|source| *source != of) {
-        return Err(Error::conflict(format!(
-            "That backup is of another Volume, not {volume}. Nothing changed."
-        ))
-        .hint(Hint::Inspect("ployz backup list".into())));
+        return Err(of_another(volume));
     }
     Ok(Point {
         machine: home,
@@ -507,7 +534,15 @@ fn backed_up(
             record: backups.record,
         }),
         size: ProvisionedVolumeMaximumBytes::try_from(found.bound).map_err(Error::command)?,
+        unproven: source.is_none(),
     })
+}
+
+fn of_another(volume: &VolumeName) -> Error {
+    Error::conflict(format!(
+        "That backup is of another Volume, not {volume}. Nothing changed."
+    ))
+    .hint(Hint::Inspect("ployz backup list".into()))
 }
 
 fn at(seconds: u64) -> Result<Timestamp, Error> {
@@ -539,8 +574,8 @@ fn new_volume(
     Ok((name, birth))
 }
 
-/// The new Volume's name: the old one and when the copy was taken, and a number after it when
-/// a Server holds one of that name.
+/// The new Volume's name: the old one, cut to fit and without the time an earlier restore gave
+/// it, and when the copy was taken, and a number after it when a Server holds one of that name.
 fn unused(
     volume: &VolumeName,
     taken_at: Timestamp,
@@ -550,14 +585,38 @@ fn unused(
         .filter(char::is_ascii_digit)
         .collect();
     let (day, time) = stamp.split_at(8);
-    let first = format!("{volume}-{day}-{time}");
-    let mut name = VolumeName::parse(&first)?;
+    let base = unstamped(volume.as_str());
+    let named = |after: String| {
+        let room = base.len().min(MAX_NAME - after.len());
+        let base = base.get(..room).unwrap_or(base).trim_end_matches('-');
+        VolumeName::parse(format!("{base}{after}"))
+    };
+    let mut name = named(format!("-{day}-{time}"))?;
     let mut next = 2;
     while held(&switch::logical(&name)) {
-        name = VolumeName::parse(format!("{first}-{next}"))?;
+        name = named(format!("-{day}-{time}-{next}"))?;
         next += 1;
     }
     Ok(switch::logical(&name))
+}
+
+/// The most characters a [`VolumeName`] takes.
+const MAX_NAME: usize = 63;
+
+/// `volume` without the time, and the number after it, that [`unused`] gave a restored one.
+fn unstamped(volume: &str) -> &str {
+    let digits =
+        |part: &str, count| part.len() == count && part.bytes().all(|b| b.is_ascii_digit());
+    let stamped = |name: &'_ str| {
+        let mut parts = name.rsplitn(3, '-');
+        let (time, day) = (parts.next()?, parts.next()?);
+        let base = parts.next().filter(|base| !base.is_empty())?;
+        (digits(time, 6) && digits(day, 8)).then_some(base.len())
+    };
+    let numbered = (volume.rsplit_once('-'))
+        .filter(|(_, number)| number.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|(name, _)| stamped(name));
+    (stamped(volume).or(numbered)).map_or(volume, |end| volume.get(..end).unwrap_or(volume))
 }
 
 /// What a person confirms: what runs on which copy, where, and what isn't in it.
@@ -569,10 +628,14 @@ fn says(
     server: &str,
 ) -> Vec<String> {
     let taken = taken_at.day_and_time(Timestamp::now());
+    let stays = match old.as_str() == volume.as_str() {
+        true => format!("Anything written since {taken} stays in {old}."),
+        false => format!("What {services} has now stays in {old}."),
+    };
     vec![
         format!("{services} will run on a copy of {volume} from {taken}, on {server}."),
         format!("Once the copy is made, the switch stops {services} briefly."),
-        format!("Anything written since {taken} stays in {old}."),
+        stays,
     ]
 }
 
@@ -634,9 +697,9 @@ async fn fill_and_switch(
     authoring: &mut Authoring,
     (patch, beside, mut terms): (&Patch, &Beside, FillMountTerms),
     (signer, mut begun): (&Signer, Option<FillMount>),
-    kept: &Kept,
+    (kept, cancellation): (&Kept, &CancellationToken),
 ) -> Result<Option<Deployed>, Error> {
-    let cancellation = cancellation_on_ctrl_c();
+    let mut put_back = false;
     loop {
         let again = begun.is_some();
         let signed = match begun.take() {
@@ -654,11 +717,16 @@ async fn fill_and_switch(
             &mut authoring.client,
             (patch, beside),
             &signed,
-            &cancellation,
+            cancellation,
             Some(progress),
         );
         let (deployed, ()) = tokio::join!(deploying, switch::telling(events));
         let error = match deployed {
+            Ok(deployed) if !put_back && switch::only_put_back(deployed.as_ref()) => {
+                put_back = true;
+                begun = Some(signed);
+                continue;
+            }
             Ok(deployed) => return Ok(deployed),
             Err(error) => error,
         };
@@ -709,7 +777,11 @@ impl Kept {
         source: &DockerVolumeName,
         from: &str,
     ) -> Self {
-        let name = hex::encode(format!("{source}@{from}"));
+        let from = match is_backup(from) {
+            true => from.to_ascii_lowercase(),
+            false => from.to_owned(),
+        };
+        let name = hex::encode(Sha256::digest(format!("{source}@{from}")));
         Self(
             (ConfigDir::new(config).pending_steps())
                 .join(hex::encode(cluster.as_bytes()))
@@ -741,6 +813,20 @@ impl Kept {
 
     fn forget(&self) {
         let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Forget what a restore into the Volume born as `birth` kept, once a Service is known to have
+/// switched to it: the same restore again makes a fresh copy, never one written to since.
+pub(super) fn finished(config: &Path, birth: &VolumeBirth) {
+    let listed = |path: PathBuf| std::fs::read_dir(path).into_iter().flatten().flatten();
+    for cluster in listed(ConfigDir::new(config).pending_steps()) {
+        for file in listed(cluster.path()) {
+            let kept = Kept(file.path());
+            if kept.read().is_some_and(|begun| begun.copy.birth == *birth) {
+                kept.forget();
+            }
+        }
     }
 }
 

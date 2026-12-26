@@ -3986,6 +3986,28 @@ fn a_first_copy_waits_for_the_server_it_was_placed_on() {
             pool_size_bytes: ployz_core::STORAGE_GIB / 2,
         };
     }
+    let mut restoring = intent.clone();
+    let service = restoring.target.first_mut().expect("provisioned service");
+    service.mount_graph = service.mount_graph.with_births(|name| {
+        Some(ployz_core::VolumeBirth {
+            namespace: restoring.namespace.clone(),
+            name: name.to_string(),
+            made_at: ployz_core::authority::Timestamp::from_millis(100).unwrap(),
+            nonce: ployz_core::BirthNonce::from_bytes([32; 16]),
+            adopts: None,
+            first_on: Some(machine_id('2')),
+            restored: true,
+        })
+    });
+    for peer in &mut full.machines {
+        (peer.machine.runtime.capabilities).insert(ployz_core::VOLUME_ORIGIN_CAPABILITY.into());
+    }
+    let (_, blocked) = first_copies_planned(&restoring, &full);
+    assert_eq!(
+        blocked,
+        ["second has no room for the copy. Free space there, then restore again."],
+        "a restore's Volume isn't one anybody added"
+    );
     let unlisted_refusal = format!(
         "Volume data was placed on a Server missing from this view (id {id}). Check that Server held no data in data before you remove data and add it again.",
         id = machine_id('2')
