@@ -25,7 +25,7 @@ fn point() -> Point {
 }
 
 /// What a run keeps, with no signature on it: only a person makes one.
-fn begun() -> FillMount {
+fn begun() -> Begun {
     let copy = json!({
         "cluster": ployz_core::SealingPublicKey::from_bytes([1; 32]),
         "namespace": "shop--production",
@@ -39,15 +39,10 @@ fn begun() -> FillMount {
         "into": "shop--production_data-20261225-223507",
         "birth": birth("data-20261225-223507", 9),
     });
-    let begun: Begun = serde_json::from_value(json!({
-        "step": { "body": copy.to_string(), "signatures": [] }, "copy": copy, "versions": [],
+    serde_json::from_value(json!({
+        "step": { "body": copy.to_string(), "signatures": [] }, "copy": copy,
     }))
-    .unwrap();
-    FillMount {
-        copy: begun.copy,
-        step: begun.step,
-        versions: begun.versions,
-    }
+    .unwrap()
 }
 
 #[test]
@@ -74,7 +69,7 @@ fn a_restore_run_again_goes_on_with_the_volume_it_began() {
     let config = home.path().join("config.toml");
     let kept = |from: &str| Kept::new(&config, &cluster, &source, from);
     let namespace = Namespace::parse("shop--production").unwrap();
-    let onto = |digit, begun: Option<&FillMount>, held: bool| {
+    let onto = |digit, begun: Option<&Begun>, held: bool| {
         let point = Point {
             machine: machine(digit),
             ..point()
@@ -96,6 +91,11 @@ fn a_restore_run_again_goes_on_with_the_volume_it_began() {
         "the copy begun on Server 1, off now, keeps its name"
     );
     assert!(fresh.restores_onto(machine('2')));
+    assert_eq!(
+        origin((&volume(), Some(&again)), &[], None),
+        Some(VolumeOrigin::of(&birth("data", 1)).unwrap()),
+        "nothing else may say whose backup it is"
+    );
     assert!(
         kept("manual-2").read().is_none(),
         "another copy is another restore"
@@ -106,6 +106,57 @@ fn a_restore_run_again_goes_on_with_the_volume_it_began() {
     let (name, fresh) = into(None);
     assert_eq!(name.as_str(), "data-20261225-223507-2");
     assert!(fresh.restores_onto(machine('1')));
+}
+
+/// The Server knows the copy by its first step, and starts no version that ran before while
+/// another Server is silent.
+#[test]
+fn a_restore_carried_on_keeps_its_copy_step_and_signs_what_runs_again() {
+    let namespace = Namespace::parse("shop--production").unwrap();
+    let (name, birth) = new_volume(None, (&namespace, &volume()), &point(), |_| false).unwrap();
+    let into = namespace.volume_name(&name);
+    let spec = serde_json::from_value(json!({
+        "name": "db",
+        "mode": { "mode": "replicated", "replicas": 1 },
+        "container": {
+            "image": format!("postgres:18@sha256:{}", "ab".repeat(32)), "pull_policy": "missing",
+        },
+        "volumes": [{ "reference": "data", "source": {
+            "kind": "provisioned", "name": into, "maximum_bytes": 5_000_000_000_u64, "birth": birth,
+        }}],
+        "mounts": [{ "volume": "data", "target": "/data" }],
+    }))
+    .unwrap();
+    let signer = Signer::from_seed(&[7; 32]);
+    let (issued_at, expires_at) = window();
+    let mut terms = FillMountTerms {
+        copy: CopyTerms {
+            cluster: ployz_core::SealingPublicKey::from_bytes([1; 32]),
+            namespace: namespace.clone(),
+            machine: machine('1'),
+            source: namespace.volume_name(&switch::logical(&volume())),
+            source_birth: None,
+            point: point().guid,
+            taken_at: point().taken_at,
+            into,
+            birth,
+            backup: None,
+            origin: None,
+            operation: OperationId::random(),
+            issued_at,
+            expires_at,
+        },
+        specs: vec![spec],
+    };
+    let first = sign(&terms, &signer, None).unwrap();
+    let kept = Begun {
+        copy: first.copy.clone(),
+        step: first.step.clone(),
+    };
+    terms.copy.issued_at = issued_at.plus(60_000);
+    let again = sign(&terms, &signer, Some(kept)).unwrap();
+    assert_eq!(again.step, first.step);
+    assert_ne!(again.versions, first.versions);
 }
 
 #[test]
@@ -229,7 +280,7 @@ fn a_lost_service_starts_on_the_only_server_left_or_the_one_named() {
 fn a_lost_service_s_own_spec_says_which_backups_are_its() {
     let lost = Switching::lost(&gone(&[("data", "/data")], false), None).unwrap();
     assert_eq!(
-        origin(&volume(), &[lost], None),
+        origin((&volume(), None), &[lost], None),
         Some(VolumeOrigin::of(&birth("data", 1)).unwrap())
     );
 }

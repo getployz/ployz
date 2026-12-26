@@ -13,9 +13,7 @@ use ployz_client::patch::{Beside, Deployed, PatchDeployError, Stand};
 use ployz_core::authority::copy::BackupSource;
 use ployz_core::authority::fill_mount::{FillMount, FillMountTerms};
 use ployz_core::authority::validity::MAX_LIFETIME_MILLIS;
-use ployz_core::authority::{
-    CopyStep, CopyTerms, ServiceVersion, Signed, Signer, SignerKey, Timestamp,
-};
+use ployz_core::authority::{CopyStep, CopyTerms, Signed, Signer, SignerKey, Timestamp};
 use ployz_core::mirror::ListSnapshotsRequest;
 use ployz_core::patch::{MountedVolume, Patch};
 use ployz_core::{
@@ -165,7 +163,7 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
             &mut authoring,
             &listed,
             (&volume, &source),
-            (&from, &services, home),
+            (&from, &services, home, begun.as_ref()),
         )
         .await?;
         let server = server(&authoring, point.machine);
@@ -399,7 +397,7 @@ async fn point(
     authoring: &mut Authoring,
     listed: &PartialResult<VolumeInventory, RpcError>,
     (volume, source): (&VolumeName, &DockerVolumeName),
-    (from, services, home): (&str, &[Switching], Option<MachineId>),
+    (from, services, home, begun): (&str, &[Switching], Option<MachineId>, Option<&Begun>),
 ) -> Result<Point, Error> {
     let source_held = switch::held(listed, source);
     if is_backup(from) {
@@ -410,7 +408,7 @@ async fn point(
                 names(services)
             ))
         })?;
-        let source = origin(volume, services, source_held.as_ref());
+        let source = origin((volume, begun), services, source_held.as_ref());
         let point = backed_up(&backups, from, volume, home, source.as_ref())?;
         let named_otherwise = (listed.successes.iter())
             .flat_map(|listing| &listing.value.incarnations)
@@ -444,7 +442,7 @@ async fn point(
         machine: held.on,
         guid: snapshot.guid,
         taken_at: at(snapshot.created_unix_seconds.unsigned_abs())?,
-        origin: origin(volume, services, Some(&held)),
+        origin: origin((volume, begun), services, Some(&held)),
         backup: None,
         size: held.size,
         unproven: false,
@@ -547,12 +545,16 @@ fn home(
     on.first().copied().filter(|_| on.len() == 1)
 }
 
-/// Where the data in `volume` began, by the Service that runs on it or its Server's record.
+/// Where the data in `volume` began, by the restore of it that `begun` carries on, the Service
+/// that runs on it or its Server's record.
 fn origin(
-    volume: &VolumeName,
+    (volume, begun): (&VolumeName, Option<&Begun>),
     services: &[Switching],
     held: Option<&Held>,
 ) -> Option<VolumeOrigin> {
+    if let Some(begun) = begun {
+        return Some(begun.copy.origin);
+    }
     let mounted = (services.iter())
         .map(|switching| &switching.on.volume)
         .find(|mounted| mounted.name.as_str() == volume.as_str())
@@ -607,7 +609,7 @@ fn at(seconds: u64) -> Result<Timestamp, Error> {
 /// The Volume the copy goes into: the one an earlier run began, so its data isn't copied
 /// twice, else a new one. One begun on another Server keeps its name, as that Server may be off.
 fn new_volume(
-    begun: Option<&FillMount>,
+    begun: Option<&Begun>,
     (namespace, volume): (&Namespace, &VolumeName),
     point: &Point,
     held: impl Fn(&DockerVolumeName) -> bool,
@@ -787,29 +789,29 @@ fn window() -> (Timestamp, Timestamp) {
     (now, now.plus(MAX_LIFETIME_MILLIS))
 }
 
-/// Fill the new Volume and switch, under what an earlier run signed when that still holds, else
-/// under a new signature of the same copy, kept before a Server sees it. A Server that refused
-/// a copy refuses it for good, so that one is forgotten and the next run makes another.
+/// Fill the new Volume and switch, under a signature kept before a Server sees it. A Server
+/// that refused a copy refuses it for good, so that one is forgotten and the next run makes
+/// another.
 async fn fill_and_switch(
     root: &ArgMatches,
     authoring: &mut Authoring,
     (patch, beside, mut terms): (&Patch, &Beside, FillMountTerms),
-    (signer, mut begun): (&Signer, Option<FillMount>),
+    (signer, mut begun): (&Signer, Option<Begun>),
     (kept, cancellation): (&Kept, &CancellationToken),
 ) -> Result<Option<Deployed>, Error> {
+    if terms.specs.is_empty() {
+        return Ok(None);
+    }
     let mut put_back = false;
     loop {
+        (terms.copy.issued_at, terms.copy.expires_at) = window();
         let again = begun.is_some();
-        let signed = match begun.take() {
-            Some(begun) => begun,
-            None if terms.specs.is_empty() => return Ok(None),
-            None => {
-                (terms.copy.issued_at, terms.copy.expires_at) = window();
-                let signed = sign(&terms, signer)?;
-                kept.write(&signed)?;
-                signed
-            }
+        let signed = sign(&terms, signer, begun.take())?;
+        let began = Begun {
+            copy: signed.copy.clone(),
+            step: signed.step.clone(),
         };
+        kept.write(&began)?;
         let (progress, events) = tokio::sync::mpsc::unbounded_channel();
         let deploying = ployz_client::patch::fill_and_deploy(
             &mut authoring.client,
@@ -822,7 +824,7 @@ async fn fill_and_switch(
         let error = match deployed {
             Ok(deployed) if !put_back && switch::only_put_back(deployed.as_ref()) => {
                 put_back = true;
-                begun = Some(signed);
+                begun = Some(began);
                 continue;
             }
             Ok(deployed) => return Ok(deployed),
@@ -834,10 +836,9 @@ async fn fill_and_switch(
             )
             .hint(Rerun::again(root)));
         }
-        let changed = matches!(error, PatchDeployError::Changed { .. });
         let refused = matches!(&error, PatchDeployError::Fill { source, .. }
             if source.code != RpcErrorCode::Unavailable);
-        if again && (changed || refused) {
+        if again && refused {
             continue;
         }
         if refused {
@@ -847,10 +848,21 @@ async fn fill_and_switch(
     }
 }
 
-fn sign(terms: &FillMountTerms, signer: &Signer) -> Result<FillMount, Error> {
+/// Sign `terms`. A copy an earlier run `begun` goes on under its own step, since its Server
+/// knows it by that. What the Services run is signed again: while a Server is silent, the others
+/// start nothing under a version that ran before.
+fn sign(terms: &FillMountTerms, signer: &Signer, begun: Option<Begun>) -> Result<FillMount, Error> {
     let draft = (terms.draft(SignerKey::from(signer.public()))).map_err(Error::command)?;
     let bundle = Signed::sign(&draft.bundle, signer).map_err(Error::command)?;
-    draft.signed(&bundle).map_err(Error::command)
+    let signed = draft.signed(&bundle).map_err(Error::command)?;
+    Ok(match begun {
+        Some(Begun { copy, step }) => FillMount {
+            copy,
+            step,
+            ..signed
+        },
+        None => signed,
+    })
 }
 
 /// What a restore signed, on this computer until the same one makes another copy. It holds no
@@ -861,7 +873,6 @@ struct Kept(PathBuf);
 struct Begun {
     copy: CopyStep,
     step: Signed<CopyStep>,
-    versions: Vec<Signed<ServiceVersion>>,
 }
 
 impl Kept {
@@ -885,22 +896,12 @@ impl Kept {
 
     /// What an earlier run of the same command signed. An unreadable one is none: a new
     /// signature then makes a new copy.
-    fn read(&self) -> Option<FillMount> {
-        let begun: Begun = serde_json::from_slice(&std::fs::read(&self.0).ok()?).ok()?;
-        Some(FillMount {
-            copy: begun.copy,
-            step: begun.step,
-            versions: begun.versions,
-        })
+    fn read(&self) -> Option<Begun> {
+        serde_json::from_slice(&std::fs::read(&self.0).ok()?).ok()
     }
 
-    fn write(&self, signed: &FillMount) -> Result<(), Error> {
-        let begun = Begun {
-            copy: signed.copy.clone(),
-            step: signed.step.clone(),
-            versions: signed.versions.clone(),
-        };
-        let contents = serde_json::to_vec(&begun).map_err(Error::command)?;
+    fn write(&self, begun: &Begun) -> Result<(), Error> {
+        let contents = serde_json::to_vec(begun).map_err(Error::command)?;
         replace(&self.0, &contents, OWNER_ONLY)
             .map_err(|error| Error::from(std::io::Error::from(error)))
     }
