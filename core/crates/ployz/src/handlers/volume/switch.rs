@@ -363,14 +363,19 @@ pub(super) fn unfinished(
     to: &DockerVolumeName,
 ) -> Option<Error> {
     let deployed = deployed.filter(|deployed| !run::finished_everywhere(deployed))?;
-    let back: Vec<_> = (services.iter())
-        .filter(|switching| went_back(&deployed.outcome, &switching.service))
-        .collect();
+    let back = back(deployed, services);
     let error = Error::coded(RpcErrorCode::Internal, stopped_short(&back, to));
     Some(match back.is_empty() {
         true => error.hint(Rerun::again(root)).outcome(),
         false => error.outcome(),
     })
+}
+
+/// Those of `services` whose old copy runs again because the new one didn't start.
+pub(super) fn back<'a>(deployed: &Deployed, services: &'a [Switching]) -> Vec<&'a Switching> {
+    (services.iter())
+        .filter(|switching| went_back(&deployed.outcome, &switching.service))
+        .collect()
 }
 
 fn went_back<E>(outcome: &DeployOutcome<E>, service: &ServiceName) -> bool {

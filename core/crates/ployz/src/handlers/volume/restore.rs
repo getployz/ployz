@@ -171,6 +171,10 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
             "outcome": deployed.as_ref().map(|deployed| &deployed.outcome),
         });
         if let Some(error) = short {
+            let copy_was_used = |deployed: &Deployed| !switch::back(deployed, &services).is_empty();
+            if deployed.as_ref().is_some_and(copy_was_used) {
+                kept.forget();
+            }
             return Err(out.failed_after(answer, error));
         }
         kept.forget();
