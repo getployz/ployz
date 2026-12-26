@@ -86,7 +86,7 @@ has loaded the new routes. While one is cut off, visitors to your other servers 
 version. The old replicas keep running, since the cut-off server may still use them. Once it's
 back, run `ployz deploy`.
 
-A service with a volume can't be replaced until your other servers agree the server is off, about
+A service with a volume can't be replaced until your other servers have lost the server for about
 5 minutes. A deploy before then fails and the old version serves again.
 
 Ployz waits up to five minutes, then keeps the new replicas, exits 3 and names each old one it
