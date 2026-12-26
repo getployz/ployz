@@ -81,7 +81,8 @@ pub fn way_back(name: &str) -> String {
     format!("reconnect the Server that wrote {name}, or {RESTORE_BACKUP}")
 }
 
-const RESTORE_BACKUP: &str = "restore a backup as a new Volume with ployz volume restore --backup <digest> --into <new name>";
+const RESTORE_BACKUP: &str =
+    "restore a backup as a new Volume with ployz volume restore <volume> --from <backup>";
 
 #[cfg(test)]
 mod tests {
@@ -109,7 +110,7 @@ mod tests {
         super::no_writer_message(name, copies, operator, trashed_on, None)
     }
 
-    const RESTORE_A_BACKUP: &str = "ployz volume restore --backup <digest> --into <new name>";
+    const RESTORE_A_BACKUP: &str = "ployz volume restore <volume> --from <backup>";
 
     #[test]
     fn no_writer_message_tries_the_only_copy_and_falls_back_to_a_backup() {
@@ -132,7 +133,7 @@ mod tests {
         let copies = [copy("fsn-2", CopyRole::Slot), copy("hel-1", CopyRole::Slot)];
         for operator in [Operator::Cloud, Operator::Cli] {
             let message = no_writer_message("data", &copies, operator, None);
-            assert!(!message.contains("--from"), "{message}");
+            assert!(!message.contains("promote"), "{message}");
             assert!(message.contains(RESTORE_A_BACKUP), "{message}");
         }
     }
@@ -153,7 +154,7 @@ mod tests {
             assert!(!cli.contains("--server"), "{cli}");
             assert!(cli.contains(RESTORE_A_BACKUP), "{cli}");
             for message in [&cloud, &cli] {
-                assert!(!message.contains("--from"), "{message}");
+                assert!(!message.contains("promote"), "{message}");
                 assert!(message.contains("trash ls"), "{message}");
             }
         }

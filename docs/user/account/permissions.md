@@ -30,7 +30,7 @@ and so does an agent removing or forgetting a server. No setting changes this.
 A change is destructive when it:
 
 - removes a service or a volume;
-- restores a volume, which loses the writes made since that copy;
+- restores a volume, which switches its service to an older copy;
 - removes or forgets a server;
 - loses a volume's data or recent writes in any other way.
 

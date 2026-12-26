@@ -819,3 +819,28 @@ fn a_volume_change_is_refused_on_other_data_or_beside_a_second_copy() {
         assert!(overlay.targets.is_empty(), "{why}");
     }
 }
+
+#[test]
+fn a_service_moves_onto_a_volume_another_service_uses_only_when_both_share_it() {
+    let (old, new) = (volume("data", 1), volume("data-2", 2));
+    let beside = |shared: bool| {
+        let specs = [("web", 'a', &old), ("reports", 'b', &new)].map(|(called, of, on)| {
+            let mut spec = database(on, false);
+            spec.name = name(called);
+            if shared {
+                let pg = crate::ServiceVolumeReference::parse("pg").unwrap();
+                spec.container.shared_writes.insert(pg);
+            }
+            running(id(of), &spec)
+        });
+        overlay(&edited(vec![switch(&old, &new)]), &base(&specs))
+    };
+    let used = beside(false);
+    let in_use = ConflictKind::InUse {
+        volume: "data-2".into(),
+        by: name("reports"),
+    };
+    assert_eq!(kinds(&used), [&in_use]);
+    assert!(used.targets.is_empty());
+    assert_eq!(only(&beside(true)).spec.name, name("web"));
+}

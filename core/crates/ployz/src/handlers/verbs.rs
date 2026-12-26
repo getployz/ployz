@@ -1188,6 +1188,13 @@ pub(crate) const VOLUME_MIRROR_RM: Verb = Verb::cloud(
     Run::Result(volume::mirror::remove),
 )
 .docs("reference/cli/volume.md");
+pub(crate) const VOLUME_MOUNT: Verb = Verb::cloud(
+    "volume mount",
+    Always,
+    volume::switch::mount_command,
+    Run::Result(volume::switch::mount),
+)
+.docs("services/backups.md");
 pub(crate) const VOLUME_RENAME: Verb = Verb::cloud(
     "volume rename",
     Never,
@@ -1196,11 +1203,11 @@ pub(crate) const VOLUME_RENAME: Verb = Verb::cloud(
 );
 pub(crate) const VOLUME_RESTORE: Verb = Verb::cloud(
     "volume restore",
-    Never,
-    volume::backup::restore_command,
-    Run::Result(unavailable::result),
+    Always,
+    volume::restore::command,
+    Run::Result(volume::restore::run),
 )
-.docs("reference/cli/volume.md");
+.docs("services/backups.md");
 pub(crate) const VOLUME_RM: Verb = Verb::cloud(
     "volume rm",
     Always,
@@ -1258,13 +1265,6 @@ pub(crate) const TRASH_RM: Verb = Verb::cloud(
 )
 .docs("reference/cli/trash.md")
 .needs(Permission::TrashDelete);
-pub(crate) const VOLUME_ROLLBACK: Verb = Verb::cloud(
-    "volume rollback",
-    Always,
-    volume::snapshot::rollback_command,
-    Run::Result(unavailable::result),
-)
-.docs("reference/cli/volume.md");
 pub(crate) const VOLUME_SNAPSHOT: Verb = Verb::cloud(
     "volume snapshot",
     Never,
@@ -1467,10 +1467,10 @@ pub(crate) const VERBS: &[Verb] = &[
     VOLUME_MIRROR,
     VOLUME_MIRROR_LS,
     VOLUME_MIRROR_RM,
+    VOLUME_MOUNT,
     VOLUME_RENAME,
     VOLUME_RESTORE,
     VOLUME_RM,
-    VOLUME_ROLLBACK,
     VOLUME_SET,
     VOLUME_SNAPSHOT,
     VOLUME_SNAPSHOTS,

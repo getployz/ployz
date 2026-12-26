@@ -1356,3 +1356,115 @@ async fn a_volume_change_is_refused_under_a_rule_or_across_servers_before_any_ch
         "any other change deploys as before"
     );
 }
+
+/// What the Servers run of `api` from its copies' `(volume, rotation, held for a stopped run)`,
+/// oldest first, each one replaced by the next.
+fn copies_on(copies: &[(&str, CopyRotation, bool)]) -> super::Observed {
+    let server = fixture('1', "s");
+    let value = (copies.iter().zip('1'..))
+        .map(|((volume, rotation, held), hex)| {
+            let mut copy = running_on(&server, hex);
+            copy.try_update(|parts| {
+                parts.namespace = Namespace::parse("shop--production").unwrap();
+                parts.resolved_spec = on(&mounted(volume, false), "db")
+                    .to_resolved(service_id('a'), ResolvedUpdateConfig::default())
+                    .unwrap();
+                parts.rotation = Some(rotation.clone());
+                if *held {
+                    parts.runtime = ployz_core::ContainerRuntimeObservation::Exited { code: 0 };
+                    parts.handed_off = Some(DeploymentLogId::parse("cut-short").unwrap());
+                    parts.replaced_by =
+                        Some(ployz_core::ContainerId::parse("2".repeat(64)).unwrap());
+                }
+            })
+            .unwrap();
+            copy
+        })
+        .collect();
+    super::Observed::of(
+        Vec::new(),
+        ployz_core::derive_live_services(ployz_core::PartialResult {
+            successes: vec![ployz_core::MachineSuccess {
+                machine_id: server.id,
+                value,
+            }],
+            failures: Vec::new(),
+            omissions: Vec::new(),
+        }),
+        None,
+    )
+}
+
+/// A switch cut short after its new copy started reads as on the new Volume, though nothing
+/// reaches that copy and the next Deploy brings the old one back.
+#[test]
+fn a_switch_is_finished_only_once_its_new_copy_is_in_service() {
+    use super::Stand;
+    let namespace = Namespace::parse("shop--production").unwrap();
+    let held = CopyRotation::Held(DeploymentLogId::parse("cut-short").unwrap());
+    let old = ("data", held, true);
+    let new = |rotation| ("data-2", rotation, false);
+    let name = |spec: &ployz_core::ResolvedServiceSpec| {
+        let source = &spec.volume_graph().mounted_volumes().next().unwrap().source;
+        source.declared_name().map(ToString::to_string)
+    };
+    let onto = mounted("data-2", false).birth;
+    for (why, copies, still_on, stand, put_back) in [
+        (
+            "cut before the new copy",
+            vec![old.clone()],
+            Some("data"),
+            Stand::Down,
+            true,
+        ),
+        (
+            "cut before the new copy is in service",
+            vec![old.clone(), new(CopyRotation::Pending)],
+            Some("data"),
+            Stand::Unreached,
+            true,
+        ),
+        (
+            "cut before the old copy is removed",
+            vec![old, new(CopyRotation::In)],
+            None,
+            Stand::Switched,
+            false,
+        ),
+        (
+            "finished",
+            vec![new(CopyRotation::In)],
+            None,
+            Stand::Switched,
+            true,
+        ),
+        (
+            "put back",
+            vec![("data", CopyRotation::In, false)],
+            None,
+            Stand::Back,
+            true,
+        ),
+        (
+            "put back, and not reached yet",
+            vec![("data", CopyRotation::Pending, false)],
+            None,
+            Stand::Unsettled,
+            true,
+        ),
+    ] {
+        let live = copies_on(&copies);
+        let on = (live.handed_off(&namespace, service_id('a'))).and_then(name);
+        assert_eq!(on.as_deref(), still_on, "{why}");
+        assert_eq!(
+            live.stand(&namespace, service_id('a'), &onto),
+            stand,
+            "{why}"
+        );
+        assert_eq!(
+            live.base(&namespace).placeable().count() == 1,
+            put_back,
+            "{why}"
+        );
+    }
+}
