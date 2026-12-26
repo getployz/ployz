@@ -133,7 +133,7 @@ mod tests {
         let copies = [copy("fsn-2", CopyRole::Slot), copy("hel-1", CopyRole::Slot)];
         for operator in [Operator::Cloud, Operator::Cli] {
             let message = no_writer_message("data", &copies, operator, None);
-            assert!(!message.contains("--from"), "{message}");
+            assert!(!message.contains("promote"), "{message}");
             assert!(message.contains(RESTORE_A_BACKUP), "{message}");
         }
     }
@@ -154,7 +154,7 @@ mod tests {
             assert!(!cli.contains("--server"), "{cli}");
             assert!(cli.contains(RESTORE_A_BACKUP), "{cli}");
             for message in [&cloud, &cli] {
-                assert!(!message.contains("--from"), "{message}");
+                assert!(!message.contains("promote"), "{message}");
                 assert!(message.contains("trash ls"), "{message}");
             }
         }

@@ -101,8 +101,8 @@ ployz volume restore data --from <digest>
 ```
 
 It copies the backup into a new volume, then switches your service to it with a brief stop. Only a
-person at a terminal can confirm it. If it stops, run the same command again. The server
-needs room for both.
+person at a terminal can confirm it. If it stops, run it again. The server needs room
+for both.
 
 The old volume keeps everything written since the backup, but isn't backed up any more. Go back
 with the command the restore prints, such as `ployz volume mount data --service db`.

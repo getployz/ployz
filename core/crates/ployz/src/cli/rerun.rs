@@ -13,10 +13,11 @@ use std::str::FromStr;
 
 use clap::parser::ValueSource;
 use clap::{Arg, ArgAction, ArgMatches, Command};
+use ployz_core::backup::ManifestDigest;
 use ployz_core::config::FileMode;
 use ployz_core::{
-    ClusterName, ConfigFileName, ConfigName, DomainPrefix, EnvironmentName, Hint, IngressHost,
-    MachineId, MachineLabelKey, MachineRelease, Namespace, ProjectName,
+    ClusterName, ConfigFileName, ConfigName, ContainerPath, DomainPrefix, EnvironmentName, Hint,
+    IngressHost, MachineId, MachineLabelKey, MachineRelease, Namespace, ProjectName,
     ProvisionedVolumeMaximumBytes, RetryCommand, SealingPublicKey, ServiceName, StorageChoice,
     StoragePreparation, TrashId, VolumeName,
 };
@@ -537,6 +538,12 @@ fn path(typed: &str) -> Option<Shown> {
     ExistingPath::parse(typed).map(|path| super::shown::of(&path))
 }
 
+fn container_path(typed: &str) -> Option<Shown> {
+    ContainerPath::parse(typed)
+        .ok()
+        .map(|path| super::shown::of(&path))
+}
+
 fn image(typed: &str) -> Option<Shown> {
     ImageReference::parse(typed).map(|image| super::shown::of(&image))
 }
@@ -599,7 +606,9 @@ const PARSED: [(&str, Parse); 50] = [
     ("file", parsed::<ConfigFileName>),
     ("first", label),
     ("fix", minted),
-    ("from", |typed| any(typed, &[label, path])),
+    ("from", |typed| {
+        any(typed, &[label, named::<ManifestDigest>, path])
+    }),
     ("from-env-file", path),
     ("host", parsed::<IngressHost>),
     ("id", minted),
@@ -645,7 +654,12 @@ const PARSED: [(&str, Parse); 50] = [
     }),
     ("region", label),
     ("server", |typed| any(typed, &[label, parsed::<MachineId>])),
-    ("service", service),
+    ("service", |typed| {
+        any(
+            typed,
+            &[service, |typed| pair(typed, ":", service, container_path)],
+        )
+    }),
     ("service-or-container", |typed| {
         any(typed, &[service, |typed| pair(typed, ":", service, label)])
     }),

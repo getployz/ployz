@@ -88,19 +88,13 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
             None => on(&authoring, volume.as_str())?,
         };
         let Some(first) = services.first() else {
-            // An earlier run stopped after its switch, before it could say so.
-            let done = match &begun {
-                Some(begun) => on(&authoring, &begun.copy.birth.name)?,
-                None => Vec::new(),
-            };
-            let (Some(begun), false) = (begun, done.is_empty()) else {
+            let Some((done, into)) = switched_by(&authoring, begun.as_ref())? else {
                 return Err(nobody_on(&authoring, &volume));
             };
             kept.forget();
-            let into = &begun.copy.birth.name;
             return Ok(out.done(
                 &json!({ "volume": volume, "from": from, "into": into }),
-                format!("{} already runs on {into}.", names(&done)),
+                format!("Already switched {} to {into}.", names(&done)),
             )?);
         };
         let old = &first.on.volume.name;
@@ -163,15 +157,20 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
         let signing = (&signer, begun);
         let deployed =
             fill_and_switch(root, &mut authoring, (&patch, terms), signing, &kept).await?;
+        let short = switch::unfinished(root, deployed.as_ref(), &services, &into);
+        let undo = (services.iter())
+            .map(|switching| switching.undo(root))
+            .collect::<Result<Vec<_>, _>>()?;
         let answer = json!({
             "volume": volume,
             "from": from,
             "into": into,
+            "undo": short.is_none().then_some(&undo),
             "server": server,
             "services": services.iter().map(|switching| &switching.service).collect::<Vec<_>>(),
             "outcome": deployed.as_ref().map(|deployed| &deployed.outcome),
         });
-        if let Some(error) = switch::unfinished(root, deployed.as_ref(), &services, &into) {
+        if let Some(error) = short {
             return Err(out.failed_after(answer, error));
         }
         kept.forget();
@@ -182,8 +181,8 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
                 names(&services)
             ),
         )?;
-        for switching in &services {
-            ui::hint(&switching.undo(root)?);
+        for undo in undo {
+            ui::hint(&Hint::Undo(undo));
         }
         Ok(done)
     })
@@ -208,6 +207,19 @@ fn on(authoring: &Authoring, volume: &str) -> Result<Vec<Switching>, Error> {
         }
     }
     Ok(switching)
+}
+
+/// What an earlier run switched, and to which Volume, when it stopped before it could say so.
+fn switched_by<'a>(
+    authoring: &Authoring,
+    begun: Option<&'a FillMount>,
+) -> Result<Option<(Vec<Switching>, &'a str)>, Error> {
+    let Some(begun) = begun else {
+        return Ok(None);
+    };
+    let into = begun.copy.birth.name.as_str();
+    let done = on(authoring, into)?;
+    Ok((!done.is_empty()).then_some((done, into)))
 }
 
 fn nobody_on(authoring: &Authoring, volume: &VolumeName) -> Error {
@@ -396,8 +408,8 @@ fn says(
     let taken = taken_at.day_and_time(Timestamp::now());
     [
         format!("{services} will run on a copy of {volume} from {taken}, on {server}."),
-        format!("Once the copy is made, {services} stops briefly for the switch."),
-        format!("Anything written since then stays in {old}."),
+        format!("Once the copy is made, the switch stops {services} briefly."),
+        format!("Anything written since {taken} stays in {old}."),
     ]
 }
 
@@ -428,7 +440,8 @@ fn window() -> (Timestamp, Timestamp) {
 }
 
 /// Fill the new Volume and switch, under what an earlier run signed when that still holds, else
-/// under a new signature of the same copy, kept before a Server sees it.
+/// under a new signature of the same copy, kept before a Server sees it. A Server that refused
+/// a copy refuses it for good, so that one is forgotten and the next run makes another.
 async fn fill_and_switch(
     root: &ArgMatches,
     authoring: &mut Authoring,
@@ -474,7 +487,6 @@ async fn fill_and_switch(
         if again && (changed || refused) {
             continue;
         }
-        // A Server that refused this copy refuses it for good, so the next run makes another.
         if refused {
             kept.forget();
         }

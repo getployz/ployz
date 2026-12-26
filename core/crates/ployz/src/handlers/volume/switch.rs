@@ -124,10 +124,10 @@ impl Switching {
     }
 
     /// The command that puts it back on the Volume it is on now.
-    pub(super) fn undo(&self, root: &ArgMatches) -> Result<Hint, Error> {
+    pub(super) fn undo(&self, root: &ArgMatches) -> Result<String, Error> {
         let (volume, service) = (self.on.volume.name.to_string(), self.flag());
         let words = ["volume", "mount", &volume, "--service", &service];
-        Ok(Hint::Undo(here(root, &words)?))
+        here(root, &words)
     }
 }
 
@@ -298,17 +298,25 @@ pub(in crate::handlers) fn mount(root: &ArgMatches, out: Answer) -> Result<Done,
         );
         let (deployed, ()) = tokio::join!(deploying, telling(events));
         let deployed = deployed.map_err(|error| refused(root, error))?;
+        let short = unfinished(
+            root,
+            deployed.as_ref(),
+            std::slice::from_ref(&switching),
+            &name,
+        );
+        let undo = switching.undo(root)?;
         let answer = json!({
             "service": service,
             "volume": volume,
-            "switched": true,
+            "switched": short.is_none(),
+            "undo": short.is_none().then_some([&undo]),
             "outcome": deployed.as_ref().map(|deployed| &deployed.outcome),
         });
-        if let Some(error) = unfinished(root, deployed.as_ref(), std::slice::from_ref(&switching), &name) {
+        if let Some(error) = short {
             return Err(out.failed_after(answer, error));
         }
         let done = out.done(&answer, format!("Switched {service} to {volume}."))?;
-        ui::hint(&switching.undo(root)?);
+        ui::hint(&Hint::Undo(undo));
         Ok(done)
     })
 }
