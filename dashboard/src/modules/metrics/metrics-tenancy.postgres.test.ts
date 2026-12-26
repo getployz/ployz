@@ -1,12 +1,16 @@
 import { execFile as execFileCallback } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { Effect } from "effect";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { AppConfig } from "#/server/config.server";
 import { testConfigLayer } from "#/test/config-environment";
 import { DISK_METRIC, HOST_METRICS, SERVICE_METRICS, VOLUME_METRICS, hostHistory, serviceHistory } from "./metrics-history";
-import { countCrashEvents, latestReading, readCrashEvents, readDiskRows, readHostRows, readMachineServiceRows, readServiceRows, readVolumeRows } from "./metrics-store.server";
+import { countCrashEvents, latestReading, readCrashEvents, readDiskRows, readHostRows, readMachineServiceRows, readOrganizationHostMeterReadings, readServiceRows, readVolumeRows } from "./metrics-store.server";
+import { stepFor } from "./metrics-series";
 import { serviceUses } from "./metrics-summary";
 
 const execFile = promisify(execFileCallback);
@@ -22,26 +26,31 @@ async function send(body: string, query = "") {
   const response = await fetch(`${clickhouse}/${query}`, { method: "POST", headers: { authorization }, body });
   const text = await response.text();
   if (!response.ok) throw new Error(text);
+  return text;
 }
 
-/** ClickHouse reads a DateTime64 as text in its server's zone, which the container keeps at UTC. */
-const clickhouseTime = (seconds: number) => new Date(seconds * 1000).toISOString().replace("T", " ").slice(0, 19);
+const clickhouseTime = (seconds: number) => new Date(seconds * 1000).toISOString();
 
 const insert = (table: string, rows: ReadonlyArray<object>) =>
-  send(rows.map((row) => JSON.stringify(row)).join("\n"), `?query=${encodeURIComponent(`INSERT INTO otel.${table} FORMAT JSONEachRow`)}`);
+  send(rows.map((row) => JSON.stringify(row)).join("\n"), `?query=${encodeURIComponent(`INSERT INTO otel.${table} SETTINGS date_time_input_format = 'best_effort' FORMAT JSONEachRow`)}`);
 
+const migrate = (env: Readonly<Record<string, string>> = {}) => execFile(process.execPath, ["scripts/observe-migrate.ts"], {
+  cwd: process.cwd(),
+  env: { ...process.env, OBSERVE_CLICKHOUSE_URL: clickhouse, CLICKHOUSE_USER: "otel", CLICKHOUSE_PASSWORD: PASSWORD, ...env },
+});
+
+/** The server's dates start at 18:15 UTC, inside a ten-minute slot. */
 beforeAll(async () => {
   await docker("run", "--detach", "--rm", "--name", container, "--publish", "127.0.0.1::8123", "--tmpfs", "/var/lib/clickhouse:rw",
-    "--env", "CLICKHOUSE_USER=otel", "--env", `CLICKHOUSE_PASSWORD=${PASSWORD}`, "--env", "CLICKHOUSE_DB=otel", "clickhouse/clickhouse-server:25.8");
+    "--env", "TZ=Asia/Kathmandu", "--env", "CLICKHOUSE_USER=otel", "--env", `CLICKHOUSE_PASSWORD=${PASSWORD}`, "--env", "CLICKHOUSE_DB=otel", "clickhouse/clickhouse-server:25.8");
   const { stdout } = await docker("port", container, "8123/tcp");
   clickhouse = `http://127.0.0.1:${stdout.trim().split("\n")[0]?.split(":").at(-1)}`;
   await vi.waitFor(async () => {
     if (!(await fetch(`${clickhouse}/ping`)).ok) throw new Error("not yet");
   }, { timeout: 60_000, interval: 1000 });
-  await execFile(process.execPath, ["scripts/observe-migrate.ts"], {
-    cwd: process.cwd(),
-    env: { ...process.env, OBSERVE_CLICKHOUSE_URL: clickhouse, CLICKHOUSE_USER: "otel", CLICKHOUSE_PASSWORD: PASSWORD },
-  });
+  await migrate();
+  // Unmerged, the rows a read takes are the same on every run.
+  await send("SYSTEM STOP MERGES");
   await seed();
 }, 180_000);
 
@@ -81,6 +90,18 @@ const SHARED_SERVICE = "api";
 const SHARED_MEMORY = { [NAMESPACE]: 300, [OTHER_NAMESPACE]: 700 } as const;
 
 const DISK_MACHINE = "machine-disk";
+
+/** A Server and its Service that both Organizations run, sampled every ten seconds for six whole UTC days up to `LONG_END`. */
+const LONG_MACHINE = "machine-long";
+const LONG_SERVICE = "long";
+const LONG_VOLUME = "vol-long";
+const LONG_EVERY = 10;
+const DAY = 86_400;
+const LONG_START = (Math.floor(NOW / DAY) - 6) * DAY;
+const LONG_SAMPLES = 6 * DAY / LONG_EVERY;
+const LONG_END = LONG_START + 6 * DAY - LONG_EVERY;
+/** What the long Server's gauges read, and its counters grow by each second. */
+const LONG_LEVEL = { "org-a": 1000, "org-b": 7000 } as const;
 
 /** Each Organization's CPU counter grows by its own amount, so a leaked row changes the sum. */
 const GROWTH = { "org-a": 10, "org-b": 500 } as const;
@@ -148,6 +169,34 @@ async function seed() {
     ResourceAttributes: { "ployz.org": org, "ployz.machine": SHARED_MACHINE, "ployz.namespace": namespace, "ployz.service.name": SHARED_SERVICE, "container.id": `${org}-${namespace}` },
     MetricName: metric, Attributes: {}, TimeUnix: clickhouseTime(time), Value: org === "org-b" ? value * 2 : value, IsMonotonic: monotonic,
   }))))));
+  // One insert, so each day of an Organization is one part that holds all its series, as merged parts do.
+  const long = (org: (typeof ORGANIZATIONS)[number], series: ReadonlyArray<{ metric: string; attributes?: string; container?: string; value: string; counter: boolean }>, table = "otel_metrics_sum") => send(`
+    INSERT INTO otel.${table} (ResourceAttributes, MetricName, Attributes, TimeUnix, Value${table === "otel_metrics_sum" ? ", IsMonotonic" : ""})
+    SELECT * FROM (${series.map(({ metric, attributes = "map()", container, value, counter }) => `
+      WITH ${LONG_END} - number * ${LONG_EVERY} AS at, ${LONG_LEVEL[org]} AS level
+      SELECT map('ployz.org', '${org}', 'ployz.machine', '${LONG_MACHINE}'${container === undefined ? "" : `, 'ployz.namespace', '${NAMESPACE}', 'ployz.service.name', '${LONG_SERVICE}', 'container.id', '${container}'`}),
+        '${metric}', ${attributes}, toDateTime64(at, 9), toFloat64(${value})${table === "otel_metrics_sum" ? `, ${counter}` : ""}
+      FROM numbers(${LONG_SAMPLES})`).join(" UNION ALL ")})
+    SETTINGS max_insert_threads = 1, max_threads = 1, min_insert_block_size_rows = 10000000, min_insert_block_size_bytes = 0`);
+  for (const org of ORGANIZATIONS) {
+    await long(org, [
+      { metric: HOST_METRICS.cpu, attributes: "map('cpu', 'cpu0', 'state', 'user')", value: "at * 0.25", counter: true },
+      { metric: HOST_METRICS.cpu, attributes: "map('cpu', 'cpu0', 'state', 'idle')", value: "at * 0.75", counter: true },
+      { metric: HOST_METRICS.network, attributes: "map('device', 'eth0', 'direction', 'receive')", value: "at * level", counter: true },
+      { metric: HOST_METRICS.network, attributes: "map('device', 'eth0', 'direction', 'transmit')", value: "at * level * 2", counter: true },
+      { metric: HOST_METRICS.memoryTotal, value: "level * 10", counter: false },
+      { metric: HOST_METRICS.memoryAvailable, value: "level + if(number % 2 = 0, 1, -1)", counter: false },
+      { metric: SERVICE_METRICS.memory, container: "long-1", value: "level + if(number % 2 = 0, 1, -1)", counter: false },
+      { metric: SERVICE_METRICS.memoryLimit, container: "long-1", value: "if(number % 2 = 0, 0, level * 2)", counter: false },
+      { metric: SERVICE_METRICS.cpu, container: "long-1", value: `(at - ${LONG_START}) * level * 1e6`, counter: true },
+      { metric: SERVICE_METRICS.rx, container: "long-1", attributes: "map('interface', 'eth0')", value: "at * level", counter: true },
+      { metric: SERVICE_METRICS.tx, container: "long-1", attributes: "map('interface', 'eth0')", value: "at * level * 2", counter: true },
+      { metric: SERVICE_METRICS.io, container: "long-1", attributes: "map('device_major', '8', 'device_minor', '0', 'operation', 'read')", value: "at * level * 3", counter: true },
+      { metric: SERVICE_METRICS.io, container: "long-1", attributes: "map('device_major', '8', 'device_minor', '0', 'operation', 'write')", value: "at * level * 4", counter: true },
+      { metric: VOLUME_METRICS.write, attributes: `map('ployz.namespace', '${NAMESPACE}', 'ployz.volume', '${LONG_VOLUME}')`, value: "at * level", counter: true },
+    ]);
+    await long(org, [{ metric: DISK_METRIC, attributes: "map('kind', 'total')", value: "level * 10", counter: false }, { metric: DISK_METRIC, attributes: "map('kind', 'free')", value: "level", counter: false }], "otel_metrics_gauge");
+  }
   // One replica exiting 1 every 6 s for the last hour, newest 10 s ago.
   await insert("otel_logs", Array.from({ length: LOOP_EVENTS }, (_, index) => ({
     Timestamp: clickhouseTime(NOW - 10 - index * 6), Body: "container exited", ResourceAttributes: { "ployz.org": "org-a", "ployz.machine": FAN_MACHINE },
@@ -256,10 +305,10 @@ it("reads a rollout with no overlap as one replica's memory, and a limit that is
 
 it("reads when a Machine or Service last sent a reading, for the session's Organization alone", async () => {
   const since = (NOW - 300) * 1000;
-  expect(await asOrganization(latestReading("org-a", { machine: FAN_MACHINE }, since))).toBe(TIMES[1] * 1000);
-  expect(await asOrganization(latestReading("org-b", { namespace: NAMESPACE, service: SERVICE }, since))).toBe(TIMES[1] * 1000);
-  expect(await asOrganization(latestReading("org-c", { machine: MACHINE }, since))).toBeNull();
-  expect(await asOrganization(latestReading("org-a", { machine: MACHINE }, (NOW - 30) * 1000))).toBeNull();
+  expect(await asOrganization(latestReading("org-a", { machine: FAN_MACHINE }, since, range.stepMs))).toBe(TIMES[1] * 1000);
+  expect(await asOrganization(latestReading("org-b", { namespace: NAMESPACE, service: SERVICE }, since, range.stepMs))).toBe(TIMES[1] * 1000);
+  expect(await asOrganization(latestReading("org-c", { machine: MACHINE }, since, range.stepMs))).toBeNull();
+  expect(await asOrganization(latestReading("org-a", { machine: MACHINE }, (NOW - 30) * 1000, range.stepMs))).toBeNull();
 }, 60_000);
 
 it("reads a Server's Services in the Namespaces the caller may read alone, and none of another Organization's", async () => {
@@ -271,4 +320,142 @@ it("reads a Server's Services in the Namespaces the caller may read alone, and n
   expect(await read("org-a", [])).toEqual([]);
   expect(await read("org-a", ["elsewhere"])).toEqual([]);
   expect(await read("org-c", null)).toEqual([]);
+}, 60_000);
+
+/** The time now, with no earlier read left for ClickHouse to answer the next from. */
+const startReads = async () => {
+  await send("SYSTEM DROP QUERY CONDITION CACHE");
+  return (await send("SELECT toUnixTimestamp64Micro(now64(6))")).trim();
+};
+
+/** The metrics reads since `started`, each with the rows ClickHouse read for it, most first. */
+const readsSince = async (started: string) => {
+  await send("SYSTEM FLUSH LOGS");
+  const text = await send(`SELECT read_rows, substring(query, 1, 160) FROM system.query_log WHERE type = 'QueryFinish' AND query_start_time_microseconds >= fromUnixTimestamp64Micro(${started})
+    AND hasAny(tables, ['otel.otel_metrics_sum', 'otel.otel_metrics_gauge']) AND Settings['readonly'] = '2' ORDER BY read_rows DESC FORMAT TSV`);
+  return text.trim().split("\n").map((line) => ({ rows: Number(line.split("\t")[0]), query: line }));
+};
+
+/** Every range starts and ends inside a ten-minute slot. */
+it.each([
+  { name: "one slot a bucket", days: [3.4, 5.9], stepMs: 600_000 },
+  { name: "two slots a bucket", days: [1.6, 5.9], stepMs: 1_200_000 },
+  { name: "a range that ended days ago", days: [0.4, 2.9], stepMs: 600_000 },
+])("reads a long range from ten-minute aggregates, whole at both edges and for the session's Organization alone: $name", async ({ days: [from = 0, to = 0], stepMs }) => {
+  const window = { from: (LONG_START + from * DAY) * 1000 + 123_456, to: (LONG_START + to * DAY) * 1000 + 4321 };
+  expect(stepFor(window)).toBe(stepMs);
+  const reading = { window, stepMs, at: window.to };
+  const first = Math.floor(window.from / stepMs) * stepMs;
+  const buckets = Array.from({ length: Math.floor((window.to - first) / stepMs) + 1 }, (_, index) => first + index * stepMs);
+  const newest = (Math.floor(window.to / 600_000) + 1) * 600_000 - LONG_EVERY * 1000;
+  const started = await startReads();
+  for (const org of ORGANIZATIONS) {
+    const level = LONG_LEVEL[org];
+    const rate = (times: number) => expect.closeTo(level * times, 6);
+    const rows = [
+      ...await asOrganization(readServiceRows(org, reading, NAMESPACE, LONG_SERVICE)),
+      ...await asOrganization(readVolumeRows(org, reading, [`${NAMESPACE}_${LONG_VOLUME}`])),
+    ];
+    expect(Math.max(...rows.map((row) => row.sampledAt))).toBe(newest);
+    const { points, servers } = serviceHistory(rows, [], reading);
+    expect(points.map((point) => point.at)).toEqual(buckets);
+    expect(servers[0]?.gaps).toEqual([]);
+    for (const point of points.slice(0, -1)) {
+      expect(point).toEqual({ at: point.at, cpu: rate(0.001), memory: level, memoryLimit: level, netIn: rate(1), netOut: rate(2), diskRead: rate(3), diskWrite: rate(5) });
+    }
+    const host = await asOrganization(readHostRows(org, reading, LONG_MACHINE));
+    const disk = await asOrganization(readDiskRows(org, reading, LONG_MACHINE));
+    const hostPoints = hostHistory(host, disk, reading).points;
+    expect(hostPoints.map((point) => point.at)).toEqual(buckets);
+    for (const point of hostPoints.slice(0, -1)) {
+      expect(point).toEqual({
+        at: point.at, cpuBusy: expect.closeTo(0.25, 9), memory: { total: level * 10, available: level },
+        interfaces: { eth0: { rx: rate(1), tx: rate(2) } }, disk: { total: level * 10, free: level },
+      });
+    }
+    for (const [namespaces, services] of [[null, [LONG_SERVICE]], [[NAMESPACE], [LONG_SERVICE]], [["elsewhere"], []]] as const) {
+      const uses = serviceUses(await asOrganization(readMachineServiceRows(org, reading, LONG_MACHINE, namespaces)), window, stepMs, false, new Map());
+      expect(uses.map((use) => use.service)).toEqual(services);
+    }
+    expect(await asOrganization(latestReading(org, { machine: LONG_MACHINE }, window.from, stepMs))).toBe(LONG_END * 1000);
+    expect(await asOrganization(latestReading(org, { namespace: NAMESPACE, service: LONG_SERVICE }, window.from, stepMs))).toBe(LONG_END * 1000);
+    const meters = await asOrganization(readOrganizationHostMeterReadings(org, reading, window.to + 3_600_000));
+    expect(meters.latestByMachine.get(LONG_MACHINE)).toBe(LONG_END * 1000);
+  }
+  expect(await asOrganization(readServiceRows("org-c", reading, NAMESPACE, LONG_SERVICE))).toEqual([]);
+  // An expression that drifts from the projection's still answers, from raw samples. ClickHouse names the projection when any
+  // part of a query used it, so one branch's drift shows only in the rows: no fewer than one series's samples.
+  const oneSeries = (window.to - window.from) / 1000 / LONG_EVERY;
+  expect((await readsSince(started)).filter((read) => read.rows >= oneSeries)).toEqual([]);
+}, 60_000);
+
+/** The rows ClickHouse reads for the long Server's chart over these days of its history. */
+const hostRowsRead = async (from: number, to: number, stepMs = 600_000) => {
+  const started = await startReads();
+  await asOrganization(readHostRows("org-a", { window: { from: (LONG_START + from * DAY) * 1000, to: (LONG_START + to * DAY) * 1000 }, stepMs }, LONG_MACHINE));
+  return (await readsSince(started))[0]?.rows ?? 0;
+};
+/** A bucket that is no whole number of slots reads raw samples. */
+const RAW_STEP = 610_000;
+
+it("reads only the days of a range that ended days ago", async () => {
+  expect(await hostRowsRead(0.4, 1.9)).toBeLessThan(await hostRowsRead(0.4, 5.9));
+}, 60_000);
+
+it("reads a Server's whole history for a range that starts at 1970", async () => {
+  const window = { from: 0, to: LONG_END * 1000 };
+  const rows = await asOrganization(readHostRows("org-a", { window, stepMs: stepFor(window) }, LONG_MACHINE));
+  expect(rows.filter((row) => row.metric === HOST_METRICS.memoryTotal).reduce((sum, row) => sum + row.samples, 0)).toBe(LONG_SAMPLES);
+}, 60_000);
+
+it("stores samples of a clock set before 1970 or after 2106", async () => {
+  for (const table of ["otel_metrics_sum", "otel_metrics_gauge"]) {
+    await insert(table, ["1960-01-01T00:00:00Z", "2110-01-01T00:00:00Z"].map((TimeUnix) => ({
+      ResourceAttributes: { "ployz.org": "org-clock", "ployz.machine": MACHINE, "ployz.retention_days": "400" }, MetricName: SERVICE_METRICS.memory, Attributes: {}, TimeUnix, Value: 1,
+    })));
+    expect((await send(`SELECT count() FROM otel.${table} WHERE OrgId = 'org-clock'`)).trim()).toBe("2");
+  }
+}, 60_000);
+
+it("backfills parts older than the projections once, however often the migration runs", async () => {
+  const backfills = async () => (await send("SELECT table, is_done FROM system.mutations WHERE command LIKE '%MATERIALIZE PROJECTION%' ORDER BY table FORMAT TSV")).trim();
+  await migrate();
+  expect(await backfills()).toBe("");
+  await send("SYSTEM START MERGES");
+  for (const table of ["otel_metrics_sum", "otel_metrics_gauge"]) await send(`ALTER TABLE otel.${table} DROP PROJECTION ten_minutes SETTINGS mutations_sync = 2`);
+  await send("SYSTEM STOP MERGES");
+  await migrate();
+  await migrate();
+  expect(await backfills()).toBe("otel_metrics_gauge\t0\notel_metrics_sum\t0");
+  await send("SYSTEM START MERGES");
+  await vi.waitFor(async () => expect(await backfills()).toBe("otel_metrics_gauge\t1\notel_metrics_sum\t1"), { timeout: 30_000, interval: 200 });
+  await migrate();
+  expect(await backfills()).toBe("otel_metrics_gauge\t1\notel_metrics_sum\t1");
+}, 90_000);
+
+it("skips the days outside a range while parts have no projection yet", async () => {
+  await send("ALTER TABLE otel.otel_metrics_sum DROP PROJECTION ten_minutes SETTINGS mutations_sync = 2");
+  const [projection = ""] = /ADD PROJECTION[^;]+/.exec(await readFile("observe/clickhouse/0007_metrics_ten_minutes.sql", "utf8")) ?? [];
+  await send(`ALTER TABLE otel.otel_metrics_sum ${projection}`);
+  const bySample = await hostRowsRead(2.4, 2.6, RAW_STEP);
+  expect(await hostRowsRead(2.4, 2.6)).toBeLessThanOrEqual(bySample);
+  const dates = await send(`SELECT DISTINCT toString(toDate(toDateTime(arrayJoin([${[1, 2, 3, 3.99].map((day) => LONG_START + day * DAY).join(", ")}]))))`);
+  for (const date of dates.trim().split("\n")) await send(`ALTER TABLE otel.otel_metrics_sum MATERIALIZE PROJECTION ten_minutes IN PARTITION '${date}' SETTINGS mutations_sync = 2`);
+  expect(await hostRowsRead(2.4, 2.6)).toBeLessThan(bySample);
+}, 90_000);
+
+it.each([
+  { name: "a query that answers neither 0 nor 1", conditions: ["SELECT 2"], error: "answered \"2\", not 0 or 1" },
+  { name: "a query that answers nothing", conditions: ["SELECT 1 WHERE 0"], error: "answered \"\", not 0 or 1" },
+  { name: "two queries", conditions: ["SELECT 1", "SELECT 0"], error: "2 `only when` lines" },
+  { name: "no query", conditions: [""], error: "ClickHouse refused a statement" },
+  { name: "a wrong answer in a file with Windows line endings", conditions: ["SELECT 2"], newline: "\r\n", error: "answered \"2\", not 0 or 1" },
+])("stops the migration at a statement guarded by $name", async ({ conditions, newline = "\n", error }) => {
+  const dir = await mkdtemp(join(tmpdir(), "observe-ddl-"));
+  try {
+    await writeFile(join(dir, "0001.sql"), [...conditions.map((query) => `-- only when: ${query}`), "SELECT 1", ";", ""].join(newline));
+    await expect(migrate({ OBSERVE_DDL_DIR: dir })).rejects.toThrow(error);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
 }, 60_000);
