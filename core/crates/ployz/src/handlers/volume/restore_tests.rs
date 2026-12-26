@@ -1,4 +1,4 @@
-use super::super::switch::tests::birth;
+use super::super::switch::tests::{birth, lost as gone};
 use super::*;
 
 fn volume() -> VolumeName {
@@ -69,16 +69,28 @@ fn a_restore_run_again_goes_on_with_the_volume_it_began() {
     let config = home.path().join("config.toml");
     let kept = |from: &str| Kept::new(&config, &cluster, &source, from);
     let namespace = Namespace::parse("shop--production").unwrap();
-    let into = |begun: Option<&Begun>| {
+    let onto = |digit, begun: Option<&Begun>, held: bool| {
+        let point = Point {
+            machine: machine(digit),
+            ..point()
+        };
         // The half-made copy is on its Server under the name the first run chose.
-        let held = |name: &DockerVolumeName| name.as_str() == "data-20261225-223507";
-        new_volume(begun, (&namespace, &volume()), &point(), held).unwrap()
+        let held = |name: &DockerVolumeName| held && name.as_str() == "data-20261225-223507";
+        new_volume(begun, (&namespace, &volume()), &point, held).unwrap()
     };
+    let into = |begun| onto('1', begun, true);
 
     kept("manual-1").write(&begun()).unwrap();
     let again = kept("manual-1").read().unwrap();
     assert_eq!(again.step, begun().step);
     assert_eq!(into(Some(&again)).1, begun().copy.birth);
+    let (elsewhere, fresh) = onto('2', Some(&again), false);
+    assert_eq!(
+        elsewhere.as_str(),
+        "data-20261225-223507-2",
+        "the copy begun on Server 1, off now, keeps its name"
+    );
+    assert!(fresh.restores_onto(machine('2')));
     assert_eq!(
         origin((&volume(), Some(&again)), &[], None),
         Some(VolumeOrigin::of(&birth("data", 1)).unwrap()),
@@ -177,6 +189,8 @@ fn a_backup_of_another_volume_is_refused_and_the_right_one_keeps_its_size_limit(
 #[test]
 fn the_same_restore_again_finishes_what_the_servers_show_unfinished() {
     use Stand::{Back, Down, Switched, Unreached, Unsettled};
+    assert_eq!(next(&[Down], Wrote::Gone), Next::Fresh);
+    assert_eq!(next(&[Back], Wrote::Gone), Next::Fresh);
     for (stands, unwritten, written, unread) in [
         (&[Switched][..], Next::Done, Next::Done, Next::Done),
         (&[Back], Next::CarryOn, Next::Fresh, Next::CantTell),
@@ -230,6 +244,47 @@ fn a_restored_volumes_name_fits_and_takes_the_time_of_the_newest_restore() {
     }
 }
 
+/// Each is refused before anything changes: a snapshot is on the Server that is gone, and one
+/// Volume from a backup would start a Service without the rest of its data.
+#[test]
+fn a_lost_service_comes_back_only_from_a_backup_of_all_its_data() {
+    let backup = "ab".repeat(32);
+    let one = gone(&[("data", "/data")], false);
+    assert!(returns(&one, &backup).is_ok());
+    let refused = |lost: &Lost, from: &str| returns(lost, from).unwrap_err().report().code;
+    assert_eq!(refused(&one, "manual-1"), RpcErrorCode::Conflict);
+    let two = gone(&[("data", "/data"), ("wal", "/wal")], false);
+    assert_eq!(refused(&two, &backup), RpcErrorCode::Conflict);
+}
+
+#[test]
+fn a_lost_service_starts_on_the_only_server_left_or_the_one_named() {
+    let [first, third] = ["machine-1", "machine-3"].map(|name| MachineName::parse(name).unwrap());
+    let one = [(&first, machine('1'))];
+    let two = [(&first, machine('1')), (&third, machine('3'))];
+    assert_eq!(chosen(&one, "db", None).unwrap(), machine('1'));
+    assert_eq!(chosen(&two, "db", Some("machine-3")).unwrap(), machine('3'));
+    for (answered, typed, code) in [
+        (&two[..], None, RpcErrorCode::from(ui::CHOICE_REQUIRED)),
+        (&two[..], Some("machine-2"), RpcErrorCode::NotFound),
+        (&[][..], None, RpcErrorCode::Unavailable),
+    ] {
+        let refused = chosen(answered, "db", typed).unwrap_err();
+        assert_eq!(refused.report().code, code, "{typed:?}");
+    }
+}
+
+/// No Server that answers holds the Volume, so the kept spec's birth is what tells its
+/// backups from another Volume's.
+#[test]
+fn a_lost_service_s_own_spec_says_which_backups_are_its() {
+    let lost = Switching::lost(&gone(&[("data", "/data")], false), None).unwrap();
+    assert_eq!(
+        origin((&volume(), None), &[lost], None),
+        Some(VolumeOrigin::of(&birth("data", 1)).unwrap())
+    );
+}
+
 /// A copy stopped partway is in its Server's storage, and no listing has it until a Service
 /// ran on it.
 #[test]
@@ -267,4 +322,30 @@ fn an_abandoned_copy_keeps_its_name_and_tells_whether_a_service_ran_on_it() {
         "storage": { "kind": "plain", "driver": "ployz" },
     }]));
     assert_eq!(wrote(&listed, machine('1'), &docker), Wrote::Maybe);
+}
+
+/// Only a Server that stays silent is ever known to be off, so waiting helps no other.
+#[test]
+fn only_a_silent_server_is_worth_asking_about_again_in_a_few_minutes() {
+    let root = crate::cli::command()
+        .try_get_matches_from(["ployz", "volume", "restore", "data", "--from", "manual-1"])
+        .unwrap();
+    for (seen, waits) in [
+        (vec![Seen::Silent], true),
+        (vec![Seen::Up], false),
+        (vec![Seen::OutOfReach], false),
+        (vec![Seen::Silent, Seen::Up], false),
+    ] {
+        let unsure: Vec<_> = (seen.iter())
+            .map(|seen| Unsure {
+                server: MachineName::parse("machine-2").unwrap(),
+                seen: *seen,
+            })
+            .collect();
+        let said = may_still_run(&root, &unsure, &volume())
+            .report()
+            .message
+            .clone();
+        assert_eq!(said.contains("5 minutes"), waits, "{seen:?}: {said}");
+    }
 }

@@ -1299,6 +1299,10 @@ const RAW_MESSAGE_FIELDS: &[(&str, &str)] = &[
         "a Patch file's path this CLI built under its config directory",
     ),
     (
+        "PatchDeployError::Fill.volume",
+        "the name this CLI gave the new Volume, made from a VolumeName it parsed",
+    ),
+    (
         "BuildCommandError::Docker.command",
         "text the build runner composes from the Build Grant Cloud signed",
     ),

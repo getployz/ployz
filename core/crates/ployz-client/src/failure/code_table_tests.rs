@@ -1028,7 +1028,7 @@ fn staging_and_patch_rows() -> Vec<Row> {
         row(
             "patch/fill",
             PatchDeployError::Fill {
-                volume: ployz_core::DockerVolumeName::parse("shop--production_data").unwrap(),
+                volume: "data".into(),
                 source: Box::new(rpc(RpcErrorCode::Unavailable)),
             },
         ),

@@ -33,3 +33,22 @@ fn stdin_takes_exactly_its_lines() {
     assert!(stdin_lines::<2>("id\n".as_bytes(), "--credentials-stdin").is_err());
     assert!(stdin_lines::<2>("a\nb\nc\n".as_bytes(), "--credentials-stdin").is_err());
 }
+
+/// Two Volumes can share a name, one after the other or in two Environments, so only a birth
+/// that digests to a backup's Volume names it.
+#[test]
+fn a_backup_takes_the_name_of_the_volume_it_is_of_and_no_other_of_that_name() {
+    let birth = |nonce: u8| super::super::volume::switch::tests::birth("data", nonce);
+    let [db, web] = ["db", "web"].map(|name| ServiceName::parse(name).unwrap());
+    let named = by_origin([
+        (birth(1), Some(db.clone())),
+        (birth(1), None),
+        (birth(1), Some(web.clone())),
+        (birth(2), None),
+    ]);
+    let of = |nonce| named.get(&VolumeOrigin::of(&birth(nonce)).unwrap());
+    assert_eq!(of(1).unwrap().services, [db, web].into());
+    assert_eq!(of(1).unwrap().name, "data");
+    assert!(of(2).unwrap().services.is_empty());
+    assert_eq!(of(3), None);
+}

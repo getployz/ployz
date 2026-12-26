@@ -114,6 +114,11 @@ impl Copies {
         answers.into_iter().flatten().collect::<Vec<_>>().into()
     }
 
+    /// What every copy kept says ran.
+    pub fn specs(&self) -> impl Iterator<Item = &ResolvedServiceSpec> {
+        self.specs.iter().map(|copy| &copy.spec)
+    }
+
     /// What `machines` last ran, or `None` when the copies of one of them aren't whole.
     pub(crate) fn of(
         &self,
@@ -127,17 +132,22 @@ impl Copies {
         })
     }
 
-    /// The Services every copy says ran only on Servers that are `off` or left the Cluster,
-    /// and that no Server that answered `live` runs. `None` when a Server that is neither
+    /// The Services that ran on Servers that are `off` or left the Cluster, and that no other
+    /// Server runs: one that answered `live` says so itself, however old the copies others keep
+    /// of it are, and the copies of a silent one say it. `None` when a Server that is neither
     /// answered nor `off` has no whole copies: it may run any of them.
     #[must_use]
     pub fn lost(&self, live: &Observed, off: &BTreeSet<MachineId>) -> Option<Vec<Lost>> {
-        if !(&live.silent() - off).is_subset(&self.whole) {
+        let unsure = &live.silent() - off;
+        if !unsure.is_subset(&self.whole) {
             return None;
         }
         let listed: BTreeSet<_> = live.machines.iter().map(|seen| seen.machine.id).collect();
-        let (kept, gone): (Vec<_>, Vec<_>) =
-            (self.specs.iter()).partition(|copy| (&listed - off).contains(&copy.machine_id));
+        let of = |copy: &&PeerSpec, servers: &BTreeSet<_>| servers.contains(&copy.machine_id);
+        let kept: Vec<_> = (self.specs.iter())
+            .filter(|copy| of(copy, &unsure))
+            .collect();
+        let gone = (self.specs.iter()).filter(|copy| !of(copy, &(&listed - off)));
         let mut newest = BTreeMap::<(&Namespace, &ServiceName), &PeerSpec>::new();
         for copy in gone {
             let (id, name) = (copy.spec.service_id, &copy.spec.name);
@@ -181,28 +191,10 @@ pub async fn read(client: &Client, live: &Observed) -> Found {
     let Some(mut lost) = copies.lost(live, &off) else {
         return Found { lost: None, unsure };
     };
-    let silent = live.silent();
-    let answered: Vec<_> = (live.machines.iter())
-        .map(|seen| seen.machine.clone())
-        .filter(|machine| !silent.contains(&machine.id))
-        .collect();
     for service in &mut lost {
-        let container = &service.spec.container;
-        let only_here = ployz_core::is_built_image(&container.image)
-            || container.pull_policy == PullPolicy::Never;
-        if !only_here || matches!(service.held, Some(Held::Data { .. } | Held::Preview)) {
-            continue;
-        }
-        let stores = client.list_images(None, &answered).await;
-        let has = stores.successes.iter().any(|store| {
-            (answered.iter())
-                .filter(|machine| machine.id == store.machine_id)
-                .any(|machine| {
-                    let architecture = &machine.runtime.architecture;
-                    available_variant(&store.value.images, &container.image, architecture).is_some()
-                })
-        });
-        if !has {
+        if !matches!(service.held, Some(Held::Data { .. } | Held::Preview))
+            && image_gone(client, live, &service.spec).await
+        {
             service.held = Some(Held::Image);
         }
     }
@@ -210,6 +202,29 @@ pub async fn read(client: &Client, live: &Observed) -> Found {
         lost: Some(lost),
         unsure,
     }
+}
+
+/// Whether `spec` runs an image that comes from no registry and that no Server that answered
+/// `live` holds.
+pub async fn image_gone(client: &Client, live: &Observed, spec: &ResolvedServiceSpec) -> bool {
+    let container = &spec.container;
+    if !ployz_core::is_built_image(&container.image) && container.pull_policy != PullPolicy::Never {
+        return false;
+    }
+    let silent = live.silent();
+    let answered: Vec<_> = (live.machines.iter())
+        .map(|seen| seen.machine.clone())
+        .filter(|machine| !silent.contains(&machine.id))
+        .collect();
+    let stores = client.list_images(None, &answered).await;
+    !stores.successes.iter().any(|store| {
+        (answered.iter())
+            .filter(|machine| machine.id == store.machine_id)
+            .any(|machine| {
+                let architecture = &machine.runtime.architecture;
+                available_variant(&store.value.images, &container.image, architecture).is_some()
+            })
+    })
 }
 
 /// What a Server said when this client asked how it sees the others.

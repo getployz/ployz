@@ -1,5 +1,26 @@
 use super::*;
 
+/// `spec`, as only a Server that is gone ran it.
+pub(crate) fn lost(volumes: &[(&str, &str)], server_left: bool) -> Lost {
+    let names: std::collections::BTreeSet<_> = volumes.iter().map(|(name, _)| *name).collect();
+    let namespace = Namespace::parse("shop--production").unwrap();
+    let mut spec = spec(volumes);
+    spec.mount_graph = spec.mount_graph.scope_to_namespace(&namespace).unwrap();
+    let id = ServiceId::parse("a".repeat(32)).unwrap();
+    Lost {
+        namespace,
+        service: spec.name.clone(),
+        service_id: id,
+        server: ployz_core::MachineName::parse("machine-2").unwrap(),
+        server_id: MachineId::parse("2".repeat(32)).unwrap(),
+        server_left,
+        spec: (spec.to_resolved(id, ployz_core::ResolvedUpdateConfig::default())).unwrap(),
+        held: Some(ployz_client::lost::Held::Data {
+            volumes: names.into_iter().map(str::to_owned).collect(),
+        }),
+    }
+}
+
 /// A Service that mounts each of `volumes`, by name and path, with a 5 GB limit.
 fn spec(volumes: &[(&str, &str)]) -> RequestedServiceSpec {
     let mounts = |(name, path): &(&str, &str)| json!({ "volume": name, "target": path });
