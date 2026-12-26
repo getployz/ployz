@@ -2,6 +2,7 @@ import "@tanstack/react-start/server-only";
 import * as OtelTracer from "@effect/opentelemetry/OtelTracer";
 import * as Resource from "@effect/opentelemetry/Resource";
 import { Layer, ManagedRuntime } from "effect";
+import { OrganizationChangesLive } from "#/collections/change-log/org-changes.server";
 import { OrganizationRuntimeLive } from "#/modules/machines/runtime-records.server";
 import { PloyzLive } from "#/modules/runtime/ployz.server";
 import { VisitorSessionsLive } from "#/modules/agent/visitor-key.server";
@@ -39,6 +40,7 @@ const InfrastructureLive = Layer.mergeAll(
   GithubOidcKeysLive,
   GithubSourcesLive,
   VisitorSessionsLive,
+  OrganizationChangesLive,
 ).pipe(
   Layer.provideMerge(GithubApiLive),
   Layer.provideMerge(GithubTokensLive),
