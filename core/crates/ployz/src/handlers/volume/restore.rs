@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 
 use clap::{ArgMatches, Command};
 use ployz_client::atomic_file::{OWNER_ONLY, replace};
-use ployz_client::coded::Coded;
 use ployz_client::config_dir::ConfigDir;
 use ployz_client::patch::{Deployed, PatchDeployError, Stand};
 use ployz_core::authority::copy::BackupSource;
@@ -655,12 +654,7 @@ async fn fill_and_switch(
         if refused {
             kept.forget();
         }
-        let unanswered = error.code() == RpcErrorCode::Unavailable;
-        let error = switch::refused(root, error);
-        return Err(match changed || unanswered {
-            true => error.hint(Rerun::again(root)),
-            false => error,
-        });
+        return Err(switch::refused(root, error).hint(Rerun::again(root)));
     }
 }
 
