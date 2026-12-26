@@ -240,6 +240,13 @@ async fn a_service_is_lost_only_when_every_server_that_ran_it_is_known_to_be_off
             &[],
         ),
         row(
+            "the entry's clock jumped, and it still hears the other",
+            &[Answers, NoRoute],
+            &[('1', '2')],
+            Some(&[]),
+            &[('2', Up)],
+        ),
+        row(
             "two dead",
             &[Answers, Mute, Mute],
             &[('1', '2'), ('1', '3')],
@@ -309,7 +316,7 @@ async fn a_service_is_lost_only_when_every_server_that_ran_it_is_known_to_be_off
                 let sees = |of: char| down.contains(&(server, of));
                 let list = || {
                     let machines = (served.iter()).map(|(of, _, on)| {
-                        let (heard, link) = match sees(*of) {
+                        let (mut heard, link) = match sees(*of) {
                             true => (
                                 ployz_core::MembershipObservation::Unknown,
                                 WireGuardObservation::Down {
@@ -321,6 +328,9 @@ async fn a_service_is_lost_only_when_every_server_that_ran_it_is_known_to_be_off
                                 WireGuardObservation::Up,
                             ),
                         };
+                        if case.contains("still hears") {
+                            heard = ployz_core::MembershipObservation::Up;
+                        }
                         let mut seen = MachineObservation::new(on.clone(), heard);
                         seen.wireguard = Some(link);
                         seen

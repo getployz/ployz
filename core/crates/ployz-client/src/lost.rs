@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use ployz_core::{
     Claim, DropPeerSpecsRequest, LIST_PEER_SPECS_CAPABILITY, ListMachinesRequest,
-    ListPeerSpecsRequest, MachineId, MachineName, MachineObservation, MachineTarget, Namespace,
-    PeerSpec, PeerSpecs, Place, PullPolicy, RawVolumeSource, ResolvedServiceSpec, Retry, ServiceId,
-    ServiceName, WireGuardObservation, op,
+    ListPeerSpecsRequest, MachineId, MachineName, MachineObservation, MachineTarget,
+    MembershipObservation, Namespace, PeerSpec, PeerSpecs, Place, PullPolicy, RawVolumeSource,
+    ResolvedServiceSpec, Retry, ServiceId, ServiceName, WireGuardObservation, op,
 };
 use serde::Serialize;
 
@@ -222,7 +222,8 @@ enum Asked {
 }
 
 /// Which Servers missing from `live` are off, and how the rest are seen. One is off when every
-/// Server that answers sees its link to it down and it doesn't answer this client. A few
+/// Server that answers sees its link to it down and no longer hears it, since a clock jump alone
+/// ages a link, and it doesn't answer this client. A few
 /// Servers can be cut off from the rest together, so unless this client could ask it itself,
 /// at least half of the Cluster has to say so.
 async fn judge(client: &Client, live: &Observed) -> (BTreeSet<MachineId>, Vec<Unsure>) {
@@ -263,6 +264,7 @@ async fn judge(client: &Client, live: &Observed) -> (BTreeSet<MachineId>, Vec<Un
             && views.iter().all(|view| {
                 view.iter().any(|seen| {
                     seen.machine.id == id
+                        && seen.membership != MembershipObservation::Up
                         && matches!(seen.wireguard, Some(WireGuardObservation::Down { .. }))
                 })
             });

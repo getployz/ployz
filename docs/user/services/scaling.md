@@ -95,7 +95,7 @@ To bring services back:
    names, and asks before starting them elsewhere. They keep their secrets and config files; other
    files outside a volume stay on the old server. Changes from the last 20 seconds may be missing.
    Your other servers need about 5 minutes to agree it's off. Until then, the deploy says so.
-   If it's only cut off, both copies run until it's back and you deploy again.
+   If it's still on, both copies run until it answers and you deploy again.
 
    These don't start elsewhere:
    - A service with a volume or a host folder: its data is on the offline server.

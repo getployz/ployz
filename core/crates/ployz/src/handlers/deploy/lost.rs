@@ -80,7 +80,7 @@ pub(super) fn agreed(
         ui::warn(LEFT_THERE);
         if !starting.iter().all(|lost| lost.server_left) {
             ui::warn(
-                "If the old Server is only cut off, both copies run until it's back and you deploy again.",
+                "If the old Server is still on, both copies run until it answers and you deploy again.",
             );
         }
         let agreed = ui::offer(
