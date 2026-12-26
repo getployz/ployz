@@ -368,8 +368,19 @@ const crashFilter = (filter: CrashFilter) => {
 };
 
 const EVENT_KEY = `if(${attribute("ployz.event.id")} != '', ${attribute("ployz.event.id")}, concat(${attribute("container.id")}, toString(Timestamp)))`;
-const CRASH_WHERE = `OrgId = {org:String}
-      AND Timestamp >= fromUnixTimestamp64Milli({from:Int64}) AND Timestamp <= fromUnixTimestamp64Milli({to:Int64})
+const rowsWhere = (holdsReason: string) => `SELECT Timestamp, LogAttributes, ResourceAttributes FROM otel.otel_logs
+      WHERE OrgId = {org:String}
+      AND TimestampTime >= toDateTime(intDiv({from:Int64}, 1000)) AND TimestampTime <= toDateTime(intDiv({to:Int64}, 1000))
+      AND ${holdsReason}`;
+/**
+ * The rows that hold an exit reason, in whole seconds around the range. `otel_logs` is sorted by TimestampTime, not
+ * Timestamp, and ClickHouse uses a map's key index only for a bare `mapContains`, never across an OR of two maps, so
+ * each map is its own read. A row holding the key in both comes twice, and both callers dedupe by event.
+ */
+const CRASH_ROWS = `(${rowsWhere("mapContains(LogAttributes, 'ployz.exit.reason')")}
+      UNION ALL
+      ${rowsWhere("mapContains(ResourceAttributes, 'ployz.exit.reason')")})`;
+const CRASH_WHERE = `Timestamp >= fromUnixTimestamp64Milli({from:Int64}) AND Timestamp <= fromUnixTimestamp64Milli({to:Int64})
       AND ${attribute("ployz.exit.reason")} IN ('out_of_memory', 'exit_nonzero')`;
 
 const CRASH_SELECT = `
@@ -381,7 +392,7 @@ const CRASH_SELECT = `
       ${attribute("ployz.service.name")} AS service,
       ${attribute("ployz.exit.reason")} AS reason,
       toInt32OrNull(${attribute("ployz.exit.code")}) AS exitCode
-    FROM otel.otel_logs`;
+    FROM ${CRASH_ROWS}`;
 
 export const readCrashEvents = Effect.fn("MetricsStore.crashEvents")(function* (organizationId: string, { window }: StoreRange, filter: CrashFilter = {}) {
   const { clauses, values } = crashFilter(filter);
@@ -402,7 +413,7 @@ export const countCrashEvents = Effect.fn("MetricsStore.countCrashEvents")(funct
   const { clauses, values } = crashFilter(filter);
   const rows = yield* queryObserveOrg(organizationId, `
     SELECT ${attribute("ployz.exit.reason")} AS reason, toFloat64(uniqExact(${EVENT_KEY})) AS events
-    FROM otel.otel_logs
+    FROM ${CRASH_ROWS}
     WHERE ${CRASH_WHERE}
       ${clauses}
     GROUP BY reason`, params({ from: window.from, to: window.to, ...values }), countRow);
