@@ -612,6 +612,25 @@ async fn a_switch_whose_create_never_answered_has_the_server_put_the_old_copy_ba
     }
 }
 
+/// The first copy a restore starts on another Server has no old copy to go back to, but the
+/// person was told it stopped.
+#[tokio::test(start_paused = true)]
+async fn a_first_copy_whose_create_never_answered_is_refused_before_its_slot_is_emptied() {
+    let machine = machine('1');
+    let new = container('b');
+    let plan = vec![run(&machine, provisioned_spec(), false)];
+    let client = Scripted::new(vec![
+        created_later(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+        ok(Call::Restore(machine, run_id())),
+        ok(Call::DiscardSlot(machine, ContainerKind::ServiceContainer)),
+    ]);
+
+    let outcome = cancel_while_creating(plan, &client).await;
+
+    assert!(cancelled(&outcome), "{outcome:?}");
+    client.assert_done();
+}
+
 #[tokio::test(start_paused = true)]
 async fn cancelled_global_health_wait_removes_the_new_container() {
     let machine = machine('1');

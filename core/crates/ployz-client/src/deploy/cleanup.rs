@@ -720,6 +720,8 @@ pub enum EmptyPolicy {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProxyWait {
     UntilUnlisted,
+    /// Without the proxies of Servers that are off or cut off.
+    UntilUnlistedOrCutOff,
     Skip,
 }
 
@@ -735,7 +737,7 @@ impl ProxyWait {
     #[must_use]
     pub const fn drain(self) -> Drain {
         match self {
-            Self::UntilUnlisted => Drain::DEFAULT,
+            Self::UntilUnlisted | Self::UntilUnlistedOrCutOff => Drain::DEFAULT,
             Self::Skip => Drain::FENCED,
         }
     }
@@ -998,7 +1000,14 @@ pub async fn retire<C: CopyLifecycle>(
             .await
             .map(Rotated::from);
     }
-    let unlisted = wait_unlisted(client, copy, cancellation).await?;
+    let unlisted = match proxy_wait {
+        ProxyWait::UntilUnlistedOrCutOff => {
+            wait_unlisted_or_cut_off(client, copy, cancellation).await?
+        }
+        ProxyWait::UntilUnlisted | ProxyWait::Skip => {
+            wait_unlisted(client, copy, cancellation).await?
+        }
+    };
     match Rotated::from(unlisted) {
         Rotated::Done => remove(client, copy, Drain::DEFAULT, anonymous_volumes)
             .await
@@ -1569,7 +1578,7 @@ async fn observe<C: CopyLifecycle>(
 /// Pending under its own Deploy's run. A failed Deploy leaves such copies beside
 /// the configured ones, and a user command that routed one would leave two
 /// versions answering, then refuse the configured copies as older.
-fn never_in(observed: &ContainerObservation) -> bool {
+pub(crate) fn never_in(observed: &ContainerObservation) -> bool {
     match observed.rotation() {
         CopyRotation::Pending => true,
         CopyRotation::Held(run) => observed.deploy_label().as_ref() == Some(run),

@@ -70,6 +70,12 @@ fn only_a_service_no_server_that_answers_runs_is_lost() {
         0,
         "its own Server answers that it doesn't run"
     );
+    let stale = vec![copy('1', 6, json!({})), copy('2', 5, json!({}))];
+    assert_eq!(
+        lost(stale, &live(vec![])).len(),
+        1,
+        "a stopped restore just removed its copy here, and another Server hasn't heard yet"
+    );
     let old_name = || json!({"machine_name": "old-name"});
     let left = lost(vec![copy('3', 5, old_name())], &live(vec![]));
     assert!(

@@ -301,7 +301,9 @@ impl<'snapshot> VolumePlan<'snapshot> {
                 }
                 unheard.get_or_insert(machine);
             }
-            if let Some(machine) = unheard {
+            if let Some(machine) = unheard
+                && !self.fills(volume)
+            {
                 return Err(self.holder_unknown(volume, machine));
             }
         } else if let Some(name) = managed_volume_name(volume) {
@@ -322,7 +324,8 @@ impl<'snapshot> VolumePlan<'snapshot> {
     }
 
     /// Whether this Deploy fills `volume` from a snapshot or a backup. Only the Server its
-    /// birth names can make it, so a copy without a writer is the one an earlier run began.
+    /// birth names can make it, so one that doesn't answer holds no copy of it, and a copy
+    /// without a writer is the one an earlier run began.
     fn fills(&self, volume: &ServiceVolume) -> bool {
         (volume.source.birth()).is_some_and(|birth| birth.restored)
             && managed_volume_name(volume).is_some_and(|name| self.first_copies.contains_key(name))
@@ -1506,6 +1509,7 @@ fn volume_constraints<'spec>(
                             return Err(plan.holder_unknown(volume, pinned));
                         }
                         let excluded = !machines.iter().any(|machine| machine.machine.id == id);
+                        let restored = (volume.source.birth()).is_some_and(|birth| birth.restored);
                         if excluded
                             || plan
                                 .storage_budget(pinned, mounted_volumes.iter().copied())
@@ -1514,13 +1518,11 @@ fn volume_constraints<'spec>(
                             return Err(PlanError::FirstCopyUnfit {
                                 volume: plan.authored(name).to_owned(),
                                 machine: pinned.machine.name.to_string(),
-                                unfit: if excluded {
-                                    Unfit::Excluded
-                                } else if volume.source.birth().is_some_and(|birth| birth.restored)
-                                {
-                                    Unfit::NoRoomToRestore
-                                } else {
-                                    Unfit::Full
+                                unfit: match (excluded, restored) {
+                                    (true, true) => Unfit::ExcludedFromRestored,
+                                    (true, false) => Unfit::Excluded,
+                                    (false, true) => Unfit::NoRoomToRestore,
+                                    (false, false) => Unfit::Full,
                                 },
                             });
                         }

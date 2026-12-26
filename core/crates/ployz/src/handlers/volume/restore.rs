@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use clap::{ArgMatches, Command};
 use ployz_client::atomic_file::{OWNER_ONLY, replace};
 use ployz_client::config_dir::ConfigDir;
-use ployz_client::patch::{Deployed, PatchDeployError, Stand};
+use ployz_client::lost::{Lost, Seen, Unsure, image_gone};
+use ployz_client::patch::{Beside, Deployed, PatchDeployError, Stand};
 use ployz_core::authority::copy::BackupSource;
 use ployz_core::authority::fill_mount::{FillMount, FillMountTerms};
 use ployz_core::authority::validity::MAX_LIFETIME_MILLIS;
@@ -16,9 +17,10 @@ use ployz_core::authority::{CopyStep, CopyTerms, Signed, Signer, SignerKey, Time
 use ployz_core::mirror::ListSnapshotsRequest;
 use ployz_core::patch::{MountedVolume, Patch};
 use ployz_core::{
-    BirthNonce, BucketBackups, DockerVolumeName, Hint, MachineId, MachineTarget, Namespace,
-    OperationId, PartialResult, ProvisionedVolumeMaximumBytes, RpcError, RpcErrorCode,
-    SnapshotGuid, StorageCapacity, VolumeBirth, VolumeInventory, VolumeName, VolumeOrigin, op,
+    BirthNonce, BucketBackups, DockerVolumeName, Hint, MachineId, MachineName, MachineTarget,
+    Namespace, OperationId, PartialResult, ProvisionedVolumeMaximumBytes, RequestedServiceSpec,
+    RpcError, RpcErrorCode, SnapshotGuid, StorageCapacity, VolumeBirth, VolumeInventory,
+    VolumeName, VolumeOrigin, op,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -26,6 +28,7 @@ use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
 use super::super::authoring::{Authoring, acting_as_agent};
+use super::super::deploy::lost;
 use super::super::{backup, joined, place};
 use super::located::named;
 use super::switch::{self, Held, Switching};
@@ -43,7 +46,8 @@ pub(in crate::handlers) fn command(command: Command) -> Command {
     .long_about(
         "Make a new Volume from a snapshot or a backup and switch the Service to it. The old \
              Volume stays as it is. A person confirms it at a terminal. If it stops partway, run \
-             the same command again to carry on.",
+             the same command again to carry on. When the Service ran only on a Server that is \
+             gone, a backup starts it on another one.",
     )
     .arg(positional("volume", true).help("The Volume the copy was taken of"))
     .arg(
@@ -55,6 +59,11 @@ pub(in crate::handlers) fn command(command: Command) -> Command {
     .arg(switch::service_flag().help(
         "The Service to switch, when it isn't on this Volume now [default: every Service on it]",
     ))
+    .arg(
+        value("server", None)
+            .value_name("SERVER")
+            .help("The Server to run it on, when the one it ran on is gone"),
+    )
 }
 
 /// The copy `--from` names, and the Server that makes a Volume of it.
@@ -76,8 +85,9 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
     let volume = named(matches, "volume")?;
     let from = crate::handlers::required(matches, "from")?;
     let service = matches.get_one::<String>("service").cloned();
+    let onto = matches.get_one::<String>("server").map(String::as_str);
     runtime()?.block_on(async {
-        let mut authoring = Authoring::open(root).await?;
+        let mut authoring = Authoring::open_with_lost(root).await?;
         let namespace = authoring.namespace.clone();
         let source = namespace.volume_name(&switch::logical(&volume));
         let cluster = authoring.client.clone().confirm_entry().await?;
@@ -93,7 +103,7 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
             })?,
         };
         if services.is_empty() {
-            return Err(nobody_on(&authoring, &volume));
+            return Err(nobody_on(root, &authoring, &volume));
         }
         let (listed, stored) = tokio::join!(
             (authoring.client).list_volumes(&authoring.live.machines),
@@ -107,7 +117,8 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
             let stands: Vec<_> = services.iter().map(stand).collect();
             let wrote = match live.answered(copy.machine) {
                 true => wrote(&listed, copy.machine, &copy.into),
-                false => Wrote::Unread,
+                false if unsure(&authoring, copy.machine) => Wrote::Unread,
+                false => Wrote::Gone,
             };
             match next(&stands, wrote) {
                 Next::Done => {
@@ -123,37 +134,55 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
                     ))
                     .hint(Rerun::again(root)));
                 }
-                Next::Fresh => begun = None,
+                Next::Fresh => begun = begun.filter(|_| wrote == Wrote::Gone),
                 Next::CarryOn => {
                     services.retain(|switching| stand(switching) != Stand::Switched);
                     keeps = (wrote == Wrote::Maybe).then(|| into.clone());
+                    for switching in &mut services {
+                        let on_it = switching.on.volume.birth == copy.birth;
+                        if on_it && stand(switching) == Stand::Down {
+                            return Err(switching.not_in_service(root, &authoring)?);
+                        }
+                        if on_it {
+                            switching.came_from(&volume);
+                        }
+                    }
                 }
-            }
-            for switching in &mut services {
-                if switching.on.volume.birth != copy.birth {
-                    continue;
-                }
-                if stand(switching) == Stand::Down {
-                    return Err(switching.not_in_service(root, &namespace));
-                }
-                switching.came_from(&volume);
             }
         }
-        let Some(old) = services.first().map(|first| &first.on.volume.name) else {
-            return Err(nobody_on(&authoring, &volume));
+        let Some(first) = services.first() else {
+            return Err(nobody_on(root, &authoring, &volume));
+        };
+        let old = &first.on.volume.name;
+        let kept_old = switch::held(&listed, &namespace.volume_name(old)).is_some();
+        let home = match first.lost.is_some() {
+            true => Some(left(&authoring, &listed, &services, (&from, onto)).await?),
+            false => home(&authoring, &listed, &services),
         };
         let point = point(
             &mut authoring,
             &listed,
             (&volume, &source),
-            (&from, &services, begun.as_ref()),
+            (&from, &services, home, begun.as_ref()),
         )
         .await?;
-        let begun = begun.filter(|begun| begun.copy.machine == point.machine);
+        let server = server(&authoring, point.machine);
+        if onto.is_some_and(|onto| onto != server && onto != point.machine.as_str()) {
+            return Err(Error::conflict(format!(
+                "{} runs on {server}, so the copy goes there too. Leave out --server. Nothing changed.",
+                names(&services)
+            )));
+        }
+        let lost_mounts = |name: &DockerVolumeName| {
+            (authoring.lost.iter().flatten())
+                .flat_map(|lost| switch::mounted(&lost.spec.to_requested()))
+                .any(|mounted| mounted.volume.name == *name)
+        };
         let (into, birth) = new_volume(begun.as_ref(), (&namespace, &volume), &point, |name| {
             let docker = namespace.volume_name(name);
-            taken(&listed, &stored, &docker)
+            taken(&listed, &stored, &docker) || lost_mounts(name)
         })?;
+        let begun = begun.filter(|begun| begun.copy.birth == birth);
         let patch = switch::patch(&namespace, &services, (&into, point.size, &birth));
         let (issued_at, expires_at) = window();
         let terms = CopyTerms {
@@ -172,11 +201,28 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
             issued_at,
             expires_at,
         };
-        let (terms, _) = ployz_client::patch::fill_terms(&mut authoring.client, &patch, terms)
+        let beside = Beside {
+            returning: (services.iter())
+                .filter_map(|switching| Some(switching.lost.as_ref()?.spec.clone()))
+                .collect(),
+            ..Beside::default()
+        };
+        let client = &mut authoring.client;
+        let (terms, _) = ployz_client::patch::fill_terms(client, &patch, terms, &beside)
             .await
             .map_err(|error| switch::refused(root, error))?;
-        let server = server(&authoring, point.machine);
-        for line in says(&names(&services), &volume, old, point.taken_at, &server) {
+        let lines = match &first.lost {
+            Some(lost) => {
+                let returning = terms.specs.iter().filter_map(|spec| {
+                    let of = |switching: &&Switching| switching.service == spec.name;
+                    Some((services.iter().find(of)?.id, spec.clone()))
+                });
+                lost::review(&authoring, returning);
+                says_lost(&names(&services), &volume, lost, point.taken_at, &server)
+            }
+            None => says(&names(&services), &volume, kept_old.then_some(old), point.taken_at, &server),
+        };
+        for line in lines {
             ui::note(line);
         }
         if let Some(into) = keeps {
@@ -202,12 +248,13 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
         let cancellation = cancellation_on_ctrl_c();
         let with = (&kept, &cancellation);
         let deployed =
-            fill_and_switch(root, &mut authoring, (&patch, terms), signing, with).await?;
+            fill_and_switch(root, &mut authoring, (&patch, &beside, terms), signing, with).await?;
         let stopped = cancellation.is_cancelled();
         let onto = (&services[..], &birth, point.machine);
         let short =
             switch::unfinished(root, &mut authoring, deployed.as_ref(), onto, stopped).await;
         let undo = (services.iter())
+            .filter(|_| kept_old)
             .map(|switching| switching.undo(root))
             .collect::<Result<Vec<_>, _>>()?;
         let answer = json!({
@@ -222,13 +269,14 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
         if let Some(error) = short {
             return Err(out.failed_after(answer, error));
         }
-        let done = out.done(
-            &answer,
-            format!(
-                "Switched {} to {into}. {old} is kept, but no longer backed up.",
-                names(&services)
-            ),
-        )?;
+        let services = names(&services);
+        let said = match kept_old {
+            true => {
+                format!("Switched {services} to {into}. {old} is kept, but no longer backed up.")
+            }
+            false => format!("Started {services} on {server}, on {into}."),
+        };
+        let done = out.done(&answer, said)?;
         for undo in undo {
             ui::hint(&Hint::Undo(undo));
         }
@@ -244,7 +292,7 @@ enum Next {
     /// Go on with it, keeping what was written to it.
     CarryOn,
     /// Make another beside it: every Service is back on its old Volume, and one may have
-    /// written to it.
+    /// written to it, or its Server is gone.
     Fresh,
     CantTell,
 }
@@ -256,6 +304,8 @@ enum Wrote {
     Maybe,
     /// Its Server didn't answer.
     Unread,
+    /// Its Server is off or left, and what was written to it with it.
+    Gone,
 }
 
 fn next(stands: &[Stand], wrote: Wrote) -> Next {
@@ -263,31 +313,38 @@ fn next(stands: &[Stand], wrote: Wrote) -> Next {
     match wrote {
         _ if every(Stand::Switched) => Next::Done,
         Wrote::Unread => Next::CantTell,
+        Wrote::Gone => Next::Fresh,
         Wrote::Maybe if every(Stand::Back) => Next::Fresh,
         Wrote::Maybe | Wrote::No => Next::CarryOn,
     }
 }
 
 /// Each Service that mounts a Volume `is` accepts, as before a switch cut short: they all
-/// move, since what one of them wrote to the old copy the others would no longer see.
+/// move, since what one of them wrote to the old copy the others would no longer see. When none
+/// runs, those only a Server that is gone ran.
 fn on(authoring: &Authoring, is: impl Fn(&MountedVolume) -> bool) -> Result<Vec<Switching>, Error> {
+    let path_of = |spec: &RequestedServiceSpec| {
+        let mounted = (switch::mounted(spec).into_iter()).find(|mounted| is(&mounted.volume))?;
+        mounted.at.into_iter().next()
+    };
     let base = authoring.base();
-    let mut switching = Vec::new();
-    for (id, service, specs) in base.services() {
-        let held = (authoring.live).handed_off(&authoring.namespace, id);
-        let Some(spec) = held.or(specs.first()) else {
-            continue;
-        };
-        let spec = spec.to_requested();
-        let at = switch::mounted(&spec)
-            .into_iter()
-            .find(|mounted| is(&mounted.volume))
-            .and_then(|mounted| mounted.at.into_iter().next());
-        if let Some(at) = at {
-            switching.push(Switching::at((id, service), &spec, Some(&at))?);
-        }
+    let running: Vec<_> = (base.services())
+        .filter_map(|(id, service, specs)| {
+            let held = (authoring.live).handed_off(&authoring.namespace, id);
+            let spec = held.or(specs.first())?.to_requested();
+            let at = path_of(&spec)?;
+            Some(Switching::at((id, service), &spec, Some(&at)))
+        })
+        .collect::<Result<_, _>>()?;
+    if !running.is_empty() {
+        return Ok(running);
     }
-    Ok(switching)
+    (authoring.lost.iter().flatten())
+        .filter_map(|lost| {
+            let at = path_of(&lost.spec.to_requested())?;
+            Some(Switching::lost(lost, Some(&at)))
+        })
+        .collect()
 }
 
 fn server(authoring: &Authoring, id: MachineId) -> String {
@@ -296,7 +353,16 @@ fn server(authoring: &Authoring, id: MachineId) -> String {
         .map_or_else(|| id.to_string(), |found| found.machine.name.to_string())
 }
 
-fn nobody_on(authoring: &Authoring, volume: &VolumeName) -> Error {
+/// Whether Server `id`, which didn't answer, may still be up.
+fn unsure(authoring: &Authoring, id: MachineId) -> bool {
+    let server = server(authoring, id);
+    (authoring.unsure.iter()).any(|unsure| unsure.server.as_str() == server)
+}
+
+fn nobody_on(root: &ArgMatches, authoring: &Authoring, volume: &VolumeName) -> Error {
+    if !authoring.unsure.is_empty() {
+        return may_still_run(root, &authoring.unsure, volume);
+    }
     let base = authoring.base();
     Error::choice_required(format!(
         "No Service in {} runs on {volume}. Name the one to switch with --service.",
@@ -309,18 +375,34 @@ fn nobody_on(authoring: &Authoring, volume: &VolumeName) -> Error {
     ))
 }
 
+/// Why nothing starts while a Server that may only be cut off could still run it.
+fn may_still_run(root: &ArgMatches, unsure: &[Unsure], volume: &VolumeName) -> Error {
+    let servers: Vec<_> = unsure.iter().map(|unsure| &unsure.server).collect();
+    let said = format!(
+        "The Service on {volume} may still run on {}, which Ployz can't check now. Nothing changed.",
+        joined(&servers)
+    );
+    match unsure.iter().all(|unsure| unsure.seen == Seen::Silent) {
+        true => Error::unavailable(format!(
+            "{said} If it's off, run this again in about 5 minutes."
+        ))
+        .hint(Rerun::again(root)),
+        false => Error::unavailable(said),
+    }
+}
+
 /// Find the copy `from` names: a backup by its digest, else a snapshot on the Server that
 /// writes the Volume.
 async fn point(
     authoring: &mut Authoring,
     listed: &PartialResult<VolumeInventory, RpcError>,
     (volume, source): (&VolumeName, &DockerVolumeName),
-    (from, services, begun): (&str, &[Switching], Option<&Begun>),
+    (from, services, home, begun): (&str, &[Switching], Option<MachineId>, Option<&Begun>),
 ) -> Result<Point, Error> {
     let source_held = switch::held(listed, source);
     if is_backup(from) {
         let backups = backup::listed(&mut authoring.client, "ployz volume restore").await?;
-        let home = home(authoring, listed, services).ok_or_else(|| {
+        let home = home.ok_or_else(|| {
             Error::unavailable(format!(
                 "The Server that runs {} isn't answering. Nothing changed.",
                 names(services)
@@ -370,6 +452,81 @@ async fn point(
 /// Whether `--from` names a backup, by its digest in either case, and not a snapshot.
 fn is_backup(from: &str) -> bool {
     from.len() == 64 && from.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// The Server left to run `services`, which only one that is gone ran: the one `--server`
+/// names, or the only one that can.
+async fn left(
+    authoring: &Authoring,
+    listed: &PartialResult<VolumeInventory, RpcError>,
+    services: &[Switching],
+    (from, server): (&str, Option<&str>),
+) -> Result<MachineId, Error> {
+    for lost in services
+        .iter()
+        .filter_map(|switching| switching.lost.as_ref())
+    {
+        returns(lost, from)?;
+        if image_gone(&authoring.client, &authoring.live, &lost.spec).await {
+            return Err(Error::conflict(format!(
+                "Nothing changed. Only {} had the image {} runs, so it can't start on another Server.",
+                lost.server, lost.service
+            )));
+        }
+    }
+    let answered: Vec<_> = (authoring.live.machines.iter())
+        .map(|seen| &seen.machine)
+        .filter(|machine| machine.accepts_services)
+        .filter(|machine| (listed.successes.iter()).any(|listing| listing.machine_id == machine.id))
+        .map(|machine| (&machine.name, machine.id))
+        .collect();
+    chosen(&answered, &names(services), server)
+}
+
+/// Whether a restore from `from` brings back all the data `lost` had.
+fn returns(lost: &Lost, from: &str) -> Result<(), Error> {
+    if lost::restorable(lost).is_none() {
+        let why = lost::why_held(lost);
+        return Err(Error::conflict(format!("Nothing changed. {why}")));
+    }
+    if !is_backup(from) {
+        return Err(Error::conflict(format!(
+            "{}'s snapshots are on {}, {}. Restore a backup instead. Nothing changed.",
+            lost.service,
+            lost.server,
+            lost::gone(lost.server_left)
+        ))
+        .hint(Hint::Inspect("ployz backup list".into())));
+    }
+    Ok(())
+}
+
+/// The one of `answered` that `services` start on.
+fn chosen(
+    answered: &[(&MachineName, MachineId)],
+    services: &str,
+    typed: Option<&str>,
+) -> Result<MachineId, Error> {
+    let names = || Hint::Valid(answered.iter().map(|(name, _)| name.to_string()).collect());
+    match (typed, answered) {
+        (_, []) => Err(Error::unavailable(
+            "No Server that answers takes Services. Nothing changed.",
+        )),
+        (Some(typed), _) => (answered.iter())
+            .find(|(name, id)| name.as_str() == typed || id.as_str() == typed)
+            .map(|(_, id)| *id)
+            .ok_or_else(|| {
+                Error::not_found(format!(
+                    "{services} can't start on {typed}: no Server of that name answers and takes Services. Nothing changed."
+                ))
+                .hint(names())
+            }),
+        (None, [(_, only)]) => Ok(*only),
+        (None, _) => Err(Error::choice_required(format!(
+            "Name the Server to start {services} on with --server."
+        ))
+        .hint(names())),
+    }
 }
 
 /// The Server a backup is restored on: where the Service's Volume is now, or else the one
@@ -450,18 +607,20 @@ fn at(seconds: u64) -> Result<Timestamp, Error> {
 }
 
 /// The Volume the copy goes into: the one an earlier run began, so its data isn't copied
-/// twice, else a new one.
+/// twice, else a new one. One begun on another Server keeps its name, as that Server may be off.
 fn new_volume(
     begun: Option<&Begun>,
     (namespace, volume): (&Namespace, &VolumeName),
     point: &Point,
     held: impl Fn(&DockerVolumeName) -> bool,
 ) -> Result<(DockerVolumeName, VolumeBirth), Error> {
-    if let Some(begun) = begun {
+    if let Some(begun) = begun.filter(|begun| begun.copy.machine == point.machine) {
         let birth = begun.copy.birth.clone();
         return Ok((DockerVolumeName::parse(&birth.name)?, birth));
     }
-    let name = unused(volume, point.taken_at, held)?;
+    let name = unused(volume, point.taken_at, |name| {
+        held(name) || begun.is_some_and(|begun| begun.copy.birth.name == name.as_str())
+    })?;
     let birth = VolumeBirth {
         namespace: namespace.clone(),
         name: name.to_string(),
@@ -555,24 +714,53 @@ fn unstamped(volume: &str) -> &str {
     (stamped(volume).or(numbered)).map_or(volume, |end| volume.get(..end).unwrap_or(volume))
 }
 
-/// What a person confirms: what runs on which copy, where, and what isn't in it.
+/// What a person confirms: what runs on which copy, where, and what isn't in it but stays in
+/// `old`, when a Server still holds that.
 fn says(
     services: &str,
     volume: &VolumeName,
-    old: &DockerVolumeName,
+    old: Option<&DockerVolumeName>,
     taken_at: Timestamp,
     server: &str,
-) -> [String; 3] {
+) -> Vec<String> {
     let taken = taken_at.day_and_time(Timestamp::now());
-    let stays = match old.as_str() == volume.as_str() {
-        true => format!("Anything written since {taken} stays in {old}."),
-        false => format!("What {services} has now stays in {old}."),
-    };
-    [
+    let mut lines = vec![format!(
+        "{services} will run on a copy of {volume} from {taken}, on {server}."
+    )];
+    if let Some(old) = old {
+        lines.push(format!(
+            "Once the copy is made, the switch stops {services} briefly."
+        ));
+        lines.push(match old.as_str() == volume.as_str() {
+            true => format!("Anything written since {taken} stays in {old}."),
+            false => format!("What {services} has now stays in {old}."),
+        });
+    }
+    lines
+}
+
+/// [`says`] for Services only a Server that is gone ran. Nothing can stop them there, so one
+/// that comes back runs them on the old data beside the restored ones.
+fn says_lost(
+    services: &str,
+    volume: &VolumeName,
+    lost: &Lost,
+    taken_at: Timestamp,
+    server: &str,
+) -> Vec<String> {
+    let taken = taken_at.day_and_time(Timestamp::now());
+    let old = &lost.server;
+    let gone = lost::gone(lost.server_left);
+    let mut lines = vec![
         format!("{services} will run on a copy of {volume} from {taken}, on {server}."),
-        format!("Once the copy is made, the switch stops {services} briefly."),
-        stays,
-    ]
+        format!("Anything written since {taken} is only on {old}, {gone}."),
+    ];
+    if !lost.server_left {
+        lines.push(format!(
+            "If {old} comes back, it runs {services} on the old data too, and apps may write to either one. Run ployz deploy then to stop the old one."
+        ));
+    }
+    lines
 }
 
 fn names(services: &[Switching]) -> String {
@@ -607,7 +795,7 @@ fn window() -> (Timestamp, Timestamp) {
 async fn fill_and_switch(
     root: &ArgMatches,
     authoring: &mut Authoring,
-    (patch, mut terms): (&Patch, FillMountTerms),
+    (patch, beside, mut terms): (&Patch, &Beside, FillMountTerms),
     (signer, mut begun): (&Signer, Option<Begun>),
     (kept, cancellation): (&Kept, &CancellationToken),
 ) -> Result<Option<Deployed>, Error> {
@@ -627,7 +815,7 @@ async fn fill_and_switch(
         let (progress, events) = tokio::sync::mpsc::unbounded_channel();
         let deploying = ployz_client::patch::fill_and_deploy(
             &mut authoring.client,
-            patch,
+            (patch, beside),
             &signed,
             cancellation,
             Some(progress),

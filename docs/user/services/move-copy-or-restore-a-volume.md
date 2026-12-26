@@ -26,13 +26,15 @@ The services that mount the volume stop until the server is back. Nothing moves 
 server on its own, and no move starts while it's down: that server may still be writing. The
 volume shows "web-1 isn't answering".
 
+Bring it back, or start the service elsewhere
+[from its backup](backups.md#when-the-server-is-gone).
+
 > [!WARNING]
-> On 0.5, a mirror can't take over from a server that's gone. Bring the server back, and keep its
-> disk until you have.
+> On 0.5, a mirror can't take over from a server that's gone. Without a backup, keep its disk.
 
 On 0.4, an owner or admin [forgets the server](../servers/remove-a-server.md#forget-a-server-that-is-gone),
 then fails over to the mirror with the newest point with `ployz volume failover data` and
-deploys. It asks first and names the writes that may be lost.
+deploys. It asks first and names writes that may be lost.
 
 To keep deploying your other services meanwhile, see
 [When a server goes down](scaling.md#when-a-server-goes-down).

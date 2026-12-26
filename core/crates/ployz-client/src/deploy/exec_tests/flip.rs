@@ -3140,6 +3140,41 @@ async fn only_the_proxy_of_a_server_that_is_off_is_left_out_of_a_stop_first_hold
     }
 }
 
+/// A restore onto another Server is stopped while the one it ran on is off, and its proxy
+/// will never confirm anything.
+#[tokio::test(start_paused = true)]
+async fn a_cancelled_first_copy_goes_soon_while_another_server_is_off() {
+    let (machine, off) = (machine('1'), machine('2'));
+    let new = container('b');
+    let plan = vec![run(&machine, spec(None, None, None), false)];
+    let cancellation = CancellationToken::new();
+    let client = Scripted {
+        read_latency: true,
+        acks: BTreeMap::from([(off, Ack::Missing)]),
+        off: BTreeSet::from([off]),
+        cancel_on_move: Some((Move::To(new, CopyRotation::In), cancellation.clone())),
+        ..Scripted::new(vec![
+            created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+            ok(Call::Remove(machine, new)),
+        ])
+    };
+    let began = tokio::time::Instant::now();
+
+    let (outcome, _) = execute_reported(&plan, &[machine, off], &client, &cancellation).await;
+
+    assert!(
+        matches!(outcome, DeployOutcome::Failed { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(client.rotation(&new), None);
+    assert!(
+        began.elapsed() < std::time::Duration::from_secs(30),
+        "{:?}",
+        began.elapsed()
+    );
+    client.assert_done();
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_refused_restore_after_an_interrupted_hold_is_reported() {
     let machine = machine('1');

@@ -1,18 +1,22 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 
 use clap::{ArgMatches, Command};
+use ployz_client::lost::Copies;
 use ployz_core::{
     BucketAccess, BucketBackups, InspectRequest, KeyCopy, LIST_BUCKET_BACKUPS_CAPABILITY,
-    ListBucketBackupsRequest, PlatformPurpose, READ_BUCKET_RECORD_CAPABILITY,
+    ListBucketBackupsRequest, Namespace, PlatformPurpose, READ_BUCKET_RECORD_CAPABILITY,
     ReadBucketRecordRequest, RecoveryCode, RpcErrorCode, SET_BACKUP_BUCKET_CAPABILITY,
-    SealingKeyBackup, SealingPublicKey, SetBackupBucketRequest, WRAP_SEALING_KEY_CAPABILITY,
+    SealingKeyBackup, SealingPublicKey, ServiceName, SetBackupBucketRequest, VolumeBirth,
+    VolumeOrigin, WRAP_SEALING_KEY_CAPABILITY,
     authority::{BucketApproval, BucketRecord, Signed, Signer, SignerKey, Timestamp, bucket},
     backup::{BucketCredentials, Tier},
     op,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
-use super::{Error, leaf_matches, recovery, route, runtime};
+use super::volume::switch::mounted;
+use super::{Error, joined, leaf_matches, recovery, route, runtime};
 use crate::cli::{base, positional, switch, value};
 use crate::cloud::account::Credential;
 use crate::cluster::{Call, Wait};
@@ -222,11 +226,20 @@ pub(super) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
             .flatten()
             .map(String::as_str),
     ))?;
-    let listed = runtime.block_on(listed(&mut client, "ployz backup list"))?;
+    let (listed, named) = runtime.block_on(async {
+        let listed = listed(&mut client, "ployz backup list").await?;
+        let named = match listed.volumes.is_empty() {
+            true => BTreeMap::new(),
+            false => named(&mut client).await,
+        };
+        Ok::<_, Error>((listed, named))
+    })?;
     let now = chrono::Utc::now();
     let mut table = Table::new(
         [
             "VOLUME",
+            "MOUNTED BY",
+            "ENVIRONMENT",
             "TIER",
             "TAKEN",
             "KEPT UNTIL",
@@ -242,9 +255,26 @@ pub(super) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
     };
     for volume in &listed.volumes {
         let origin = volume.volume.to_string();
+        let (name, services, environment) = match named.get(&volume.volume) {
+            Some(of) => {
+                let services: Vec<_> = of.services.iter().collect();
+                (
+                    of.name.as_str(),
+                    joined(&services),
+                    of.namespace.to_string(),
+                )
+            }
+            None => (
+                origin.get(..12).unwrap_or(&origin),
+                String::new(),
+                String::new(),
+            ),
+        };
         for backup in &volume.backups {
             table.row([
-                Cell::from(origin.get(..12).unwrap_or(&origin).to_owned()),
+                Cell::from(name.to_owned()),
+                Cell::from(services.clone()),
+                Cell::from(environment.clone()),
                 Cell::from(tier(backup.tier)),
                 Cell::from(at(backup.snapped).map_or_else(String::new, |at| ui::ago(at, now))),
                 Cell::from(
@@ -256,7 +286,67 @@ pub(super) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
             ]);
         }
     }
-    out.list(&json!(listed), &table).map_err(Into::into)
+    let mut body = json!(listed);
+    let volumes = body.get_mut("volumes").and_then(Value::as_array_mut);
+    for (shown, volume) in volumes.into_iter().flatten().zip(&listed.volumes) {
+        if let Some(shown) = shown.as_object_mut() {
+            shown.insert("of".to_owned(), json!(named.get(&volume.volume)));
+        }
+    }
+    out.list(&body, &table).map_err(Into::into)
+}
+
+/// The Volume a backup is of, by name, and the Services that mount it.
+#[derive(Debug, Eq, PartialEq, serde::Serialize)]
+struct Of {
+    namespace: Namespace,
+    name: String,
+    services: BTreeSet<ServiceName>,
+}
+
+/// Every Volume the Servers can name: those their Services mount, those a Server that is gone
+/// ran them on, by the copies the others keep of its specs, and those a Server still holds. A
+/// backup's Volume is the digest of its birth, so only its own birth names it. A read that
+/// fails leaves the names out.
+async fn named(client: &mut Client) -> BTreeMap<VolumeOrigin, Of> {
+    let Ok(live) = ployz_client::patch::read_live(client).await else {
+        return BTreeMap::new();
+    };
+    let kept = Copies::read(client, &live).await;
+    let held = client.list_volumes(&live.machines).await;
+    let running = live.namespaces().flat_map(|namespace| {
+        let base = live.base(namespace);
+        let specs = base.services().flat_map(|(.., specs)| specs.to_vec());
+        specs.collect::<Vec<_>>()
+    });
+    let specs = running.chain(kept.specs().cloned());
+    let mounts = specs.flat_map(|spec| {
+        (mounted(&spec.to_requested()).into_iter())
+            .map(|mounted| (mounted.volume.birth, Some(spec.name.clone())))
+            .collect::<Vec<_>>()
+    });
+    let holds = (held.successes.iter())
+        .flat_map(|listing| &listing.value.incarnations)
+        .filter_map(|entry| Some((entry.birth.clone()?, None)));
+    by_origin(mounts.chain(holds))
+}
+
+fn by_origin(
+    births: impl IntoIterator<Item = (VolumeBirth, Option<ServiceName>)>,
+) -> BTreeMap<VolumeOrigin, Of> {
+    let mut named = BTreeMap::new();
+    for (birth, service) in births {
+        let Ok(origin) = VolumeOrigin::of(&birth) else {
+            continue;
+        };
+        let of = named.entry(origin).or_insert_with(|| Of {
+            namespace: birth.namespace,
+            name: birth.name,
+            services: BTreeSet::new(),
+        });
+        of.services.extend(service);
+    }
+    named
 }
 
 pub(crate) async fn listed(client: &mut Client, verb: &str) -> Result<BucketBackups, Error> {

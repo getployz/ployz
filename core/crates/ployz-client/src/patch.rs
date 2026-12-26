@@ -91,7 +91,7 @@ pub enum PatchDeployError {
     VolumeElsewhere { service: ServiceName },
     #[error("Volume {volume} couldn't be filled. Nothing was switched.")]
     Fill {
-        volume: DockerVolumeName,
+        volume: String,
         #[source]
         source: Box<RpcError>,
     },
@@ -445,6 +445,15 @@ impl Observed {
     pub fn serves(&self, namespace: &Namespace, service: ServiceId) -> bool {
         (self.copies.get(namespace).into_iter().flatten())
             .any(|copy| copy.resolved_spec.service_id == service && copy.serves())
+    }
+
+    /// Whether a copy of `service` waits for a Deploy: none ever put it in service, so a
+    /// person's start of it wouldn't either.
+    #[must_use]
+    pub fn waits_for_deploy(&self, namespace: &Namespace, service: ServiceId) -> bool {
+        (self.copies.get(namespace).into_iter().flatten()).any(|copy| {
+            copy.resolved_spec.service_id == service && crate::deploy::cleanup::never_in(copy)
+        })
     }
 
     /// What runs in `namespace`: nothing when no Server that answered runs it.
@@ -986,7 +995,8 @@ pub(crate) enum Approval<'a> {
 }
 
 /// The terms of one signature that fills the new Volume `copy` names and lands `patch`, which
-/// moves Services onto it, with what the Deploy would do. Changes nothing.
+/// moves Services onto it, a returning one `beside` it too, with what the Deploy would do.
+/// Changes nothing.
 ///
 /// # Errors
 /// As [`preview`], and [`PatchDeployError::AutoDeploys`] or
@@ -995,6 +1005,7 @@ pub async fn fill_terms(
     client: &mut Client,
     patch: &Patch,
     copy: CopyTerms,
+    beside: &Beside,
 ) -> Result<(FillMountTerms, Option<ployz_core::DeployPreview>), PatchDeployError> {
     let mut live = Live {
         client,
@@ -1002,7 +1013,7 @@ pub async fn fill_terms(
         unread: Unread::default(),
     };
     let coming = FirstCopies::from([(copy.into.clone(), copy.machine)]);
-    let beside = (&Beside::default(), Unwell::LeftOut);
+    let beside = (beside, Unwell::LeftOut);
     let planned = plan(&mut live, patch, &coming, beside, placement_seed()).await?;
     let (specs, preview) = match planned {
         Some((overlay, planned)) => (
@@ -1027,7 +1038,7 @@ pub async fn fill_terms(
 /// Service changed.
 pub async fn fill_and_deploy(
     client: &mut Client,
-    patch: &Patch,
+    (patch, beside): (&Patch, &Beside),
     signed: &FillMount,
     cancellation: &CancellationToken,
     progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
@@ -1037,24 +1048,23 @@ pub async fn fill_and_deploy(
         machines: Vec::new(),
         unread: Unread::default(),
     };
-    fill_and_run(&mut live, patch, signed, cancellation, progress).await
+    fill_and_run(&mut live, (patch, beside), signed, cancellation, progress).await
 }
 
 pub(crate) async fn fill_and_run<F: Fleet>(
     fleet: &mut F,
-    patch: &Patch,
+    (patch, beside): (&Patch, &Beside),
     signed: &FillMount,
     cancellation: &CancellationToken,
     progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
 ) -> Result<Option<Deployed>, PatchDeployError> {
     let copy = &signed.copy;
     let coming = FirstCopies::from([(copy.into.clone(), copy.machine)]);
-    let beside = Beside::default();
     let before = plan(
         fleet,
         patch,
         &coming,
-        (&beside, Unwell::LeftOut),
+        (beside, Unwell::LeftOut),
         placement_seed(),
     )
     .await?;
@@ -1076,7 +1086,7 @@ pub(crate) async fn fill_and_run<F: Fleet>(
         cancellation,
         progress,
         &FirstCopies::new(),
-        &beside,
+        beside,
     )
     .await
 }
@@ -1094,7 +1104,7 @@ async fn fill<F: Fleet>(
     cancellation: &CancellationToken,
 ) -> Result<(), PatchDeployError> {
     let failed = |source| PatchDeployError::Fill {
-        volume: copy.into.clone(),
+        volume: copy.birth.name.clone(),
         source: Box::new(source),
     };
     let origin = VolumeOrigin::of(&copy.birth).map_err(PatchDeployError::Sign)?;

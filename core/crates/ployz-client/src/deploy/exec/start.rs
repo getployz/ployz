@@ -63,7 +63,7 @@ pub(super) async fn discard_new<C: MachineOperations>(
                 client,
                 &copy,
                 EmptyPolicy::MayEmpty,
-                ProxyWait::UntilUnlisted,
+                ProxyWait::UntilUnlistedOrCutOff,
                 AnonymousVolumes::keep(),
                 cancellation,
             )
@@ -555,6 +555,7 @@ pub(super) async fn start<C: MachineOperations>(
         ..
     } = *attempt;
     let (machine_id, slot, spec) = (run.machine_id, run.slot.clone(), run.spec);
+    let deploy = run.deploy;
     let keyed_by_spec = SlotPolicy::of(slot.kind, &spec.mode).keyed_by_spec();
     let adopts = keyed_by_spec && adopts_running(client, machine_id, &slot, spec).await;
     let started = run_new(attempt, run).await;
@@ -565,6 +566,15 @@ pub(super) async fn start<C: MachineOperations>(
     };
     let keep =
         adopts || failed == FailedStart::Leave || (keyed_by_spec && failed == FailedStart::Retain);
+    if let Err(error) = &started
+        && error.code == RpcErrorCode::Unavailable
+        && failed == FailedStart::Discard
+        && !keep
+        && let Some(deploy) = deploy
+        && spec.volume_graph().has_mounted_provisioned_volume()
+    {
+        fence_out_create(client, machine_id, spec, &slot, deploy).await;
+    }
     if cleanup
         && !keep
         && let Err(error) = discard_attempt(client, machine_id, slot.clone()).await
@@ -588,6 +598,32 @@ pub(super) async fn start<C: MachineOperations>(
             origin,
         })
         .map_err(|error| Unstarted { error, origin })
+}
+
+/// Refuse a create that nobody waits for any longer, and wait for one under way: it would
+/// otherwise start a copy that writes the Volume after the run said it stopped.
+async fn fence_out_create<C: MachineOperations>(
+    client: &C,
+    machine_id: &MachineId,
+    spec: &ResolvedServiceSpec,
+    slot: &SlotKey,
+    deploy: &DeploymentLogId,
+) {
+    let service = QualifiedService {
+        namespace: slot.namespace.clone(),
+        name: spec.name.clone(),
+    };
+    if let Err(error) = client
+        .restore_and_fence_handoff(machine_id, deploy, (&service, Some(spec.service_id)))
+        .await
+    {
+        tracing::warn!(
+            machine = machine_id.to_string().as_str(),
+            code = error.code.as_str(),
+            error = error.message.as_str(),
+            "couldn't fence out a create that may still land"
+        );
+    }
 }
 
 /// A Global start adopts a running Container of its spec, which a cancel must keep.

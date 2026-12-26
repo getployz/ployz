@@ -1606,6 +1606,8 @@ pub enum Unfit {
     Unlisted,
     /// It can't run the Service.
     Excluded,
+    /// It can't run the Service, and the Volume is one a restore made.
+    ExcludedFromRestored,
     /// It has no room for the Volume.
     Full,
     /// It has no room for the Volume a restore would make.
@@ -1624,6 +1626,9 @@ impl Unfit {
             ),
             Self::Excluded => format!(
                 "Volume {volume} was placed on {machine}, which can't run this service. Let {machine} run it, or {reset}"
+            ),
+            Self::ExcludedFromRestored => format!(
+                "Volume {volume} was restored on {machine}, which can't run this service now. Let {machine} run it, then try again."
             ),
             Self::Full => format!(
                 "Volume {volume} was placed on {machine}, which has no room for it. Free space on {machine}, or {reset}"

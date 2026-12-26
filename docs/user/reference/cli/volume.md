@@ -144,7 +144,7 @@ ployz volume rename [OPTIONS] <volume> <name>
 
 ## ployz volume restore
 
-Make a new Volume from a snapshot or a backup and switch the Service to it. The old Volume stays as it is. A person confirms it at a terminal. If it stops partway, run the same command again to carry on.
+Make a new Volume from a snapshot or a backup and switch the Service to it. The old Volume stays as it is. A person confirms it at a terminal. If it stops partway, run the same command again to carry on. When the Service ran only on a Server that is gone, a backup starts it on another one.
 
 ```sh
 ployz volume restore [OPTIONS] --from <COPY> <volume>
@@ -158,6 +158,7 @@ ployz volume restore [OPTIONS] --from <COPY> <volume>
 | `<volume>` | The Volume the copy was taken of. |
 | `--from <COPY>` | A snapshot from `ployz volume snapshots`, or a backup from `ployz backup list`. |
 | `--service <SERVICE[:/PATH]>` | The Service to switch, when it isn't on this Volume now [default: every Service on it]. |
+| `--server <SERVER>` | The Server to run it on, when the one it ran on is gone. |
 
 See [services/backups.md](../../services/backups.md).
 
