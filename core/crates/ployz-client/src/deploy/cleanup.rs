@@ -1513,7 +1513,7 @@ async fn observe<C: CopyLifecycle>(
 /// Pending under its own Deploy's run. A failed Deploy leaves such copies beside
 /// the configured ones, and a user command that routed one would leave two
 /// versions answering, then refuse the configured copies as older.
-fn never_in(observed: &ContainerObservation) -> bool {
+pub(crate) fn never_in(observed: &ContainerObservation) -> bool {
     match observed.rotation() {
         CopyRotation::Pending => true,
         CopyRotation::Held(run) => observed.deploy_label().as_ref() == Some(run),

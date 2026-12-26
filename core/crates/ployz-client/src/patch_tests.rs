@@ -1305,7 +1305,7 @@ async fn a_service_keeps_running_when_its_new_volume_does_not_fill() {
     fake.fills = Mutex::new([Ok(VolumeCopyView::of(None)), Err(full)].into());
     let refused = fill_and_switch(&mut fake).await;
     assert!(
-        matches!(&refused, Err(PatchDeployError::Fill { .. })),
+        matches!(&refused, Err(PatchDeployError::Fill { volume, .. }) if volume == "data-2"),
         "{refused:?}"
     );
     assert_eq!(fake.count("acquire") + fake.count("confirm"), 0);
@@ -1506,5 +1506,10 @@ fn a_switch_is_finished_only_once_its_new_copy_is_in_service() {
             .map(ToString::to_string);
         assert_eq!(on.as_deref(), still_on, "{why}");
         assert_eq!(live.serves(&namespace, service_id('a')), serves, "{why}");
+        assert_eq!(
+            live.waits_for_deploy(&namespace, service_id('a')),
+            copies.iter().any(|copy| copy.1 == CopyRotation::Pending),
+            "{why}"
+        );
     }
 }

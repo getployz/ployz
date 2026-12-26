@@ -74,16 +74,28 @@ fn a_restore_run_again_goes_on_with_the_volume_it_began() {
     let config = home.path().join("config.toml");
     let kept = |from: &str| Kept::new(&config, &cluster, &source, from);
     let namespace = Namespace::parse("shop--production").unwrap();
-    let into = |begun: Option<&FillMount>| {
+    let onto = |digit, begun: Option<&FillMount>, held: bool| {
+        let point = Point {
+            machine: machine(digit),
+            ..point()
+        };
         // The half-made copy is on its Server under the name the first run chose.
-        let held = |name: &DockerVolumeName| name.as_str() == "data-20261225-223507";
-        new_volume(begun, (&namespace, &volume()), &point(), held).unwrap()
+        let held = |name: &DockerVolumeName| held && name.as_str() == "data-20261225-223507";
+        new_volume(begun, (&namespace, &volume()), &point, held).unwrap()
     };
+    let into = |begun| onto('1', begun, true);
 
     kept("manual-1").write(&begun()).unwrap();
     let again = kept("manual-1").read().unwrap();
     assert_eq!(again.step, begun().step);
     assert_eq!(into(Some(&again)).1, begun().copy.birth);
+    let (elsewhere, fresh) = onto('2', Some(&again), false);
+    assert_eq!(
+        elsewhere.as_str(),
+        "data-20261225-223507-2",
+        "the copy begun on Server 1, off now, keeps its name"
+    );
+    assert!(fresh.restores_onto(machine('2')));
     assert!(
         kept("manual-2").read().is_none(),
         "another copy is another restore"
@@ -201,4 +213,72 @@ fn a_lost_service_s_own_spec_says_which_backups_are_its() {
         origin(&volume(), &[lost], None),
         Some(VolumeOrigin::of(&birth("data", 1)).unwrap())
     );
+}
+
+/// A copy stopped partway is in its Server's storage, and no listing has it until a Service
+/// ran on it.
+#[test]
+fn an_abandoned_copy_keeps_its_name_and_only_one_that_never_ran_is_gone_on_with() {
+    let docker = DockerVolumeName::parse("shop--production_data-20261225-223507").unwrap();
+    let on = |machine: char, value: serde_json::Value| json!({ "machine_id": self::machine(machine), "value": value });
+    let listing = |volumes: serde_json::Value| -> PartialResult<VolumeInventory, RpcError> {
+        serde_json::from_value(json!({
+            "successes": [on('1', json!({ "volumes": volumes }))], "failures": [], "omissions": [],
+        }))
+        .unwrap()
+    };
+    let stored: PartialResult<StorageCapacity, RpcError> = serde_json::from_value(json!({
+        "successes": [on('1', json!({
+            "backing": { "type": "fixed", "pool_size_bytes": 1 },
+            "unmanaged_used_bytes": 0,
+            "volumes": {},
+            "copies": { docker.as_str(): { "role": "slot", "maximum_bytes": 5, "used_bytes": 1 } },
+        }))],
+        "failures": [], "omissions": [],
+    }))
+    .unwrap();
+    let unlisted = listing(json!([]));
+    assert!(taken(&unlisted, &stored, &docker));
+    assert!(!taken(
+        &unlisted,
+        &stored,
+        &DockerVolumeName::parse("shop--production_data").unwrap()
+    ));
+
+    assert!(!may_have_run(&unlisted, machine('1'), &docker));
+    assert!(
+        may_have_run(&unlisted, machine('2'), &docker),
+        "a Server that doesn't answer may have run it"
+    );
+    let listed = listing(json!([{
+        "id": { "machine_id": machine('1'), "name": docker },
+        "storage": { "kind": "plain", "driver": "ployz" },
+    }]));
+    assert!(may_have_run(&listed, machine('1'), &docker));
+}
+
+/// Only a Server that stays silent is ever known to be off, so waiting helps no other.
+#[test]
+fn only_a_silent_server_is_worth_asking_about_again_in_a_few_minutes() {
+    let root = crate::cli::command()
+        .try_get_matches_from(["ployz", "volume", "restore", "data", "--from", "manual-1"])
+        .unwrap();
+    for (seen, waits) in [
+        (vec![Seen::Silent], true),
+        (vec![Seen::Up], false),
+        (vec![Seen::OutOfReach], false),
+        (vec![Seen::Silent, Seen::Up], false),
+    ] {
+        let unsure: Vec<_> = (seen.iter())
+            .map(|seen| Unsure {
+                server: MachineName::parse("machine-2").unwrap(),
+                seen: *seen,
+            })
+            .collect();
+        let said = may_still_run(&root, &unsure, &volume())
+            .report()
+            .message
+            .clone();
+        assert_eq!(said.contains("5 minutes"), waits, "{seen:?}: {said}");
+    }
 }

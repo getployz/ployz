@@ -89,9 +89,9 @@ pub enum PatchDeployError {
         "{service} runs on another Server than its new volume. Make the volume on the Server {service} runs on. Nothing was changed."
     )]
     VolumeElsewhere { service: ServiceName },
-    #[error("Volume {volume} couldn't be filled. The service still runs on its old volume.")]
+    #[error("Volume {volume} couldn't be filled. Nothing was switched.")]
     Fill {
-        volume: DockerVolumeName,
+        volume: String,
         #[source]
         source: Box<RpcError>,
     },
@@ -395,6 +395,15 @@ impl Observed {
     pub fn serves(&self, namespace: &Namespace, service: ServiceId) -> bool {
         (self.copies.get(namespace).into_iter().flatten())
             .any(|copy| copy.resolved_spec.service_id == service && copy.serves())
+    }
+
+    /// Whether a copy of `service` waits for a Deploy: none ever put it in service, so a
+    /// person's start of it wouldn't either.
+    #[must_use]
+    pub fn waits_for_deploy(&self, namespace: &Namespace, service: ServiceId) -> bool {
+        (self.copies.get(namespace).into_iter().flatten()).any(|copy| {
+            copy.resolved_spec.service_id == service && crate::deploy::cleanup::never_in(copy)
+        })
     }
 
     /// What runs in `namespace`: nothing when no Server that answered runs it.
@@ -1045,7 +1054,7 @@ async fn fill<F: Fleet>(
     cancellation: &CancellationToken,
 ) -> Result<(), PatchDeployError> {
     let failed = |source| PatchDeployError::Fill {
-        volume: copy.into.clone(),
+        volume: copy.birth.name.clone(),
         source: Box::new(source),
     };
     let origin = VolumeOrigin::of(&copy.birth).map_err(PatchDeployError::Sign)?;

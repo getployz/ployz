@@ -21,8 +21,8 @@ use ployz_core::patch::Patch;
 use ployz_core::{
     BirthNonce, BucketBackups, ContainerPath, DockerVolumeName, Hint, MachineId, MachineName,
     MachineTarget, Namespace, OperationId, PartialResult, ProvisionedVolumeMaximumBytes,
-    RequestedServiceSpec, RpcError, RpcErrorCode, SnapshotGuid, VolumeBirth, VolumeInventory,
-    VolumeName, VolumeOrigin, op,
+    RequestedServiceSpec, RpcError, RpcErrorCode, SnapshotGuid, StorageCapacity, VolumeBirth,
+    VolumeInventory, VolumeName, VolumeOrigin, op,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -114,7 +114,7 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
             for switching in &switched {
                 match switching.cut_short(&authoring)? {
                     Some(at) if at.on.volume.name == switching.on.volume.name => {
-                        return Err(switching.not_in_service(root, &namespace));
+                        return Err(switching.not_in_service(root, &authoring)?);
                     }
                     at => services.extend(at),
                 }
@@ -131,9 +131,10 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
             return Err(nobody_on(root, &authoring, &volume));
         };
         let old = &first.on.volume.name;
-        let listed = (authoring.client)
-            .list_volumes(&authoring.live.machines)
-            .await;
+        let (listed, stored) = tokio::join!(
+            (authoring.client).list_volumes(&authoring.live.machines),
+            (authoring.client).inspect_storage(&authoring.live.machines),
+        );
         let home = match first.lost.is_some() {
             true => Some(left(&authoring, &listed, &services, (&from, onto)).await?),
             false => home(&authoring, &listed, &services),
@@ -157,7 +158,6 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
                 names(&services)
             )));
         }
-        let begun = begun.filter(|begun| begun.copy.machine == point.machine);
         let lost_mounts = |name: &DockerVolumeName| {
             (authoring.lost.iter().flatten())
                 .flat_map(|lost| switch::mounted(&lost.spec.to_requested()))
@@ -165,11 +165,9 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
         };
         let (into, birth) = new_volume(begun.as_ref(), (&namespace, &volume), &point, |name| {
             let docker = namespace.volume_name(name);
-            (listed.successes.iter())
-                .flat_map(|listing| &listing.value.volumes)
-                .any(|volume| volume.id.name == docker)
-                || lost_mounts(name)
+            taken(&listed, &stored, &docker) || lost_mounts(name)
         })?;
+        let begun = begun.filter(|begun| begun.copy.birth == birth);
         let patch = switch::patch(&namespace, &services, (&into, point.size, &birth));
         let (issued_at, expires_at) = window();
         let terms = CopyTerms {
@@ -251,9 +249,14 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
             "outcome": deployed.as_ref().map(|deployed| &deployed.outcome),
         });
         if let Some(error) = short {
-            let copy_was_used = |deployed: &Deployed| !switch::back(deployed, &services).is_empty();
-            if deployed.as_ref().is_some_and(copy_was_used) {
-                kept.forget();
+            let went_back = |deployed: &Deployed| !switch::back(deployed, &services).is_empty();
+            if deployed.as_ref().is_some_and(went_back) {
+                let listed = (authoring.client)
+                    .list_volumes(&authoring.live.machines)
+                    .await;
+                if may_have_run(&listed, point.machine, &namespace.volume_name(&into)) {
+                    kept.forget();
+                }
             }
             return Err(out.failed_after(answer, error));
         }
@@ -329,12 +332,12 @@ fn may_still_run(root: &ArgMatches, unsure: &[Unsure], volume: &VolumeName) -> E
         "The Service on {volume} may still run on {}, which Ployz can't check now. Nothing changed.",
         joined(&servers)
     );
-    match unsure.iter().any(|unsure| unsure.seen == Seen::OutOfReach) {
-        true => Error::unavailable(said),
-        false => Error::unavailable(format!(
+    match unsure.iter().all(|unsure| unsure.seen == Seen::Silent) {
+        true => Error::unavailable(format!(
             "{said} If it's off, run this again in about 5 minutes."
         ))
         .hint(Rerun::again(root)),
+        false => Error::unavailable(said),
     }
 }
 
@@ -550,18 +553,20 @@ fn at(seconds: u64) -> Result<Timestamp, Error> {
 }
 
 /// The Volume the copy goes into: the one an earlier run began, so its data isn't copied
-/// twice, else a new one.
+/// twice, else a new one. One begun on another Server keeps its name, as that Server may be off.
 fn new_volume(
     begun: Option<&FillMount>,
     (namespace, volume): (&Namespace, &VolumeName),
     point: &Point,
     held: impl Fn(&DockerVolumeName) -> bool,
 ) -> Result<(DockerVolumeName, VolumeBirth), Error> {
-    if let Some(begun) = begun {
+    if let Some(begun) = begun.filter(|begun| begun.copy.machine == point.machine) {
         let birth = begun.copy.birth.clone();
         return Ok((DockerVolumeName::parse(&birth.name)?, birth));
     }
-    let name = unused(volume, point.taken_at, held)?;
+    let name = unused(volume, point.taken_at, |name| {
+        held(name) || begun.is_some_and(|begun| begun.copy.birth.name == name.as_str())
+    })?;
     let birth = VolumeBirth {
         namespace: namespace.clone(),
         name: name.to_string(),
@@ -572,6 +577,39 @@ fn new_volume(
         restored: true,
     };
     Ok((name, birth))
+}
+
+/// Whether a Server holds a copy named `docker`. One no Service has run on yet, as when its
+/// restore stopped partway, is only in what the Server's storage lists.
+fn taken(
+    listed: &PartialResult<VolumeInventory, RpcError>,
+    stored: &PartialResult<StorageCapacity, RpcError>,
+    docker: &DockerVolumeName,
+) -> bool {
+    (listed.successes.iter())
+        .flat_map(|listing| &listing.value.volumes)
+        .any(|volume| volume.id.name == *docker)
+        || (stored.successes.iter())
+            .flat_map(|stored| stored.value.roles())
+            .any(|(name, _)| name == docker)
+}
+
+/// Whether a Service may have written to the copy `docker` on `machine`. A Server lists a
+/// copy a restore made once a Container is made on it, and not before.
+fn may_have_run(
+    listed: &PartialResult<VolumeInventory, RpcError>,
+    machine: MachineId,
+    docker: &DockerVolumeName,
+) -> bool {
+    (listed.successes.iter())
+        .find(|listing| listing.machine_id == machine)
+        .is_none_or(|listing| {
+            let failed = listing.value.failures.iter().map(|failure| &failure.id);
+            (listing.value.volumes.iter())
+                .map(|volume| &volume.id)
+                .chain(failed)
+                .any(|id| id.name == *docker)
+        })
 }
 
 /// The new Volume's name: the old one, cut to fit and without the time an earlier restore gave

@@ -1616,18 +1616,26 @@ impl CopyLifecycle for Scripted {
                 expect,
                 handoff,
             } => {
+                let marks = handoff.is_some().then(|| run.clone());
                 self.hand_offs
                     .lock()
                     .unwrap()
                     .push((id_of(&container), handoff));
-                self.rotate(
-                    machine_id,
-                    id_of(&container),
-                    RotationTarget::Held(run),
-                    expect,
-                    false,
-                )
-                .await
+                let held = self
+                    .rotate(
+                        machine_id,
+                        id_of(&container),
+                        RotationTarget::Held(run),
+                        expect,
+                        false,
+                    )
+                    .await;
+                if held.is_ok() {
+                    self.record(id_of(&container), |copy| {
+                        copy.handed_off = marks.or(copy.handed_off.take());
+                    });
+                }
+                held
             }
             ContainerWant::Out {
                 container,

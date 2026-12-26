@@ -146,16 +146,24 @@ impl Switching {
     }
 
     /// The refusal of a switch to the Volume it is on already, though no copy is in service.
-    pub(super) fn not_in_service(&self, root: &ArgMatches, namespace: &Namespace) -> Error {
+    pub(super) fn not_in_service(
+        &self,
+        root: &ArgMatches,
+        authoring: &Authoring,
+    ) -> Result<Error, Error> {
         let (service, volume) = (&self.service, &self.on.volume.name);
-        let start = Rerun::then(
-            root,
-            &["service", "start", &format!("{namespace}/{service}")],
-        );
-        Error::conflict(format!(
+        let namespace = &authoring.namespace;
+        let next = match authoring.live.waits_for_deploy(namespace, self.id) {
+            true => here(root, &["deploy"])?,
+            false => {
+                let service = format!("{namespace}/{service}");
+                Rerun::then(root, &["service", "start", &service]).line()
+            }
+        };
+        Ok(Error::conflict(format!(
             "{service} is on {volume}, but isn't in service. Nothing changed."
         ))
-        .hint(Hint::Next(start.line()))
+        .hint(Hint::Next(next)))
     }
 
     /// `--service`'s value for this Service.
@@ -292,7 +300,7 @@ pub(in crate::handlers) fn mount(root: &ArgMatches, out: Answer) -> Result<Done,
                     )?);
                 }
                 Some(began) if began.on.volume.name == switching.on.volume.name => {
-                    return Err(switching.not_in_service(root, &authoring.namespace));
+                    return Err(switching.not_in_service(root, &authoring)?);
                 }
                 Some(began) => switching = began,
             }
