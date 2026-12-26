@@ -115,6 +115,9 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
             true => Authoring::open(root).await?,
             false => Authoring::open_with_lost(root).await?,
         };
+        for line in super::lost::cant_tell(&authoring.unsure) {
+            ui::warn(line);
+        }
         let held = authoring.staged().await?;
         let staged = takes(&asked, &held);
         let (patch, from_staging) = shipped(&authoring, &staged, &held, &asked).await?;
@@ -174,6 +177,7 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
                     "removals": landed.removals,
                     "steps": steps,
                     "lost": authoring.lost,
+                    "unsure": authoring.unsure,
                 }),
                 || {
                     ui::stream(format!("Deploying {namespace} would:"));

@@ -14,7 +14,7 @@ use crate::cloud::account::Credential;
 use crate::cloud::login::{Account, CredentialStore, LoginError, Organization};
 use crate::scope::Scope;
 use crate::ui::{Fields, Next};
-use ployz_client::lost::{Held, Lost};
+use ployz_client::lost::{Found, Held, Lost, Unsure};
 
 pub(super) fn command(command: Command) -> Command {
     scoped(crate::cli::base(
@@ -110,6 +110,8 @@ struct Status {
     /// The Services only a Server that is gone ran, but for those a person had stopped and
     /// previews, or `None` when that can't be told from here.
     lost: Option<Vec<Lost>>,
+    /// The Servers that may be up though they didn't say what they run.
+    unsure: Vec<Unsure>,
     scope: Scope,
     /// The Environment, what is staged in it, its Deployments and what needs attention
     /// there came from the Config Store: null and empty until the Servers keep them.
@@ -128,7 +130,8 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
     let this_machine = this_machine(runtime.block_on(local_machine()).as_ref());
     let identity = runtime.block_on(identity(&config))?;
     let hint = identity.is_none().then(|| "ployz login".to_owned());
-    let (holders, trash, lost) = runtime.block_on(cluster(matches, identity.is_some()));
+    let (holders, trash, Found { lost, unsure }) =
+        runtime.block_on(cluster(matches, identity.is_some()));
     let sealing_key = holders.map(KeyHolders::from);
     let status = Status {
         this_machine,
@@ -136,6 +139,7 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
         sealing_key,
         trash,
         lost,
+        unsure,
         scope: scope(matches)?,
         environment: None,
         staged: None,
@@ -165,28 +169,29 @@ async fn cluster(
 ) -> (
     Option<crate::recovery_copy::Holders>,
     Vec<WaitingTrash>,
-    Option<Vec<Lost>>,
+    Found,
 ) {
     let connect = super::route::connect_or_none(matches, None);
     let Ok(Ok(Some(mut client))) = tokio::time::timeout(CLUSTER_WITHIN, connect).await else {
-        return (None, Vec::new(), None);
+        return (None, Vec::new(), Found::default());
     };
     let mut asked = client.clone();
     let mut reading = client.clone();
     let lost = tokio::time::timeout(CLUSTER_WITHIN, async {
-        let live = ployz_client::patch::read_live(&mut reading).await.ok()?;
-        let mut lost =
-            ployz_client::lost::read(&reading, &live, crate::connect::observe_read_timeout())
-                .await?;
-        lost.retain(|lost| !matches!(lost.held, Some(Held::Stopped | Held::Preview)));
-        Some(lost)
+        let within = crate::connect::observe_read_timeout();
+        let live = (ployz_client::patch::read_live_within(&mut reading, within).await).ok()?;
+        let mut found = ployz_client::lost::read(&reading, &live).await;
+        if let Some(lost) = &mut found.lost {
+            lost.retain(|lost| !matches!(lost.held, Some(Held::Stopped | Held::Preview)));
+        }
+        Some(found)
     });
     let holders = tokio::time::timeout(
         CLUSTER_WITHIN,
         crate::recovery_copy::read_holders(&mut client),
     );
     let (holders, trash, lost) = tokio::join!(holders, waiting_trash(&mut asked, signed_in), lost);
-    let lost = lost.ok().flatten();
+    let lost = lost.ok().flatten().unwrap_or_default();
     (holders.ok().and_then(Result::ok), trash, lost)
 }
 
@@ -330,6 +335,9 @@ fn status_record(status: &Status) -> Fields {
             );
         }
     }
+    for line in super::deploy::lost::cant_tell(&status.unsure) {
+        record.push("servers", line);
+    }
     let Some(identity) = &status.identity else {
         record.push("signed in as", "no one");
         return record;
@@ -390,6 +398,7 @@ mod tests {
             sealing_key: None,
             trash: Vec::new(),
             lost: None,
+            unsure: Vec::new(),
             scope: Scope::default(),
             environment: None,
             staged: None,

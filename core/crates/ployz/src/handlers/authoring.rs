@@ -3,7 +3,7 @@
 //! `--project` and `--env` name.
 
 use clap::ArgMatches;
-use ployz_client::lost::Lost;
+use ployz_client::lost::{Found, Lost, Unsure};
 use ployz_client::patch::Observed;
 use ployz_client::staging::{Inbox, PatchFiles, Staging};
 use ployz_core::patch::{
@@ -29,8 +29,10 @@ pub(super) struct Authoring {
     /// Whether nothing runs or is staged in the Environment yet.
     pub(super) new: bool,
     /// The Services there only a Server that is gone ran, read by [`Self::open_with_lost`]
-    /// alone, or `None` when a Server that can't be checked may run them.
+    /// alone, or `None` when one of `unsure` may run any of them.
     pub(super) lost: Option<Vec<Lost>>,
+    /// The Servers that may be up though they didn't say what they run, read with `lost`.
+    pub(super) unsure: Vec<Unsure>,
     /// The key a secret seals to, once [`Self::trust_sealing`] checked it.
     sealing: Option<SealingPublicKey>,
 }
@@ -216,12 +218,9 @@ impl Authoring {
                 )
             })?;
         let live = ployz_client::patch::read_live(&mut client).await?;
-        let mut lost = match with_lost {
-            true => {
-                ployz_client::lost::read(&client, &live, crate::connect::target_read_timeout())
-                    .await
-            }
-            false => Some(Vec::new()),
+        let Found { mut lost, unsure } = match with_lost {
+            true => ployz_client::lost::read(&client, &live).await,
+            false => Found::default(),
         };
         let staging = staging(leaf, context, &config, &cluster).await?;
         let drafts = staging.drafts().await?;
@@ -256,6 +255,7 @@ impl Authoring {
             staging,
             new,
             lost,
+            unsure,
             sealing: None,
         })
     }
@@ -339,10 +339,11 @@ impl Authoring {
             "No Service {typed} runs or is staged in {}.",
             self.namespace
         );
-        if self.lost.is_none() {
+        if !self.unsure.is_empty() {
+            let servers: Vec<_> = self.unsure.iter().map(|unsure| &unsure.server).collect();
             return Err(Error::not_found(format!(
                 "{missing} It may run on {}, which can't be checked from here.",
-                self.gaps().listed()
+                super::joined(&servers)
             )));
         }
         Err(Error::not_found(missing).hint(Hint::Next(format!(

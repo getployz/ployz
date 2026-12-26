@@ -414,9 +414,17 @@ impl Observed {
 /// # Errors
 /// Returns when the Servers can't be listed.
 pub async fn read_live(client: &mut Client) -> Result<Observed, RpcError> {
+    read_live_within(client, crate::connect::target_read_timeout()).await
+}
+
+/// [`read_live`], waiting `budget` on each Server.
+///
+/// # Errors
+/// As [`read_live`].
+pub async fn read_live_within(client: &mut Client, budget: Duration) -> Result<Observed, RpcError> {
     let machines = client.machines().await.map_err(crate::connect::rpc_error)?;
     let live = client
-        .live_services_from(&machines, EnvironmentValues::Included)
+        .live_services_until(&machines, EnvironmentValues::Included, budget, |_| false)
         .await
         .map_err(crate::connect::rpc_error)?;
     let complete = live.containers.failures.is_empty() && live.containers.omissions.is_empty();

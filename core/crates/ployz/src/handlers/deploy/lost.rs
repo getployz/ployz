@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ployz_client::lost::{Held, Lost};
+use ployz_client::lost::{Held, Lost, Seen, Unsure};
 use ployz_core::patch::confirm::{SignedLine, signed_lines};
 use ployz_core::patch::{Base, Patch, ServiceChange};
 use ployz_core::{Hint, Place, ResolvedServiceSpec, RpcError};
@@ -18,7 +18,7 @@ const LEFT_THERE: &str = "Any files kept outside a volume stay on the old Server
 /// The specs of the lost Services this deploy starts again: those a person at a terminal
 /// says yes to, and with `--plan` those it would ask about. The rest of the deploy goes on
 /// without the ones they turn down, and one `patch` removes isn't asked about. `--yes` doesn't
-/// stand in for the person: a Server that is only cut off from here still runs its Services,
+/// stand in for the person: a Server that is only cut off still runs its Services,
 /// which would then run twice.
 ///
 /// # Errors
@@ -80,7 +80,7 @@ pub(super) fn agreed(
         ui::warn(LEFT_THERE);
         if !starting.iter().all(|lost| lost.server_left) {
             ui::warn(
-                "If the old Server is only cut off from here, both copies run until it's back and you deploy again.",
+                "If the old Server is only cut off, both copies run until it's back and you deploy again.",
             );
         }
         let agreed = ui::offer(
@@ -150,6 +150,21 @@ pub(crate) fn only_ran(lost: &[&Lost]) -> Vec<String> {
                 false => "which isn't answering",
             };
             format!("{} ran only on {server}, {gone}.", listed(&services))
+        })
+        .collect()
+}
+
+/// A sentence for each Server of `unsure` that may be off, whose Services aren't listed.
+pub(crate) fn cant_tell(unsure: &[Unsure]) -> Vec<String> {
+    (unsure.iter())
+        .filter_map(|Unsure { server, seen }| match seen {
+            Seen::Up => None,
+            Seen::Silent => Some(format!(
+                "{server} isn't answering. If it's off, run ployz deploy in about 5 minutes to start what only it ran on another Server."
+            )),
+            Seen::OutOfReach => Some(format!(
+                "{server} isn't answering, and Ployz can't tell from here whether it's off. What only it ran isn't listed."
+            )),
         })
         .collect()
 }

@@ -132,7 +132,7 @@ struct Surveyed {
     movable: Vec<QualifiedService>,
     short: LeftShort,
     /// What only it ran when it didn't answer, by the copies the others keep, or `None` when
-    /// another Server that can't be checked may run it.
+    /// it may be up, or another Server that can't be checked may run it.
     lost: Option<Vec<Lost>>,
 }
 
@@ -261,13 +261,12 @@ async fn survey(client: &mut Client, chosen: &Chosen) -> Result<Surveyed, Error>
     let lost = match chosen.dead() {
         true => {
             let live = ployz_client::patch::read_live(client).await?;
-            let mut lost =
-                ployz_client::lost::read(client, &live, crate::connect::target_read_timeout())
-                    .await;
-            if let Some(lost) = &mut lost {
+            let mut found = ployz_client::lost::read(client, &live).await;
+            let unsure = (found.unsure.iter()).any(|unsure| unsure.server == selected.name);
+            if let Some(lost) = &mut found.lost {
                 lost.retain(|lost| lost.server_id == selected.id);
             }
-            lost
+            found.lost.filter(|_| !unsure)
         }
         false => Some(Vec::new()),
     };

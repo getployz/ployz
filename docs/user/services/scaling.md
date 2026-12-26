@@ -84,18 +84,18 @@ still be sent to the offline server. Services that ran only there are down.
 If `ployz exec -T db -- true` cannot find a running container while a server is not answering,
 it names the missing servers and exits 3. The service may still run there, so an incomplete
 answer does not mean it is gone. `ployz ps` and `ployz logs` also name servers that did not answer.
-They and `ployz status` give each server 3 seconds to answer, so a server that just went down
-delays them about 3 seconds.
+They give each server 3 seconds to answer.
 
 To bring services back:
 
 1. Run `ployz deploy` in a terminal, even with nothing staged, or `ployz deploy web worker` for
-   only some services. A service with a replica on another server gets its lost ones back there.
+   some services. A service with a replica on another server gets its lost ones back there.
 
    For services only the offline server ran, it shows their image, domains, variables and secret
    names, and asks before starting them elsewhere. They keep their secrets and config files; other
    files outside a volume stay on the old server. Changes from the last 20 seconds may be missing.
-   If the server is only cut off from you, both copies run until it's back and you deploy again.
+   Your other servers need about 5 minutes to agree it's off. Until then, the deploy says so.
+   If it's only cut off, both copies run until it's back and you deploy again.
 
    These don't start elsewhere:
    - A service with a volume or a host folder: its data is on the offline server.

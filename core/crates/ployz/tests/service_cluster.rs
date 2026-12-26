@@ -490,7 +490,7 @@ fn spec(service_id: &ServiceId, name: &str, version: &str) -> ResolvedServiceSpe
 #[tokio::test]
 #[ignore = "informing: requires the privileged Ployz testkit image"]
 async fn a_dead_servers_services_start_elsewhere_once_and_whole() {
-    use ployz_client::lost::{self, Held};
+    use ployz_client::lost::{self, Held, Seen};
     use ployz_client::patch::{Beside, read_live};
     use ployz_core::patch::{Edit, Patch};
     use ployz_core::{DeployOutcome, EnvValue, ServiceName};
@@ -525,7 +525,6 @@ async fn a_dead_servers_services_start_elsewhere_once_and_whole() {
     let sealing = (client.confirm_entry().await.unwrap())
         .and_then(ployz_core::Sealing::held_key)
         .unwrap();
-    let within = Duration::from_secs(10);
     let namespace = Namespace::parse("shop--production").unwrap();
     let identity = ployz_core::SealedIdentity {
         organization: "standalone".into(),
@@ -584,7 +583,12 @@ async fn a_dead_servers_services_start_elsewhere_once_and_whole() {
     cluster.stop(1).unwrap();
     let live = read_live(&mut client).await.unwrap();
     assert!(!live.complete());
-    let gone = lost::read(&client, &live, within).await.unwrap();
+    let moments_after = lost::read(&client, &live).await;
+    assert!(moments_after.lost.unwrap().is_empty());
+    assert_eq!(moments_after.unsure[0].seen, Seen::Silent);
+    link_reads_down(&cluster, &mut client, &machines[1]).await;
+    let live = read_live(&mut client).await.unwrap();
+    let gone = lost::read(&client, &live).await.lost.unwrap();
     let held: Vec<_> = (gone.iter())
         .map(|lost| (lost.service.as_str(), lost.held.clone()))
         .collect();
@@ -667,7 +671,7 @@ async fn a_dead_servers_services_start_elsewhere_once_and_whole() {
     .await
     .unwrap();
     let live = read_live(&mut client).await.unwrap();
-    assert!(lost::read(&client, &live, within).await.unwrap().is_empty());
+    assert!(lost::read(&client, &live).await.lost.unwrap().is_empty());
     let tidy = Beside {
         tidied: live.replaced(&namespace),
         returning: vec![api.clone(), web.clone()],
@@ -686,11 +690,37 @@ async fn a_dead_servers_services_start_elsewhere_once_and_whole() {
     assert_eq!(on, wanted);
 
     cluster.stop(1).unwrap();
+    link_reads_down(&cluster, &mut client, &machines[1]).await;
     let live = read_live(&mut client).await.unwrap();
-    assert_eq!(lost::read(&client, &live, within).await.unwrap().len(), 1);
+    assert_eq!(lost::read(&client, &live).await.lost.unwrap().len(), 1);
     let kept = lost::drop_copies(&client, &live, &namespace, db.service_id).await;
     assert_eq!(kept.into_keys().collect::<Vec<_>>(), [machines[1].id]);
-    assert!(lost::read(&client, &live, within).await.unwrap().is_empty());
+    assert!(lost::read(&client, &live).await.lost.unwrap().is_empty());
+}
+
+/// Wait until the first Server sees its link to `stopped` down. It has to forget the last
+/// handshake, which it would otherwise go by for about 5 minutes. A Server that is up would
+/// shake hands again.
+async fn link_reads_down(
+    cluster: &Cluster,
+    client: &mut ployz::connect::Client,
+    stopped: &Machine,
+) {
+    let forget = format!("wg set ployz-wg peer {} remove", stopped.public_key);
+    cluster.shell(0, &forget).unwrap();
+    poll_until(Duration::from_secs(60), "the link is down", async || {
+        client.machines().await.is_ok_and(|machines| {
+            machines.iter().any(|seen| {
+                seen.machine.id == stopped.id
+                    && matches!(
+                        seen.wireguard,
+                        Some(ployz_core::WireGuardObservation::Down { .. })
+                    )
+            })
+        })
+    })
+    .await
+    .unwrap();
 }
 
 /// Deploy `patch` and `beside` with the test's own approved key.
