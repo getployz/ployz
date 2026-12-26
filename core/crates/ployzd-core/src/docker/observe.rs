@@ -1,16 +1,16 @@
 use ployz_core::labels;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::Arc,
     time::{Duration, SystemTime},
 };
 
-use bollard::query_parameters::EventsOptionsBuilder;
+use bollard::{models::EventMessage, query_parameters::EventsOptionsBuilder};
 use futures_util::{StreamExt, TryStreamExt};
 use ployz_core::{
     CADDY_ADMIN_ENV, ContainerId, ContainerKind, ContainerObservation, ContainerRuntimeObservation,
-    CopyPlace, DockerVolume, DockerVolumeName, DockerVolumeStorageObservation, LocalMachinePhase,
-    MachineId, ResolvedServiceSpec, VolumeInventory,
+    CopyPlace, DockerVolume, DockerVolumeName, DockerVolumeStorageObservation, HealthObservation,
+    LocalMachinePhase, MachineId, ResolvedServiceSpec, VolumeInventory,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -32,6 +32,79 @@ const INSPECTS_AT_ONCE: usize = 8;
 pub struct Scans {
     pub containers: Option<Arc<Vec<ContainerObservation>>>,
     pub volumes: Option<Arc<Vec<DockerVolume>>>,
+}
+
+/// Which of the two watches a stream of Docker events feeds.
+#[derive(Clone, Copy)]
+enum Side {
+    Containers,
+    Volumes,
+}
+
+/// The Containers a scan inspects.
+#[derive(Debug, Eq, PartialEq)]
+enum Scope {
+    All,
+    /// These, and any other whose state may have changed with no event naming it.
+    Named(BTreeSet<ContainerId>),
+}
+
+impl Default for Scope {
+    fn default() -> Self {
+        Self::Named(BTreeSet::new())
+    }
+}
+
+impl Scope {
+    /// An event that names no Container could be about any of them.
+    fn add(&mut self, event: &EventMessage) {
+        let named = event
+            .actor
+            .as_ref()
+            .and_then(|actor| ContainerId::parse(actor.id.as_deref()?).ok());
+        match (self, named) {
+            (Self::All, _) => {}
+            (Self::Named(ids), Some(id)) => {
+                ids.insert(id);
+            }
+            (all @ Self::Named(_), None) => *all = Self::All,
+        }
+    }
+}
+
+/// Every managed Container as last inspected. One exists only after a complete scan, and
+/// only while the event stream that has followed it since is open, so a reconnect starts
+/// from a full scan.
+struct Held {
+    machine_id: MachineId,
+    containers: BTreeMap<ContainerId, Seen>,
+}
+
+/// One inspected Container, redacted for publication.
+struct Seen {
+    observation: ContainerObservation,
+    door: Option<DoorFacts>,
+    /// Read while this Machine was changing it, so it shows how it stood before. Checked
+    /// before the inspect: a change that starts later sends events that scan has not read.
+    mid_change: bool,
+}
+
+impl Seen {
+    /// Whether it can differ now with no event left to name it: it was read mid-change, a
+    /// door's failed start announces nothing, an HTTP check is probed by the inspect
+    /// itself, and a check fails once its deadline passes.
+    fn unsettled(&self) -> bool {
+        self.mid_change
+            || self.door.as_ref().is_some_and(DoorFacts::at_rest)
+            || matches!(
+                &self.observation.runtime,
+                ContainerRuntimeObservation::Running { health }
+                    if !matches!(
+                        health,
+                        HealthObservation::Healthy | HealthObservation::NotConfigured
+                    )
+            )
+    }
 }
 
 #[derive(Clone)]
@@ -214,11 +287,11 @@ impl ContainerRuntime {
                             // `docker update` keeps the id but changes the limits
                             // inspect_managed reports.
                             "update",
+                            "rename",
                         ],
                     ),
                 ]),
-                Self::sync_observations,
-                true,
+                Side::Containers,
             )
             .await;
         if watched.is_err() {
@@ -240,8 +313,7 @@ impl ContainerRuntime {
                     ("type", vec!["volume"]),
                     ("event", vec!["create", "destroy"]),
                 ]),
-                Self::sync_volume_observations,
-                false,
+                Side::Volumes,
             )
             .await;
         if watched.is_err() {
@@ -250,17 +322,13 @@ impl ContainerRuntime {
         watched
     }
 
-    async fn watch_docker_events<F>(
+    async fn watch_docker_events(
         &self,
         sink: &ObservationSink,
         shutdown: &CancellationToken,
         filters: HashMap<&str, Vec<&str>>,
-        sync: F,
-        on_local_marks: bool,
-    ) -> Result<(), Error>
-    where
-        F: AsyncFn(&Self, &ObservationSink) -> Result<(), Error>,
-    {
+        side: Side,
+    ) -> Result<(), Error> {
         let since = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_err(|error| Error::Clock(ployz_core::error_chain::inline(&error)))?
@@ -275,25 +343,33 @@ impl ContainerRuntime {
         let mut events = Box::pin(self.docker.client.events(Some(options)));
         let mut stopping = self.observation.standing.subscribe();
         let mut rotations = self.specs.subscribe_rotations();
-        sync(self, sink).await?;
+        let on_local_marks = matches!(side, Side::Containers);
+        let mut held = None;
+        let mut sync = async |scope| match side {
+            Side::Containers => self.sync_observations(sink, scope, &mut held).await,
+            Side::Volumes => self.sync_volume_observations(sink).await,
+        };
+        sync(Scope::All).await?;
 
         let mut rescans = tokio::time::interval(sink.rescan_interval);
         rescans.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         rescans.tick().await;
         let mut scan_at = None;
+        let mut scope = Scope::default();
         loop {
             tokio::select! {
                 event = events.next() => match event {
-                    Some(Ok(_)) => {
+                    Some(Ok(event)) => {
+                        scope.add(&event);
                         scan_at = Some(tokio::time::Instant::now() + EVENT_DEBOUNCE);
                     }
                     Some(Err(error)) => return Err(error.into()),
                     None => return Err(Error::EventStreamClosed),
                 },
-                _ = rescans.tick() => sync(self, sink).await?,
+                _ = rescans.tick() => sync(Scope::All).await?,
                 // Stopping marks and rotation writes change no Docker state, so no event announces them.
-                Ok(()) = stopping.changed(), if on_local_marks => sync(self, sink).await?,
-                Ok(()) = rotations.changed(), if on_local_marks => sync(self, sink).await?,
+                Ok(()) = stopping.changed(), if on_local_marks => sync(Scope::All).await?,
+                Ok(()) = rotations.changed(), if on_local_marks => sync(Scope::All).await?,
                 () = async {
                     match scan_at {
                         Some(deadline) => tokio::time::sleep_until(deadline).await,
@@ -301,54 +377,71 @@ impl ContainerRuntime {
                     }
                 } => {
                     scan_at = None;
-                    sync(self, sink).await?;
+                    sync(std::mem::take(&mut scope)).await?;
                 }
                 () = shutdown.cancelled() => return Ok(()),
             }
         }
     }
 
-    async fn sync_observations(&self, sink: &ObservationSink) -> Result<(), Error> {
+    /// Publishes every managed Container, inspecting those in `scope` and taking the rest
+    /// from `held`. With nothing held it inspects them all, so `held` is taken before the
+    /// first await and given back only by a complete scan.
+    async fn sync_observations(
+        &self,
+        sink: &ObservationSink,
+        scope: Scope,
+        held: &mut Option<Held>,
+    ) -> Result<(), Error> {
         let machine_id = sink.local.record().id();
         let creates = self.docker.creates();
-        let container_ids = self.observation().managed_inventory().await?;
-        let mut doors = Vec::new();
-        let mut at_rest = Vec::new();
+        let held_before = held.take().filter(|held| held.machine_id == machine_id);
+        let (named, mut containers) = match (scope, held_before) {
+            (Scope::Named(named), Some(held)) => (named, held.containers),
+            (Scope::All, _) | (Scope::Named(_), None) => Default::default(),
+        };
+        let listed: BTreeSet<_> = self
+            .observation()
+            .managed_inventory()
+            .await?
+            .into_iter()
+            .collect();
+        containers.retain(|id, _| listed.contains(id));
         let mut complete = true;
-        let mut observed = Some(Vec::with_capacity(container_ids.len()));
-        let scans: Vec<_> = container_ids
+        let mut unread = false;
+        let scans: Vec<_> = listed
             .iter()
+            .filter(|id| named.contains(id) || containers.get(id).is_none_or(Seen::unsettled))
             .map(|container_id| self.scan_one(container_id, &machine_id))
             .collect();
         let mut scanned = futures_util::stream::iter(scans).buffered(INSPECTS_AT_ONCE);
-        while let Some((container_id, observation, door)) = scanned.next().await {
+        while let Some((container_id, mid_change, observation, door)) = scanned.next().await {
             match observation {
                 Ok(observation) => {
-                    if matches!(
-                        observation.runtime,
-                        ContainerRuntimeObservation::Exited { .. }
-                            | ContainerRuntimeObservation::Created
-                    ) {
-                        at_rest.push(*container_id);
-                    }
-                    if let Some(observed) = &mut observed {
-                        observed.push(redacted_container(&observation));
-                    }
-                    match door {
-                        Some(Ok(Some(facts))) => doors.push(facts),
-                        Some(Ok(None)) | None => {}
+                    let door = match door {
+                        Some(Ok(facts)) => facts,
+                        None => None,
                         Some(Err(error)) => {
                             complete = false;
                             eprintln!(
                                 "failed to inspect Ingress door {container_id}: {error}",
                                 error = ployz_core::error_chain::inline(&error),
                             );
+                            None
                         }
-                    }
+                    };
+                    containers.insert(
+                        *container_id,
+                        Seen {
+                            observation: redacted_container(&observation),
+                            door,
+                            mid_change,
+                        },
+                    );
                 }
                 Err(error) => {
                     complete = false;
-                    observed = None;
+                    unread = true;
                     eprintln!(
                         "failed to inspect managed container {container_id}: {error}",
                         error = ployz_core::error_chain::inline(&error),
@@ -363,15 +456,21 @@ impl ContainerRuntime {
         }
         self.publish(
             |scans| &mut scans.containers,
-            observed.map(|mut observed| {
-                observed.sort_by_key(|observation| observation.container_id);
-                observed
+            (!unread).then(|| {
+                containers
+                    .values()
+                    .map(|seen| seen.observation.clone())
+                    .collect()
             }),
         );
         if complete {
             self.first_synced
                 .send_if_modified(|synced| !std::mem::replace(synced, true));
         }
+        let doors: Vec<_> = containers
+            .values()
+            .filter_map(|seen| seen.door.clone())
+            .collect();
         if local
             .machine()
             .is_some_and(|machine| machine.accepts_ingress)
@@ -381,6 +480,17 @@ impl ContainerRuntime {
             let runtime = self.clone();
             tokio::spawn(async move { runtime.lifecycle().recover(repair, creates).await });
         }
+        let at_rest: Vec<_> = containers
+            .iter()
+            .filter(|(_, seen)| {
+                matches!(
+                    seen.observation.runtime,
+                    ContainerRuntimeObservation::Exited { .. }
+                        | ContainerRuntimeObservation::Created
+                )
+            })
+            .map(|(id, _)| *id)
+            .collect();
         if !at_rest.is_empty() {
             let runtime = self.clone();
             let gate = sink.local.mutation_gate().clone();
@@ -393,6 +503,10 @@ impl ContainerRuntime {
                 }
             });
         }
+        *held = complete.then_some(Held {
+            machine_id,
+            containers,
+        });
         Ok(())
     }
 
@@ -402,9 +516,15 @@ impl ContainerRuntime {
         machine_id: &MachineId,
     ) -> (
         &'a ContainerId,
+        bool,
         Result<ContainerObservation, Error>,
         Option<Result<Option<DoorFacts>, Error>>,
     ) {
+        let mid_change = self
+            .observation
+            .standing
+            .before_change(container_id)
+            .is_some();
         let observation = self
             .observation()
             .inspect_managed(container_id, machine_id)
@@ -413,7 +533,7 @@ impl ContainerRuntime {
             Ok(observation) => Some(self.door_facts_of(observation).await),
             Err(_) => None,
         };
-        (container_id, observation, door)
+        (container_id, mid_change, observation, door)
     }
 
     /// The Docker facts of a reserved Ingress Container, or `None` for any other.
@@ -705,7 +825,7 @@ mod tests {
     use ployz_core::{ContainerId, ContainerObservation, CopyRole, DockerVolume, DockerVolumeName};
     use serde_json::json;
 
-    use super::{observe_copies, redacted_container};
+    use super::{Scope, observe_copies, redacted_container};
     use ployz_core::VolumeInventory;
 
     #[test]
@@ -1073,17 +1193,13 @@ mod tests {
         );
     }
 
-    async fn observing(
-        plugin: crate::storage::Plugin,
-    ) -> (
-        super::ContainerRuntime,
+    fn enrolled() -> (
+        crate::machine::RecordOwner,
         ployz_core::MachineId,
-        ContainerId,
         crate::test_dir::TestDir,
     ) {
         use ployz_core::{AdvertisedEndpoint, MachineName};
 
-        use crate::docker::test_support::runtime_with_running_container;
         use crate::machine::{LocalMachineStore, RecordOwner};
 
         let data_dir = crate::test_dir::TestDir::new("ployzd-observe");
@@ -1105,8 +1221,20 @@ mod tests {
             })
             .unwrap();
         let machine_id = store.record().id();
-        let owner = RecordOwner::spawn(store).unwrap();
-        let (runtime, _fake, container_id) = runtime_with_running_container().await;
+        (RecordOwner::spawn(store).unwrap(), machine_id, data_dir)
+    }
+
+    async fn observing(
+        plugin: crate::storage::Plugin,
+    ) -> (
+        super::ContainerRuntime,
+        ployz_core::MachineId,
+        ContainerId,
+        crate::test_dir::TestDir,
+    ) {
+        let (owner, machine_id, data_dir) = enrolled();
+        let (runtime, _fake, container_id) =
+            crate::docker::test_support::runtime_with_running_container().await;
         (
             runtime.observing(owner, plugin),
             machine_id,
@@ -1125,7 +1253,11 @@ mod tests {
             matches!(error, super::Error::ContainerUnread { id: missing, .. } if missing == id)
         );
         runtime
-            .sync_observations(runtime.settings.sink.as_ref().unwrap())
+            .sync_observations(
+                runtime.settings.sink.as_ref().unwrap(),
+                Scope::All,
+                &mut None,
+            )
             .await
             .unwrap();
         assert!(!*runtime.first_synced().borrow());
@@ -1219,7 +1351,10 @@ mod tests {
         assert!(*synced.borrow_and_update());
         shutdown.cancel();
         observer.await.unwrap().unwrap();
-        runtime.sync_observations(sink).await.unwrap();
+        runtime
+            .sync_observations(sink, Scope::All, &mut None)
+            .await
+            .unwrap();
         assert!(!synced.has_changed().unwrap());
     }
 
@@ -1271,14 +1406,396 @@ mod tests {
         );
     }
 
+    /// A Machine whose Docker the fake plays, watched as the daemon watches it. The
+    /// 30-second full scan never runs in these tests.
+    struct Watched {
+        runtime: super::ContainerRuntime,
+        fake: crate::docker::test_support::FakeDocker,
+        containers: std::sync::Arc<std::sync::Mutex<BTreeMap<String, serde_json::Value>>>,
+        spec: ployz_core::ResolvedServiceSpec,
+        _shutdown: tokio_util::sync::DropGuard,
+        _dir: crate::test_dir::TestDir,
+    }
+
+    impl Watched {
+        async fn new() -> Self {
+            use crate::docker::test_support::{FakeDocker, fake_runtime_with, spec_with_sources};
+
+            let containers = std::sync::Arc::default();
+            let (runtime, fake) = fake_runtime_with(FakeDocker {
+                named_containers: Some(std::sync::Arc::clone(&containers)),
+                list_named: true,
+                ..Default::default()
+            })
+            .await;
+            let (owner, _, _dir) = enrolled();
+            let runtime = runtime.observing(owner, crate::storage::Plugin::default());
+            let shutdown = tokio_util::sync::CancellationToken::new();
+            tokio::spawn({
+                let (runtime, shutdown) = (runtime.clone(), shutdown.clone());
+                async move { runtime.publish_observations(shutdown).await }
+            });
+            Self {
+                runtime,
+                fake,
+                containers,
+                spec: spec_with_sources(Vec::new()),
+                _shutdown: shutdown.drop_guard(),
+                _dir,
+            }
+        }
+
+        /// A running Container, created and started as Docker announces it.
+        async fn run(&self, creation_key: &str, replaces: Option<&ContainerId>) -> ContainerId {
+            let app = ployz_core::Namespace::parse("app").unwrap();
+            self.run_spec(&app, &self.spec, creation_key, replaces)
+                .await
+        }
+
+        async fn run_spec(
+            &self,
+            namespace: &ployz_core::Namespace,
+            spec: &ployz_core::ResolvedServiceSpec,
+            creation_key: &str,
+            replaces: Option<&ContainerId>,
+        ) -> ContainerId {
+            use crate::docker::test_support::{container_request, machine};
+
+            let request = crate::docker::ContainerRequest {
+                creation_key,
+                replaces,
+                ..container_request(
+                    ployz_core::ContainerKind::ServiceContainer,
+                    namespace,
+                    spec,
+                    std::future::ready(None),
+                )
+            };
+            let id = self
+                .runtime
+                .lifecycle()
+                .create_with_admission::<_, _, super::Error>(&machine(), request)
+                .await
+                .unwrap()
+                .container_id;
+            self.set(id, "running");
+            self.event("start", Some(id)).await;
+            self.published("a started Container", |rows| running(rows, id))
+                .await;
+            id
+        }
+
+        fn edit(&self, id: ContainerId, edit: impl FnOnce(&mut serde_json::Value)) {
+            edit(
+                self.containers
+                    .lock()
+                    .unwrap()
+                    .values_mut()
+                    .find(|container| container["Id"] == id.as_str())
+                    .unwrap(),
+            );
+        }
+
+        fn set(&self, id: ContainerId, status: &str) {
+            self.edit(id, |container| {
+                container["State"] =
+                    json!({ "Status": status, "Running": status == "running", "ExitCode": 0 });
+            });
+        }
+
+        async fn event(&self, action: &str, about: Option<ContainerId>) {
+            let mut event = json!({"Type": "container", "Action": action});
+            if let Some(id) = about {
+                event["Actor"] = json!({"ID": id});
+            }
+            let line = axum::body::Bytes::from(format!("{event}\n"));
+            while !self
+                .fake
+                .container_events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|stream| stream.send(line.clone()).is_ok())
+            {
+                tokio::task::yield_now().await;
+            }
+        }
+
+        async fn published(
+            &self,
+            case: &str,
+            shows: impl Fn(&BTreeMap<ContainerId, ployz_core::ContainerObservation>) -> bool,
+        ) {
+            self.scanned(case, |scans| {
+                scans.containers.as_ref().is_some_and(|rows| {
+                    shows(
+                        &rows
+                            .iter()
+                            .map(|row| (row.container_id, row.clone()))
+                            .collect(),
+                    )
+                })
+            })
+            .await;
+        }
+
+        async fn scanned(&self, case: &str, shows: impl Fn(&super::Scans) -> bool) {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                self.runtime.scans().wait_for(|scans| shows(scans)),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("{case}: never published"))
+            .unwrap();
+        }
+    }
+
+    fn running(
+        rows: &BTreeMap<ContainerId, ployz_core::ContainerObservation>,
+        id: ContainerId,
+    ) -> bool {
+        rows.get(&id).is_some_and(|row| row.runtime.is_running())
+    }
+
+    /// What each case leaves for a scan of only the Containers its events named to miss.
+    #[tokio::test]
+    async fn a_change_no_event_named_is_published_without_waiting_for_the_full_scan() {
+        let host = Watched::new().await;
+        let first = host.run("plan:0", None).await;
+        let second = host.run("plan:1", None).await;
+        let third = host.run("plan:2", None).await;
+
+        host.containers
+            .lock()
+            .unwrap()
+            .retain(|_, container| container["Id"] != first.as_str());
+        host.event("start", Some(second)).await;
+        host.published("missed removal", |rows| !rows.contains_key(&first))
+            .await;
+
+        host.set(third, "exited");
+        host.event("start", None).await;
+        host.published("event names nothing", |rows| !running(rows, third))
+            .await;
+
+        host.set(third, "running");
+        host.fake
+            .fail_inspect_once
+            .lock()
+            .unwrap()
+            .insert(second.to_string());
+        host.event("start", Some(second)).await;
+        host.scanned("an unread Container withdraws the list", |scans| {
+            scans.containers.is_none()
+        })
+        .await;
+        host.event("start", Some(second)).await;
+        host.published("after a failed inspect", |rows| running(rows, third))
+            .await;
+
+        host.set(second, "exited");
+        host.fake.container_events.lock().unwrap().clear();
+        host.published("stream reconnects", |rows| !running(rows, second))
+            .await;
+
+        host.edit(third, |container| container["Name"] = json!("/renamed"));
+        host.event("rename", Some(third)).await;
+        host.published("rename", |rows| {
+            rows.get(&third)
+                .is_some_and(|row| row.display_name.as_str() == "renamed")
+        })
+        .await;
+    }
+
+    /// Each write changes a row whose Container no Docker event names.
+    #[tokio::test]
+    async fn a_record_that_changes_another_containers_row_is_published_at_once() {
+        use ployz_core::{ContainerKind, CopyRotation, DeploymentLogId, Namespace, ServiceKey};
+
+        let host = Watched::new().await;
+        let old = host.run("plan:0", None).await;
+        let run = DeploymentLogId::parse("d1").unwrap();
+        let app = Namespace::parse("app").unwrap();
+        let handoff = crate::docker::Handoff {
+            old,
+            run: run.clone(),
+            service: ServiceKey::new(app.clone(), host.spec.service_id),
+            slot: ployz_core::SlotKey {
+                namespace: app,
+                service: host.spec.name.clone(),
+                kind: ContainerKind::ServiceContainer,
+                creation_key: ployz_core::CreationKey::try_from("plan:1".to_owned()).unwrap(),
+            },
+        };
+        let handed_off = async |case: &str, expected: Option<&DeploymentLogId>| {
+            host.published(case, |rows| {
+                rows.get(&old)
+                    .is_some_and(|row| row.handed_off.as_ref() == expected)
+            })
+            .await;
+        };
+        let hand_off = async || {
+            host.runtime
+                .lifecycle()
+                .rotation_turn(&old)
+                .await
+                .unwrap()
+                .write(&CopyRotation::Held(run.clone()), Some(&handoff))
+                .await
+                .unwrap();
+            handed_off("handed off", Some(&run)).await;
+        };
+        hand_off().await;
+        host.runtime.specs.release_handoff(&old).await.unwrap();
+        handed_off("release_handoff", None).await;
+        hand_off().await;
+        host.runtime.specs.end_handoff(&old, &run).await.unwrap();
+        handed_off("end_handoff", None).await;
+
+        let replaced_by = async |case: &str, expected: Option<ContainerId>| {
+            host.published(case, |rows| {
+                rows.get(&old)
+                    .is_some_and(|row| row.replaced_by == expected)
+            })
+            .await;
+        };
+        let new = host.run("plan:1", Some(&old)).await;
+        replaced_by("put_created", Some(new)).await;
+
+        let restored = ContainerId::parse("f".repeat(64)).unwrap();
+        host.edit(new, |container| {
+            container["Id"] = json!(restored);
+        });
+        host.event("create", Some(restored)).await;
+        replaced_by("adopt_restored", Some(restored)).await;
+
+        host.runtime
+            .lifecycle()
+            .remove(&restored, crate::docker::VolumeDisposal::Keep, true)
+            .await
+            .unwrap();
+        host.event("destroy", Some(restored)).await;
+        replaced_by("remove_keeping", None).await;
+    }
+
+    /// Docker announces none of these, so each is read again by the next scan of any other
+    /// Container.
+    #[tokio::test]
+    async fn a_row_that_can_change_unannounced_is_read_again_with_the_next_event() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let host = Watched::new().await;
+        let other = host.run("plan:0", None).await;
+        let stopped = host.run("plan:1", None).await;
+
+        let gate = std::sync::Arc::clone(&host.fake.stop_gate);
+        let held = gate.write().await;
+        let stop = tokio::spawn({
+            let runtime = host.runtime.clone();
+            async move { runtime.lifecycle().stop(&stopped, None, None).await }
+        });
+        while !(host.fake.requests.lock().unwrap().iter()).any(|(_, path)| path.ends_with("/stop"))
+        {
+            tokio::task::yield_now().await;
+        }
+        host.event("die", Some(stopped)).await;
+        host.set(other, "exited");
+        host.event("die", Some(other)).await;
+        host.published("read while it stops", |rows| {
+            !running(rows, other) && running(rows, stopped)
+        })
+        .await;
+        drop(held);
+        stop.await.unwrap().unwrap();
+        host.set(other, "running");
+        host.event("start", Some(other)).await;
+        host.published("mid-change", |rows| {
+            running(rows, other) && !running(rows, stopped)
+        })
+        .await;
+
+        let healthy = std::sync::Arc::new(AtomicBool::new(false));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let app = axum::Router::new().fallback({
+            let healthy = std::sync::Arc::clone(&healthy);
+            async move || {
+                if healthy.load(Ordering::SeqCst) {
+                    axum::http::StatusCode::OK
+                } else {
+                    axum::http::StatusCode::SERVICE_UNAVAILABLE
+                }
+            }
+        });
+        tokio::spawn(axum::serve(listener, app).into_future());
+        let mut spec = host.spec.clone();
+        spec.container.healthcheck = Some(
+            serde_json::from_value(
+                json!({"state": "http", "path": "/", "port": port, "timeout_seconds": 600}),
+            )
+            .unwrap(),
+        );
+        let app = ployz_core::Namespace::parse("app").unwrap();
+        let checked = host.run_spec(&app, &spec, "plan:2", None).await;
+        host.edit(checked, |container| {
+            container["NetworkSettings"] =
+                json!({"Networks": {super::super::DOCKER_NETWORK_NAME: {"IPAddress": "127.0.0.1"}}});
+        });
+        let health = async |case: &str, expected: ployz_core::HealthObservation| {
+            host.published(case, |rows| {
+                rows.get(&checked).is_some_and(|row| {
+                    row.runtime
+                        == ployz_core::ContainerRuntimeObservation::Running {
+                            health: expected.clone(),
+                        }
+                })
+            })
+            .await;
+        };
+        host.event("start", Some(checked)).await;
+        health("unhealthy yet", ployz_core::HealthObservation::Starting).await;
+        healthy.store(true, Ordering::SeqCst);
+        host.event("start", Some(other)).await;
+        health("HTTP check", ployz_core::HealthObservation::Healthy).await;
+
+        let doors = crate::images::DoorSpecs::public(ployz_core::ServiceId::random());
+        let system = ployz_core::Namespace::system();
+        let door = host.run_spec(&system, &doors.holder, "holder", None).await;
+        host.set(door, "exited");
+        host.event("die", Some(door)).await;
+        host.published("a door at rest", |rows| !running(rows, door))
+            .await;
+        host.edit(door, |container| {
+            container["State"]["Error"] = json!("address already in use");
+        });
+        host.event("start", Some(other)).await;
+        let started = async {
+            while !host.containers.lock().unwrap().values().any(|container| {
+                container["Id"] == door.as_str() && container["State"]["Status"] == "running"
+            }) {
+                tokio::task::yield_now().await;
+            }
+        };
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), started).await;
+        host.event("start", Some(door)).await;
+        host.published("a door whose start failed", |rows| running(rows, door))
+            .await;
+    }
+
     #[tokio::test]
     async fn an_unread_container_withdraws_only_the_container_scan() {
         let (runtime, _, id, _dir) = observing(crate::storage::Plugin::default()).await;
         let sink = runtime.settings.sink.as_ref().unwrap();
         let mut scans = runtime.scans();
-        runtime.sync_observations(sink).await.unwrap();
+        runtime
+            .sync_observations(sink, Scope::All, &mut None)
+            .await
+            .unwrap();
         assert!(scans.borrow_and_update().containers.is_some());
-        runtime.sync_observations(sink).await.unwrap();
+        runtime
+            .sync_observations(sink, Scope::All, &mut None)
+            .await
+            .unwrap();
         assert!(
             !scans.has_changed().unwrap(),
             "an unchanged rescan is quiet"
@@ -1288,7 +1805,10 @@ mod tests {
             .send_modify(|scans| scans.volumes = Some(Default::default()));
         scans.mark_unchanged();
         runtime.specs.remove(&id).await.unwrap();
-        runtime.sync_observations(sink).await.unwrap();
+        runtime
+            .sync_observations(sink, Scope::All, &mut None)
+            .await
+            .unwrap();
         assert!(scans.has_changed().unwrap());
         let withdrawn = scans.borrow_and_update().clone();
         assert!(withdrawn.containers.is_none());
