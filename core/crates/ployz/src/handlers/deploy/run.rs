@@ -661,9 +661,10 @@ pub(crate) fn tell(event: &DeployEvent, told: &mut BTreeSet<u32>) {
         return;
     };
     for row in rows {
-        if let Some(ended) = ended(row)
-            && told.insert(row.index)
+        if !told.contains(&row.index)
+            && let Some(ended) = ended(row)
         {
+            told.insert(row.index);
             ui::note(ended);
         }
     }
@@ -671,10 +672,9 @@ pub(crate) fn tell(event: &DeployEvent, told: &mut BTreeSet<u32>) {
 
 /// How `row`'s step ended, with why when it failed; `None` while it hasn't.
 fn ended(row: &OperationRow) -> Option<String> {
-    let step = line(row);
     match &row.status {
-        OperationStatus::Completed => Some(format!("{step}: done")),
-        OperationStatus::Failed { error } => Some(format!("{step}: {error}")),
+        OperationStatus::Completed => Some(format!("{}: done", line(row))),
+        OperationStatus::Failed { error } => Some(format!("{}: {error}", line(row))),
         OperationStatus::Pending
         | OperationStatus::Running { .. }
         | OperationStatus::Unexecuted
@@ -917,24 +917,55 @@ mod tests {
     use ployz_core::patch::{Change, Edit, Patch};
     use ployz_core::{Namespace, ServiceId, ServiceName};
 
-    use super::{Asked, Signs, ended, signs_staged, takes, ui};
+    use std::collections::BTreeSet;
+
+    use serde_json::{Value, json};
+
+    use super::{Asked, Signs, signs_staged, takes, tell, ui};
 
     #[test]
-    fn a_failed_step_says_why() {
+    fn each_step_is_told_once_when_it_ends_and_a_failed_one_says_why() {
         let why = "Ployz isn't answering on machine-2. Run `sudo systemctl restart ployz` there.";
-        let row = serde_json::from_value(serde_json::json!({
-            "index": 0,
-            "machine_id": "1".repeat(32),
-            "machine_name": "machine-1",
-            "service_name": "web",
-            "operation": {"type": "stop_container", "machine_id": "1".repeat(32), "container_id": "c".repeat(64)},
-            "status": {"type": "failed", "error": {
-                "type": "machine", "action": "CreateContainer",
-                "error": {"code": "unavailable", "message": why, "details": null},
-            }},
-        }))
-        .unwrap();
-        assert!(ended(&row).unwrap().contains(why));
+        let done = json!({"type": "completed"});
+        let failed = json!({"type": "failed", "error": {
+            "type": "machine", "action": "CreateContainer",
+            "error": {"code": "unavailable", "message": why, "details": null},
+        }});
+        let progress = |statuses: [&Value; 3]| {
+            let rows: Vec<_> = std::iter::zip(["web", "api", "db"], statuses)
+                .enumerate()
+                .map(|(index, (service, status))| json!({
+                    "index": index,
+                    "machine_id": "1".repeat(32),
+                    "machine_name": "machine-1",
+                    "service_name": service,
+                    "operation": {"type": "stop_container", "machine_id": "1".repeat(32), "container_id": "c".repeat(64)},
+                    "status": status,
+                }))
+                .collect();
+            serde_json::from_value(
+                json!({"type": "progress", "completed": 1, "total": 3, "rows": rows}),
+            )
+            .unwrap()
+        };
+        let pending = json!({"type": "pending"});
+        let _json = ui::test_mode(true);
+        let (_, printed) = ui::captured(|| {
+            let mut told = BTreeSet::new();
+            tell(&progress([&done, &pending, &pending]), &mut told);
+            tell(
+                &progress([&done, &failed, &json!({"type": "unexecuted"})]),
+                &mut told,
+            );
+            ui::Answer::granted().done(&json!({}), "")
+        });
+        let printed = printed.unwrap();
+        let [web, api] = printed["notes"].as_array().unwrap().as_slice() else {
+            panic!("two steps ended: {printed}");
+        };
+        assert!(web.as_str().unwrap().contains(" web "), "{web}");
+        let api = api.as_str().unwrap();
+        assert!(api.contains(" api ") && api.contains(why), "{api}");
     }
 
     fn staged() -> Patch {

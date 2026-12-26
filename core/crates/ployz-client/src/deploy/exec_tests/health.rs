@@ -145,7 +145,7 @@ async fn a_dependency_wait_reports_its_elapsed_and_deadline_clocks() {
         let DeployEvent::Progress { rows, .. } = event else {
             continue;
         };
-        clocks.extend(rows.into_iter().filter_map(|row| {
+        clocks.extend(rows.iter().filter_map(|row| {
             if let ployz_core::OperationStatus::Running {
                 phase:
                     OperationPhase::WaitingForHealth {
