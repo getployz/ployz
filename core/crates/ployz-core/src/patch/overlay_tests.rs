@@ -720,3 +720,102 @@ fn a_returning_service_keeps_its_id_and_starts_once() {
     let namesake = back(&base(&[running(id('b'), &web())]), &nothing);
     assert_eq!(kinds(&namesake), [&ConflictKind::Taken]);
 }
+
+/// Volume `name`, whose data is `nonce`'s.
+fn volume(name: &str, nonce: u8) -> crate::patch::MountedVolume {
+    serde_json::from_value(json!({
+        "name": name, "maximum_bytes": 1024,
+        "birth": {"namespace": namespace(), "name": name, "made_at": 1000, "nonce": format!("{nonce:032x}")},
+    }))
+    .unwrap()
+}
+
+/// A database on `volume`, mounted read-only at `/backup` too when `twice`.
+fn database(volume: &crate::patch::MountedVolume, twice: bool) -> RequestedServiceSpec {
+    let mut db = serde_json::to_value(copies(web(), 1)).unwrap();
+    db["volumes"] = json!([{"reference": "pg", "source": {
+        "kind": "provisioned", "name": volume.name, "maximum_bytes": volume.maximum_bytes,
+        "birth": volume.birth,
+    }}]);
+    db["mounts"] = json!([{"volume": "pg", "target": "/data", "subpath": "pgdata"}]);
+    db["update"] = json!({"order": "start_first"});
+    if twice {
+        let mounts = db["mounts"].as_array_mut().unwrap();
+        mounts.push(json!({"volume": "pg", "target": "/backup", "read_only": true}));
+    }
+    let mut db: RequestedServiceSpec = serde_json::from_value(db).unwrap();
+    db.mount_graph = db.mount_graph.scope_to_namespace(&namespace()).unwrap();
+    db
+}
+
+fn switch(from: &crate::patch::MountedVolume, to: &crate::patch::MountedVolume) -> Edit {
+    Edit::Volume {
+        target: crate::ContainerPath::parse("/data").unwrap(),
+        from: Box::new(from.clone()),
+        to: Box::new(to.clone()),
+    }
+}
+
+#[test]
+fn a_service_moves_onto_another_volume_and_back_to_the_spec_it_left() {
+    let (old, new) = (volume("data", 1), volume("data-2", 2));
+    for twice in [false, true] {
+        let runs = database(&old, twice);
+        let there = overlay(
+            &edited(vec![switch(&old, &new)]),
+            &base(&[running(id('a'), &runs)]),
+        );
+        let there = &only(&there).spec;
+        let graph = there.volume_graph();
+        let at = |target: &str| {
+            let mount = (graph.mounts().iter())
+                .find(|mount| mount.target.as_str() == target)
+                .unwrap();
+            (mount.clone(), graph.volume_for(mount).source.clone())
+        };
+        let (mount, source) = at("/data");
+        assert_eq!(source.birth(), Some(&new.birth));
+        assert_eq!(
+            source.docker_volume_name().unwrap().as_str(),
+            "shop--production_data-2",
+            "in the Environment its other volumes are in"
+        );
+        assert!(mount.subpath.is_some(), "the mount keeps its own options");
+        if twice {
+            assert_eq!(at("/backup").1.birth(), Some(&old.birth));
+        }
+        let back = overlay(
+            &edited(vec![switch(&new, &old)]),
+            &base(&[running(id('a'), there)]),
+        );
+        assert_eq!(only(&back).spec, runs, "mounted twice: {twice}");
+    }
+}
+
+#[test]
+fn a_volume_change_is_refused_on_other_data_or_beside_a_second_copy() {
+    let (old, new) = (volume("data", 1), volume("data-2", 2));
+    let edit = switch(&old, &new);
+    let moved = ConflictKind::Moved {
+        field: edit.field(),
+    };
+    let one_writer = ConflictKind::OneWriter {
+        volume: "data-2".into(),
+    };
+    for (why, runs, expected) in [
+        (
+            "another volume of that name",
+            database(&volume("data", 3), false),
+            &moved,
+        ),
+        ("nothing mounted there", copies(web(), 1), &moved),
+        ("two copies", copies(database(&old, false), 2), &one_writer),
+    ] {
+        let overlay = overlay(
+            &edited(vec![edit.clone()]),
+            &base(&[running(id('a'), &runs)]),
+        );
+        assert_eq!(kinds(&overlay), [expected], "{why}");
+        assert!(overlay.targets.is_empty(), "{why}");
+    }
+}

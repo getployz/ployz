@@ -18,7 +18,7 @@ use std::{
 
 use futures_util::StreamExt as _;
 use ployz_core::{
-    ContainerKind, ContainerObservation, Machine, MachineId, PeerSpec, ServiceKey,
+    ContainerKind, ContainerObservation, CopyRotation, Machine, MachineId, PeerSpec, ServiceKey,
     authority::Timestamp,
 };
 use sha2::{Digest as _, Sha256};
@@ -155,9 +155,14 @@ fn key(row: &ContainerObservation) -> ServiceKey {
     ServiceKey::new(row.namespace.clone(), row.service_id())
 }
 
-/// The newest copy of each Service in `rows`. Every Server runs Ployz's own Services for
-/// itself, so those are left out.
+/// The copy of each Service in `rows` that last worked: its newest routed one, else the one a
+/// Deploy holds stopped until its replacement serves, else the newest. Every Server runs
+/// Ployz's own Services for itself, so those are left out.
 fn newest(rows: &[ContainerObservation]) -> BTreeMap<ServiceKey, &ContainerObservation> {
+    let order = |row: &ContainerObservation| {
+        let unproven = !matches!(row.rotation(), CopyRotation::In | CopyRotation::Held(_));
+        (unproven, row.newest_first())
+    };
     let mut newest = BTreeMap::new();
     for row in rows {
         if row.kind != ContainerKind::ServiceContainer || row.namespace.is_system() {
@@ -168,7 +173,7 @@ fn newest(rows: &[ContainerObservation]) -> BTreeMap<ServiceKey, &ContainerObser
                 entry.insert(row);
             }
             Entry::Occupied(mut entry) => {
-                if row.newest_first() < entry.get().newest_first() {
+                if order(row) < order(entry.get()) {
                     entry.insert(row);
                 }
             }
@@ -448,7 +453,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_service_keeps_its_routed_copys_spec_and_ployzs_own_keep_none() {
+    async fn a_service_keeps_its_last_working_copys_spec_and_ployzs_own_keep_none() {
         let mut lab = Lab::new();
         let routed = lab.row('a', 'b', json!("routed"), json!({ "gen": 5 }));
         let started = json!({ "gen": 6, "rotation": "pending" });
@@ -467,6 +472,22 @@ mod tests {
         assert_eq!(
             lab.kept().await,
             std::slice::from_ref(&routed.resolved_spec)
+        );
+
+        let held = json!({ "gen": 5, "rotation": { "held": "c".repeat(32) } });
+        let held = lab.row('a', 'b', json!("routed"), held);
+        let started = json!({ "gen": 6, "rotation": "pending" });
+        let started = lab.row('d', 'b', json!("hasn't served"), started);
+        lab.runs(vec![held.clone(), started]);
+        lab.pass().await;
+        assert_eq!(lab.kept().await, std::slice::from_ref(&held.resolved_spec));
+
+        let served = lab.row('d', 'b', json!("serves"), json!({ "gen": 6 }));
+        lab.runs(vec![held, served.clone()]);
+        lab.pass().await;
+        assert_eq!(
+            lab.kept().await,
+            std::slice::from_ref(&served.resolved_spec)
         );
     }
 }

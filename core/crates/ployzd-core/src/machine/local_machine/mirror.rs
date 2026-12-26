@@ -423,6 +423,7 @@ impl LocalMachine {
                 () = shutdown.cancelled() => return,
                 _ = ticks.tick() => {}
             }
+            self.keep_births().await;
             let hour = chrono::Utc::now().format("%Y%m%d%H").to_string();
             let mut ticked = self.snapshot_tick(&hour).await;
             for _ in 0..3 {
@@ -457,6 +458,36 @@ impl LocalMachine {
             if let Err(error) = self.back_up_hourly().await {
                 tracing::warn!(error = %ployz_core::error_chain::inline(&error), "the Volume loop's backups failed");
             }
+        }
+    }
+
+    /// Keep where the data of each Volume in use here began, for one mounted before this
+    /// Machine could.
+    async fn keep_births(&self) {
+        let Ok(containers) = self.docker() else {
+            return;
+        };
+        let running = match containers
+            .lifecycle()
+            .list_managed(&self.record().id())
+            .await
+        {
+            Ok(running) => running,
+            Err(error) => {
+                tracing::warn!(error = %ployz_core::error_chain::inline(&error), "could not read which Volumes are in use");
+                return;
+            }
+        };
+        let mounted: std::collections::HashMap<_, _> = (running.iter())
+            .flat_map(|container| {
+                (container.resolved_spec.volume_graph()).mounted_provisioned_volumes()
+            })
+            .filter_map(|volume| {
+                Some((volume.source.docker_volume_name()?, volume.source.birth()?))
+            })
+            .collect();
+        for (name, birth) in mounted {
+            crate::docker::keep_birth(&self.plugin, name, birth).await;
         }
     }
 

@@ -11,6 +11,9 @@ pub struct VolumePluginStatus {
     pub incarnation: Option<ployz_core::VolumeIncarnation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub incarnation_error: Option<String>,
+    /// Where the data began, when this Machine kept the record. Only a listing says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub birth: Option<ployz_core::VolumeBirth>,
 }
 
 impl VolumePluginStatus {

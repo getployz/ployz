@@ -76,6 +76,10 @@ pub struct VolumeInventory {
 pub struct VolumeIncarnationEntry {
     pub name: DockerVolumeName,
     pub incarnation: VolumeIncarnation,
+    /// Where the copy's data began, so a Service can mount it again after it left it. A
+    /// Machine keeps it from the first Container that mounted the copy since it could.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub birth: Option<crate::VolumeBirth>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]

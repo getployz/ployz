@@ -140,6 +140,7 @@ impl VolumeStorage {
             }
             let mut volume = PluginVolume::new(&name, dataset);
             volume.status.observe(read.incarnation(&dataset.name));
+            volume.status.birth = read.birth();
             volumes.push(volume);
         }
         Ok(volumes)
@@ -218,6 +219,7 @@ impl PluginVolume {
                 used_bytes: dataset.referenced_bytes,
                 incarnation: None,
                 incarnation_error: None,
+                birth: None,
             },
         }
     }

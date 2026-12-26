@@ -100,10 +100,14 @@ async fn inventory_reads_the_plugins_volumes_in_one_call_and_inspects_the_rest()
     let (runtime, fake) = fake_runtime().await;
     let plugin = crate::storage::test_support::FakePlugin::default();
     let status = |guid: u64| serde_json::json!({"bound_bytes":2147483648_u64,"used_bytes":8192,"incarnation":format!("zfs:{guid}:2")});
+    let birth =
+        serde_json::json!({"namespace":"shop","name":"data","made_at":1000,"nonce":"0".repeat(32)});
+    let mut healthy = status(9);
+    healthy["birth"] = birth.clone();
     plugin.reply(
         crate::volume_copy::VOLUME_STATUSES_ROUTE,
         serde_json::json!({"Ok":[
-            {"Name":"healthy","Mountpoint":"/var/lib/ployz-volumes/healthy","Status":status(9)},
+            {"Name":"healthy","Mountpoint":"/var/lib/ployz-volumes/healthy","Status":healthy},
             {"Name":"unavailable","Mountpoint":"/var/lib/ployz-volumes/unavailable","Status":status(5)},
         ]}),
     );
@@ -114,6 +118,15 @@ async fn inventory_reads_the_plugins_volumes_in_one_call_and_inspects_the_rest()
 
     let inventory = volumes.list_volumes(&MachineId::random()).await.unwrap();
 
+    assert_eq!(
+        inventory
+            .incarnations
+            .iter()
+            .map(|entry| serde_json::to_value(&entry.birth).unwrap())
+            .collect::<Vec<_>>(),
+        [birth, serde_json::Value::Null],
+        "a Volume no Container mounts still says where its data began"
+    );
     assert_eq!(
         inventory
             .volumes

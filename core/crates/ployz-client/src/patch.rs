@@ -7,9 +7,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use ployz_core::authority::deploy::content_addressed;
+use ployz_core::authority::fill_mount::{FillMount, FillMountTerms};
 use ployz_core::authority::shown::Shown;
 use ployz_core::authority::{
-    CanonicalError, PayloadDigest, ServiceVersion, Signed, Signer, SignerKey, Timestamp,
+    CanonicalError, CopyStep, CopyTerms, PayloadDigest, ServiceVersion, Signed, Signer, SignerKey,
+    Timestamp,
 };
 use ployz_core::patch::{Base, Conflict, LastRan, Overlay, Patch, Target, overlay};
 use ployz_core::{
@@ -17,8 +19,9 @@ use ployz_core::{
     DeployLeaseAcquired, DeployLeaseId, DeployLeaseReleased, DeployLeaseRenewed, DeployOperation,
     DeployOutcome, DeploymentLogId, DockerVolumeName, EnvironmentValues, ExecutionError, Gen,
     LiveServices, MachineId, MachineObservation, Namespace, Operator, PlanOptions,
-    ResolvedServiceSpec, RpcError, SealingPublicKey, ServiceContainer, ServiceId, ServiceMode,
-    ServiceName,
+    ResolvedServiceSpec, RpcError, RpcErrorCode, SealingPublicKey, SeedCopyRequest,
+    SeedVolumeRequest, ServiceContainer, ServiceId, ServiceMode, ServiceName, VolumeCopyView,
+    VolumeOrigin,
 };
 use serde::Serialize;
 use thiserror::Error;
@@ -76,6 +79,24 @@ pub enum PatchDeployError {
     Lease(#[from] LeaseError),
     #[error("The Servers this Deploy touches kept changing while it took their leases.")]
     Unsettled,
+    /// The rule's next deploy would mount the volume its own spec names again.
+    #[error(
+        "{service} deploys automatically, and its next automatic deploy would put the old volume back. Turn automatic deploys off for {service} first. Nothing was signed or changed."
+    )]
+    AutoDeploys { service: ServiceName },
+    /// The copy on the old Volume's Server would stop only after the new one started.
+    #[error(
+        "{service} runs on another Server than its new volume. Make the volume on the Server {service} runs on. Nothing was changed."
+    )]
+    VolumeElsewhere { service: ServiceName },
+    #[error("Volume {volume} couldn't be filled. The service still runs on its old volume.")]
+    Fill {
+        volume: DockerVolumeName,
+        #[source]
+        source: Box<RpcError>,
+    },
+    #[error("{service} changed since this was signed, so it still runs as it did. Sign it again.")]
+    Changed { service: ServiceName },
 }
 
 impl crate::coded::Coded for PatchDeployError {
@@ -84,7 +105,13 @@ impl crate::coded::Coded for PatchDeployError {
         match self {
             Self::Conflicts(_) => Code::Conflict,
             Self::Read(error) => error.code.clone(),
-            Self::NoCluster | Self::Births { .. } | Self::CopyElsewhere { .. } => Code::Conflict,
+            Self::NoCluster
+            | Self::Births { .. }
+            | Self::CopyElsewhere { .. }
+            | Self::AutoDeploys { .. }
+            | Self::VolumeElsewhere { .. }
+            | Self::Changed { .. } => Code::Conflict,
+            Self::Fill { source, .. } => source.code.clone(),
             Self::UnboundBuild { .. } => Code::InvalidArgument,
             Self::Pin(_) | Self::Lease(_) | Self::Unsettled | Self::FirstCopyUnread { .. } => {
                 Code::Unavailable
@@ -106,6 +133,10 @@ impl crate::coded::Coded for PatchDeployError {
             Self::UnboundBuild { service, image } => {
                 Some(serde_json::json!({ "service": service, "image": image.to_string() }))
             }
+            Self::AutoDeploys { service }
+            | Self::VolumeElsewhere { service }
+            | Self::Changed { service } => Some(serde_json::json!({ "service": service })),
+            Self::Fill { volume, .. } => Some(serde_json::json!({ "volume": volume })),
             Self::Read(_)
             | Self::NoCluster
             | Self::Pin(_)
@@ -551,6 +582,14 @@ pub(crate) trait Fleet: LeaseCalls {
         machine: MachineId,
         lease: ployz_core::DeployLease,
     ) -> Result<ployz_core::VolumeInventory, RpcError>;
+    /// The Services of `namespace` a rule deploys by itself.
+    async fn ruled(&mut self, namespace: &Namespace) -> Result<BTreeSet<ServiceName>, RpcError>;
+    /// Ask `machine` to fill a new Volume: the same request again reads how far it is.
+    async fn fill(
+        &self,
+        machine: MachineId,
+        request: SeedCopyRequest,
+    ) -> Result<VolumeCopyView, RpcError>;
     async fn plan(&mut self, intent: &DeployIntent) -> Result<Planned<Self::Plan>, DeployError>;
     async fn confirm(
         &self,
@@ -562,11 +601,13 @@ pub(crate) trait Fleet: LeaseCalls {
     ) -> DeployOutcome<ExecutionError>;
 }
 
-/// A plan, with the Servers its steps go to and the Managed Volumes it would start.
+/// A plan, with the Servers its steps go to, the Managed Volumes it would start, and the
+/// Services it starts on one Server and stops on another.
 pub(crate) struct Planned<P> {
     pub plan: P,
     pub touched: BTreeSet<MachineId>,
     pub births: Vec<DockerVolumeName>,
+    pub moves: BTreeSet<ServiceName>,
 }
 
 /// The Cluster as this client reaches it.
@@ -654,6 +695,24 @@ impl Fleet for Live<'_> {
             .map_err(crate::connect::rpc_error)
     }
 
+    async fn ruled(&mut self, namespace: &Namespace) -> Result<BTreeSet<ServiceName>, RpcError> {
+        crate::drive::rules::ruled(self.client, namespace).await
+    }
+
+    async fn fill(
+        &self,
+        machine: MachineId,
+        request: SeedCopyRequest,
+    ) -> Result<VolumeCopyView, RpcError> {
+        (self.client.clone())
+            .call::<ployz_core::op::SeedCopy>(
+                request,
+                crate::cluster::Call::keyed().to(&ployz_core::MachineTarget::from(&machine)),
+            )
+            .await
+            .map_err(crate::connect::rpc_error)
+    }
+
     async fn plan(&mut self, intent: &DeployIntent) -> Result<Planned<Self::Plan>, DeployError> {
         let machines = self.machines.clone();
         let (plan, census) =
@@ -685,8 +744,26 @@ fn planned(plan: DeployPlan, census: CensusTail) -> Planned<(DeployPlan, CensusT
     Planned {
         touched: plan.servers(),
         births,
+        moves: moves(&plan.preview().operations),
         plan: (plan, census),
     }
+}
+
+fn moves(operations: &[ployz_core::OperationRow]) -> BTreeSet<ServiceName> {
+    let on = |removed: bool| {
+        (operations.iter())
+            .filter(move |row| match removed {
+                true => matches!(row.operation, DeployOperation::RemoveContainer { .. }),
+                false => matches!(row.operation, DeployOperation::RunContainer { .. }),
+            })
+            .filter_map(|row| Some((row.service_name.as_ref()?, row.machine_id)))
+    };
+    on(false)
+        .filter(|(service, started)| {
+            on(true).any(|(other, removed)| other == *service && removed != *started)
+        })
+        .map(|(service, _)| service.clone())
+        .collect()
 }
 
 /// Deploy `patch` and what is `beside` it, signing a version of each Service it changes or
@@ -713,7 +790,7 @@ pub async fn deploy(
     run(
         &mut live,
         patch,
-        signer,
+        Approval::Key(signer),
         cancellation,
         progress,
         first_copies,
@@ -819,10 +896,160 @@ pub async fn held_back(
 /// the Server its birth names. A Deploy without any refuses every first copy.
 pub type FirstCopies = BTreeMap<DockerVolumeName, MachineId>;
 
+/// What approves the versions a run starts.
+#[derive(Clone, Copy)]
+pub(crate) enum Approval<'a> {
+    /// This client's key, which signs whatever the Patch lands as under the leases.
+    Key(&'a Signer),
+    /// Versions signed before the run, which start nothing else.
+    Signed(&'a [Signed<ServiceVersion>]),
+}
+
+/// The terms of one signature that fills the new Volume `copy` names and lands `patch`, which
+/// moves Services onto it, with what the Deploy would do. Changes nothing.
+///
+/// # Errors
+/// As [`preview`], and [`PatchDeployError::AutoDeploys`] or
+/// [`PatchDeployError::VolumeElsewhere`] for a Service that can't take the Volume.
+pub async fn fill_terms(
+    client: &mut Client,
+    patch: &Patch,
+    copy: CopyTerms,
+) -> Result<(FillMountTerms, Option<ployz_core::DeployPreview>), PatchDeployError> {
+    let mut live = Live {
+        client,
+        machines: Vec::new(),
+        unread: Unread::default(),
+    };
+    let coming = FirstCopies::from([(copy.into.clone(), copy.machine)]);
+    let beside = (&Beside::default(), Unwell::LeftOut);
+    let planned = plan(&mut live, patch, &coming, beside, placement_seed()).await?;
+    let (specs, preview) = match planned {
+        Some((overlay, planned)) => (
+            (overlay.targets.into_iter())
+                .map(|target| target.spec)
+                .collect(),
+            Some(planned.plan.0.preview().clone()),
+        ),
+        None => (Vec::new(), None),
+    };
+    Ok((FillMountTerms { copy, specs }, preview))
+}
+
+/// Fill the new Volume `signed` names, then deploy `patch` with the versions signed beside
+/// the copy. Each Service runs as it did until the Volume is whole and the Service is still
+/// what the person signed a change of. Running it again finishes what an earlier run
+/// began; `None` when that one finished.
+///
+/// # Errors
+/// As [`deploy`], [`PatchDeployError::Fill`] when the Volume isn't filled, and
+/// [`PatchDeployError::Changed`] when a Service no longer lands as signed. Each before any
+/// Service changed.
+pub async fn fill_and_deploy(
+    client: &mut Client,
+    patch: &Patch,
+    signed: &FillMount,
+    cancellation: &CancellationToken,
+    progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
+) -> Result<Option<Deployed>, PatchDeployError> {
+    let mut live = Live {
+        client,
+        machines: Vec::new(),
+        unread: Unread::default(),
+    };
+    fill_and_run(&mut live, patch, signed, cancellation, progress).await
+}
+
+pub(crate) async fn fill_and_run<F: Fleet>(
+    fleet: &mut F,
+    patch: &Patch,
+    signed: &FillMount,
+    cancellation: &CancellationToken,
+    progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
+) -> Result<Option<Deployed>, PatchDeployError> {
+    let copy = &signed.copy;
+    let coming = FirstCopies::from([(copy.into.clone(), copy.machine)]);
+    let beside = Beside::default();
+    let before = plan(
+        fleet,
+        patch,
+        &coming,
+        (&beside, Unwell::LeftOut),
+        placement_seed(),
+    )
+    .await?;
+    let Some((overlay, planned)) = before else {
+        return Ok(None);
+    };
+    let changed = unsigned(&signed.versions, patch.namespace(), &overlay.targets);
+    if let Some(service) = changed.map_err(PatchDeployError::Sign)? {
+        return Err(PatchDeployError::Changed { service });
+    }
+    if planned.touched.is_empty() {
+        return Ok(None);
+    }
+    fill(fleet, copy, &signed.step, cancellation).await?;
+    run(
+        fleet,
+        patch,
+        Approval::Signed(&signed.versions),
+        cancellation,
+        progress,
+        &FirstCopies::new(),
+        &beside,
+    )
+    .await
+}
+
+/// How long a run waits between asks while a Server fills a Volume.
+const FILL_POLL: Duration = Duration::from_secs(2);
+/// How many asks in a row a Server may leave unanswered while it fills a Volume.
+const FILL_SILENCE: usize = 15;
+
+/// Send `step` until the Volume it makes holds the data it names, whole.
+async fn fill<F: Fleet>(
+    fleet: &F,
+    copy: &CopyStep,
+    step: &Signed<CopyStep>,
+    cancellation: &CancellationToken,
+) -> Result<(), PatchDeployError> {
+    let failed = |source| PatchDeployError::Fill {
+        volume: copy.into.clone(),
+        source: Box::new(source),
+    };
+    let origin = VolumeOrigin::of(&copy.birth).map_err(PatchDeployError::Sign)?;
+    let request = SeedCopyRequest {
+        seed: SeedVolumeRequest {
+            name: copy.source.clone(),
+            into: copy.into.clone(),
+            guid: copy.point,
+            deploy_lease: None,
+        },
+        step: step.clone(),
+    };
+    let mut silent = 0;
+    loop {
+        match fleet.fill(copy.machine, request.clone()).await {
+            Ok(view) if view.landed(origin) => return Ok(()),
+            Ok(_) => silent = 0,
+            Err(error) if error.code == RpcErrorCode::Unavailable && silent < FILL_SILENCE => {
+                silent += 1;
+            }
+            Err(error) => return Err(failed(error)),
+        }
+        tokio::select! {
+            () = cancellation.cancelled() => {
+                return Err(failed(RpcError::unavailable("Stopped while the volume was filling.")));
+            }
+            () = tokio::time::sleep(FILL_POLL) => {}
+        }
+    }
+}
+
 pub(crate) async fn run<F: Fleet>(
     fleet: &mut F,
     patch: &Patch,
-    signer: &Signer,
+    approval: Approval<'_>,
     cancellation: &CancellationToken,
     progress: Option<tokio::sync::mpsc::UnboundedSender<DeployEvent>>,
     first_copies: &FirstCopies,
@@ -888,11 +1115,21 @@ pub(crate) async fn run<F: Fleet>(
         return Err(error);
     }
     leases.renew(fleet).await;
-    let versions = match versions(signer, cluster, namespace, &overlay.targets) {
+    let versions = match approval {
+        Approval::Key(signer) => {
+            versions(signer, cluster, namespace, &overlay.targets).map_err(PatchDeployError::Sign)
+        }
+        Approval::Signed(signed) => match unsigned(signed, namespace, &overlay.targets) {
+            Ok(None) => Ok(signed.to_vec()),
+            Ok(Some(service)) => Err(PatchDeployError::Changed { service }),
+            Err(error) => Err(PatchDeployError::Sign(error)),
+        },
+    };
+    let versions = match versions {
         Ok(versions) => versions,
         Err(error) => {
             leases.release(fleet).await;
-            return Err(PatchDeployError::Sign(error));
+            return Err(error);
         }
     };
     let held: BTreeMap<MachineId, _> = (leased.iter())
@@ -943,6 +1180,18 @@ async fn plan<F: Fleet>(
     if !overlay.conflicts.is_empty() {
         return Err(PatchDeployError::Conflicts(overlay.conflicts));
     }
+    let switched: BTreeSet<ServiceName> = (overlay.targets.iter())
+        .filter(|target| (target.service_id).is_some_and(|id| patch.switches_volume(&id)))
+        .map(|target| target.spec.name.clone())
+        .collect();
+    if !switched.is_empty() {
+        let ruled = (fleet.ruled(namespace).await).map_err(PatchDeployError::Read)?;
+        if let Some(service) = switched.intersection(&ruled).next() {
+            return Err(PatchDeployError::AutoDeploys {
+                service: service.clone(),
+            });
+        }
+    }
     overlay.place(&base, &beside.placed, unwell == Unwell::Asked);
     // A built image has no tag to pin: only its digest ties the signature to content.
     if let Some(target) = (overlay.targets.iter()).find(|target| {
@@ -977,6 +1226,11 @@ async fn plan<F: Fleet>(
         Err(conflicts) => return Err(PatchDeployError::Conflicts(conflicts.to_vec())),
     };
     let mut planned = fleet.plan(&intent).await?;
+    if let Some(service) = switched.intersection(&planned.moves).next() {
+        return Err(PatchDeployError::VolumeElsewhere {
+            service: service.clone(),
+        });
+    }
     planned
         .births
         .retain(|volume| !first_copies.contains_key(volume));
@@ -1015,6 +1269,25 @@ fn versions(
             Signed::sign(&body, signer)
         })
         .collect()
+}
+
+/// The first of `targets` that no version in `signed` is of.
+fn unsigned(
+    signed: &[Signed<ServiceVersion>],
+    namespace: &Namespace,
+    targets: &[Target],
+) -> Result<Option<ServiceName>, CanonicalError> {
+    let signed: BTreeSet<_> = (signed.iter())
+        .filter_map(|version| version.open().ok())
+        .map(|body| (body.service, body.digest))
+        .collect();
+    for target in targets {
+        let digest = PayloadDigest::of(&target.spec, namespace)?;
+        if !signed.contains(&(target.spec.name.clone(), digest)) {
+            return Ok(Some(target.spec.name.clone()));
+        }
+    }
+    Ok(None)
 }
 
 /// Refuse a first copy unless every Server in `every` is leased and listed its copies

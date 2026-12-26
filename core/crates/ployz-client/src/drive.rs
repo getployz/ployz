@@ -17,7 +17,7 @@
 //!   Follow ─▶ list rules ─▶ pin each tag ────┘
 //! ```
 
-mod rules;
+pub(crate) mod rules;
 
 use std::{
     collections::{BTreeMap, BTreeSet},

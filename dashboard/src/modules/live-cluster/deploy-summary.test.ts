@@ -26,6 +26,7 @@ const NO_LIMITS = { cpu_nanos: null, memory_bytes: null, memory_reservation_byte
 
 type Kind = PatchEdit extends infer Edit ? Edit extends unknown ? keyof Edit : never : never;
 /** An edit of each kind and the words a person must read for it. A kind the SDK adds fails to compile here. */
+const volume = (name: string) => ({ name, maximum_bytes: 1024, birth: { namespace: "shop--production", name, made_at: 1000, nonce: "0".repeat(32) } });
 const EDITS = {
   image: [{ from: `nginx:1.27@${DIGEST}`, to: `nginx:1.29@${DIGEST}` }, "nginx 1.27 → 1.29"],
   command: [{ from: [], to: ["serve"] }, "start command"],
@@ -42,6 +43,7 @@ const EDITS = {
   ports: [{ from: [], to: [domain("shop.example.com")] }, "domain shop.example.com"],
   pre_deploy: [{ from: null, to: { command: ["migrate"], environment: {} } }, "pre-deploy command"],
   update: [{ from: { order: "start_first" }, to: { order: "stop_first" } }, "update order"],
+  volume: [{ target: "/data", from: volume("data"), to: volume("data-2") }, "volume at /data"],
   config: [{ name: "app.toml", from: null, to: [1] }, "config file app.toml"],
   config_mounts: [{ from: [], to: [{ config_name: "app.toml", target: "/etc/app.toml" }] }, "where its config files go"],
 } satisfies Record<Kind, readonly [unknown, string]>;

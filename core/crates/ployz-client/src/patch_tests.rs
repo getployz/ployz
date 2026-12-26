@@ -2,16 +2,19 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Mutex;
 
 use ployz_core::authority::Signer;
-use ployz_core::patch::{Base, Change, Edit, Patch};
+use ployz_core::authority::fill_mount::{FillMount, FillMountTerms};
+use ployz_core::authority::{Signed, SignerKey};
+use ployz_core::patch::{Base, Change, Edit, MountedVolume, Patch, overlay};
 use ployz_core::{
     AcquireDeployLeaseRequest, CopyRotation, DeployIntent, DeployLeaseAcquired, DeployLeaseId,
     DeployLeaseReleased, DeployLeaseRenewed, DeployOutcome, DeploymentLogId, DockerVolumeName,
-    ExecutionError, Gen, MachineId, Namespace, ResolvedUpdateConfig, RpcError, SealingPublicKey,
-    ServiceMode, ServiceName,
+    ExecutionError, Gen, MachineId, Namespace, RequestedServiceSpec, ResolvedUpdateConfig,
+    RpcError, SealingPublicKey, SeedCopyRequest, ServiceMode, ServiceName, VolumeCopyView,
+    VolumeOrigin,
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{Fleet, PatchDeployError, Planned, current, run};
+use super::{Approval, Fleet, PatchDeployError, Planned, current, fill_and_run, run};
 use crate::deploy::Approvals;
 use crate::deploy::lease::{Held, LeaseCalls};
 use crate::global_fixtures::{machine as fixture, requested, running_on, service_id};
@@ -36,6 +39,12 @@ struct Fake {
     servers: BTreeSet<MachineId>,
     /// The Volume copies each Server holds; a Server missing here fails its listing.
     copies: BTreeMap<MachineId, Vec<DockerVolumeName>>,
+    /// What each read finds running, the last one again after it; the plain Service when empty.
+    runs: Mutex<VecDeque<RequestedServiceSpec>>,
+    ruled: BTreeSet<ServiceName>,
+    moves: BTreeSet<ServiceName>,
+    /// What the Server answers each ask to fill a Volume.
+    fills: Mutex<VecDeque<Result<VolumeCopyView, RpcError>>>,
 }
 
 impl Fake {
@@ -122,7 +131,13 @@ impl Fleet for Fake {
 
     async fn read(&mut self, _namespace: &Namespace) -> Result<Base, RpcError> {
         self.note("read".into());
-        let running = requested(ServiceMode::Global)
+        let mut runs = self.runs.lock().unwrap();
+        let spec = match runs.len() {
+            0 => requested(ServiceMode::Global),
+            1 => runs[0].clone(),
+            _ => runs.pop_front().unwrap(),
+        };
+        let running = spec
             .to_resolved(service_id('a'), ResolvedUpdateConfig::default())
             .unwrap();
         Ok(Base::of(&[running], true))
@@ -175,6 +190,19 @@ impl Fleet for Fake {
         })
     }
 
+    async fn ruled(&mut self, _namespace: &Namespace) -> Result<BTreeSet<ServiceName>, RpcError> {
+        Ok(self.ruled.clone())
+    }
+
+    async fn fill(
+        &self,
+        machine: MachineId,
+        _request: SeedCopyRequest,
+    ) -> Result<VolumeCopyView, RpcError> {
+        self.note(format!("fill {}", &machine.to_string()[..1]));
+        (self.fills.lock().unwrap().pop_front()).expect("an answer for each ask to fill")
+    }
+
     async fn plan(
         &mut self,
         intent: &DeployIntent,
@@ -195,6 +223,7 @@ impl Fleet for Fake {
             } else {
                 Vec::new()
             },
+            moves: self.moves.clone(),
         })
     }
 
@@ -253,7 +282,7 @@ async fn deploy_patch(
     run(
         fake,
         patch,
-        &signer,
+        Approval::Key(&signer),
         &CancellationToken::new(),
         None,
         &super::FirstCopies::new(),
@@ -791,7 +820,7 @@ async fn deploy_first_copy(fake: &mut Fake) -> Result<Option<super::Deployed>, P
     run(
         fake,
         &bump(),
-        &signer,
+        Approval::Key(&signer),
         &CancellationToken::new(),
         None,
         &first,
@@ -1129,4 +1158,201 @@ fn a_replaced_copy_that_still_runs_counts_as_running_for_what_a_deploy_opens() {
     };
     assert!(said(true), "the older copy couldn't open it");
     assert!(!said(false), "every running copy opened it already");
+}
+
+/// Volume `name` on Server 1, restored when `restored`.
+fn mounted(name: &str, restored: bool) -> MountedVolume {
+    let mut birth = serde_json::json!({
+        "namespace": "shop--production", "name": name, "made_at": 1000, "nonce": "0".repeat(32),
+    });
+    if restored {
+        birth["restored"] = true.into();
+        birth["first_on"] = "1".repeat(32).into();
+    }
+    serde_json::from_value(serde_json::json!({"name": name, "maximum_bytes": 1024, "birth": birth}))
+        .unwrap()
+}
+
+/// The Service, one copy of it, on `volume`.
+fn on(volume: &MountedVolume, image: &str) -> RequestedServiceSpec {
+    let mut spec = serde_json::to_value(requested(ServiceMode::Replicated {
+        replicas: std::num::NonZeroU32::MIN,
+    }))
+    .unwrap();
+    spec["container"]["image"] = format!("{image}@sha256:{}", "2".repeat(64)).into();
+    spec["volumes"] = serde_json::json!([{"reference": "data", "source": {
+        "kind": "provisioned", "name": volume.name, "maximum_bytes": volume.maximum_bytes,
+        "birth": volume.birth,
+    }}]);
+    spec["mounts"] = serde_json::json!([{"volume": "data", "target": "/data"}]);
+    let mut spec: RequestedServiceSpec = serde_json::from_value(spec).unwrap();
+    let namespace = Namespace::parse("shop--production").unwrap();
+    spec.mount_graph = spec.mount_graph.scope_to_namespace(&namespace).unwrap();
+    spec
+}
+
+fn switch() -> Patch {
+    let mut patch = Patch::empty(Namespace::parse("shop--production").unwrap());
+    patch.stage(
+        service_id('a'),
+        ServiceName::parse("api").unwrap(),
+        Edit::Volume {
+            target: ployz_core::ContainerPath::parse("/data").unwrap(),
+            from: Box::new(mounted("data", false)),
+            to: Box::new(mounted("data-2", true)),
+        },
+    );
+    patch
+}
+
+/// A copy into the new Volume and [`switch`] of what runs, under one signature.
+fn signed_switch() -> FillMount {
+    let copy = serde_json::from_value(serde_json::json!({
+        "cluster": SealingPublicKey::from_bytes([1; 32]),
+        "namespace": "shop--production",
+        "machine": "1".repeat(32),
+        "source": "shop--production_data",
+        "point": "42",
+        "taken_at": 900,
+        "into": "shop--production_data-2",
+        "birth": mounted("data-2", true).birth,
+        "operation": "0f8fad5bd9cb469fa16570867728950e",
+        "issued_at": 1000,
+        "expires_at": 601_000,
+    }))
+    .unwrap();
+    let running = on(&mounted("data", false), "db")
+        .to_resolved(service_id('a'), ResolvedUpdateConfig::default())
+        .unwrap();
+    let landed = overlay(&switch(), &Base::of(&[running], true));
+    assert!(landed.conflicts.is_empty(), "{landed:?}");
+    let terms = FillMountTerms {
+        copy,
+        specs: (landed.targets.into_iter())
+            .map(|target| target.spec)
+            .collect(),
+    };
+    let signer = Signer::from_seed(&[7; 32]);
+    let draft = terms.draft(SignerKey::from(signer.public())).unwrap();
+    let bundle = Signed::sign(&draft.bundle, &signer).unwrap();
+    draft.signed(&bundle).unwrap()
+}
+
+/// The answer of a Server whose new Volume is whole.
+fn filled() -> Result<VolumeCopyView, RpcError> {
+    let origin = VolumeOrigin::of(&mounted("data-2", true).birth).unwrap();
+    Ok(VolumeCopyView::of(Some(ployz_core::VolumeCopy::Root {
+        readonly: false,
+        newest: None,
+        origin: Some(origin),
+    })))
+}
+
+async fn fill_and_switch(fake: &mut Fake) -> Result<Option<super::Deployed>, PatchDeployError> {
+    let cancellation = CancellationToken::new();
+    fill_and_run(fake, &switch(), &signed_switch(), &cancellation, None).await
+}
+
+fn on_old_volume(plans: usize) -> Fake {
+    let one: &[MachineId] = &[machine('1')];
+    Fake {
+        runs: Mutex::new([on(&mounted("data", false), "db")].into()),
+        ..Fake::with_plans(&vec![one; plans])
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_service_switches_only_once_its_new_volume_is_whole_and_a_second_run_does_nothing() {
+    let mut fake = on_old_volume(3);
+    fake.fills = Mutex::new([Ok(VolumeCopyView::of(None)), filled()].into());
+    fill_and_switch(&mut fake).await.unwrap().unwrap();
+    assert_eq!(
+        fake.log(),
+        [
+            "read",
+            "plan",
+            "fill 1",
+            "fill 1",
+            "read",
+            "plan",
+            "acquire 1",
+            "read",
+            "plan",
+            "confirm",
+            "release 1"
+        ]
+    );
+
+    let mut again = on_old_volume(0);
+    again.runs = Mutex::new([on(&mounted("data-2", true), "db")].into());
+    assert!(fill_and_switch(&mut again).await.unwrap().is_none());
+    assert_eq!(again.count("fill") + again.count("confirm"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_service_keeps_running_when_its_new_volume_does_not_fill() {
+    let mut fake = on_old_volume(1);
+    let full = RpcError::invalid_argument("the disk is full");
+    fake.fills = Mutex::new([Ok(VolumeCopyView::of(None)), Err(full)].into());
+    let refused = fill_and_switch(&mut fake).await;
+    assert!(
+        matches!(&refused, Err(PatchDeployError::Fill { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(fake.count("acquire") + fake.count("confirm"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_service_changed_after_the_signature_keeps_running_as_it_was_changed() {
+    let changed = || on(&mounted("data", false), "db-changed");
+    for (why, runs, fills) in [
+        ("before the fill", vec![changed()], 0),
+        (
+            "while it filled",
+            vec![on(&mounted("data", false), "db"), changed()],
+            1,
+        ),
+    ] {
+        let mut fake = on_old_volume(3);
+        fake.runs = Mutex::new(runs.into());
+        fake.fills = Mutex::new([filled()].into());
+        let refused = fill_and_switch(&mut fake).await;
+        assert!(
+            matches!(&refused, Err(PatchDeployError::Changed { .. })),
+            "{why}: {refused:?}"
+        );
+        assert_eq!(fake.count("fill"), fills, "{why}");
+        assert_eq!(fake.count("confirm"), 0, "{why}");
+        assert_eq!(fake.count("acquire"), fake.count("release"), "{why}");
+    }
+}
+
+#[tokio::test]
+async fn a_volume_change_is_refused_under_a_rule_or_across_servers_before_any_change() {
+    let api = || BTreeSet::from([ServiceName::parse("api").unwrap()]);
+    let mut ruled = on_old_volume(2);
+    ruled.ruled = api();
+    let refused = deploy_patch(&mut ruled, &switch()).await;
+    assert!(
+        matches!(&refused, Err(PatchDeployError::AutoDeploys { service }) if api().contains(service)),
+        "{refused:?}"
+    );
+    let mut elsewhere = on_old_volume(2);
+    elsewhere.moves = api();
+    let refused = deploy_patch(&mut elsewhere, &switch()).await;
+    assert!(
+        matches!(&refused, Err(PatchDeployError::VolumeElsewhere { service }) if api().contains(service)),
+        "{refused:?}"
+    );
+    for fake in [&ruled, &elsewhere] {
+        assert_eq!(fake.count("acquire") + fake.count("confirm"), 0);
+    }
+
+    let mut bumped = Fake::with_plans(&[&[machine('1')], &[machine('1')]]);
+    bumped.ruled = api();
+    bumped.moves = api();
+    assert!(
+        deploy(&mut bumped).await.unwrap().is_some(),
+        "any other change deploys as before"
+    );
 }
