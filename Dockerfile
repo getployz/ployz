@@ -22,6 +22,8 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 # service's literal ID. Compiled dependencies live in a layer instead, which every builder caches,
 # and the recipe ignores workspace versions, so a release bump keeps this layer.
 COPY --from=planner /app/core/recipe.json recipe.json
+# The recipe leaves out this dependency's source, since it is no workspace member.
+COPY core/vendor/ vendor/
 RUN cargo chef cook --release --locked --recipe-path recipe.json -p ployz-sdk \
     && cargo chef cook --profile config-wasm --locked --recipe-path recipe.json -p ployz-config-wasm -p ployz-connect-wasm --target wasm32-unknown-unknown \
        --target-dir target/config-wasm

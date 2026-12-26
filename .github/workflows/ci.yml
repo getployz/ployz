@@ -181,6 +181,13 @@ jobs:
         run: |
           cargo test --locked --manifest-path scripts/real-wait-lint/Cargo.toml
           cargo run --locked --manifest-path scripts/real-wait-lint/Cargo.toml -- crates/*
+      - name: Test the vendored netwatch's one change, which the workspace leaves out
+        run: |
+          if grep -A1 -F '[[patch.unused]]' Cargo.lock; then
+            echo 'iroh no longer uses vendor/netwatch, so its fix is gone; see vendor/netwatch/PLOYZ.md'
+            exit 1
+          fi
+          cargo test --locked --manifest-path vendor/netwatch/Cargo.toml --target-dir target --lib netmon::linux
       - name: Check the core crates' modules depend on each other in one direction
         run: |
           cargo test --locked --manifest-path scripts/module-cycles/Cargo.toml
