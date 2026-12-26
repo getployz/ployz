@@ -78,19 +78,43 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
         let mut authoring = Authoring::open(root).await?;
         let namespace = authoring.namespace.clone();
         let source = namespace.volume_name(&switch::logical(&volume));
+        let cluster = authoring.client.clone().confirm_entry().await?;
+        let cluster =
+            (cluster.and_then(ployz_core::Sealing::held_key)).ok_or(PatchDeployError::NoCluster)?;
+        let kept = Kept::new(&authoring.config, &cluster, &source, &from);
+        let begun = kept.read();
         let services = match &service {
             Some(typed) => vec![Switching::typed(&authoring, typed)?],
-            None => on(&authoring, &volume)?,
+            None => on(&authoring, volume.as_str())?,
         };
+        let Some(first) = services.first() else {
+            // An earlier run stopped after its switch, before it could say so.
+            let done = match &begun {
+                Some(begun) => on(&authoring, &begun.copy.birth.name)?,
+                None => Vec::new(),
+            };
+            let (Some(begun), false) = (begun, done.is_empty()) else {
+                return Err(nobody_on(&authoring, &volume));
+            };
+            kept.forget();
+            let into = &begun.copy.birth.name;
+            return Ok(out.done(
+                &json!({ "volume": volume, "from": from, "into": into }),
+                format!("{} already runs on {into}.", names(&done)),
+            )?);
+        };
+        let old = &first.on.volume.name;
         let listed = (authoring.client)
             .list_volumes(&authoring.live.machines)
             .await;
-        let point = point(&mut authoring, &listed, (&volume, &source), (&from, &services)).await?;
-        let cluster = authoring.client.clone().confirm_entry().await?;
-        let cluster = (cluster.and_then(ployz_core::Sealing::held_key))
-            .ok_or(PatchDeployError::NoCluster)?;
-        let kept = Kept::new(&authoring.config, &cluster, &source, &from);
-        let begun = kept.read().filter(|begun| begun.copy.machine == point.machine);
+        let point = point(
+            &mut authoring,
+            &listed,
+            (&volume, &source),
+            (&from, &services),
+        )
+        .await?;
+        let begun = begun.filter(|begun| begun.copy.machine == point.machine);
         let (into, birth) = new_volume(begun.as_ref(), (&namespace, &volume), &point, |name| {
             let docker = namespace.volume_name(name);
             (listed.successes.iter())
@@ -120,8 +144,11 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
             .map_err(|error| switch::refused(root, error))?;
         let server = (authoring.live.machines.iter())
             .find(|machine| machine.machine.id == point.machine)
-            .map_or_else(|| point.machine.to_string(), |found| found.machine.name.to_string());
-        for line in says(&services, &volume, point.taken_at, &server) {
+            .map_or_else(
+                || point.machine.to_string(),
+                |found| found.machine.name.to_string(),
+            );
+        for line in says(&names(&services), &volume, old, point.taken_at, &server) {
             ui::note(line);
         }
         person_only(ui::unasked(), acting_as_agent())
@@ -133,21 +160,9 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
         )?;
         let signer = switch::signer(&authoring)?;
         ui::note(format!("Copying {volume} into {into}."));
+        let signing = (&signer, begun);
         let deployed =
-            fill_and_switch(&mut authoring, (&patch, terms), (&signer, begun), &kept).await;
-        let deployed = match deployed {
-            Ok(deployed) => deployed,
-            Err(Stopped::Interrupted) => {
-                return Err(Error::unavailable(format!(
-                    "Stopped before the switch, so {} still {} as before. Run it again to carry on.",
-                    names(&services),
-                    if services.len() == 1 { "runs" } else { "run" },
-                ))
-                .hint(Rerun::again(root)));
-            }
-            Err(Stopped::Failed(error)) => return Err(switch::refused(root, error)),
-            Err(Stopped::Kept(error)) => return Err(error),
-        };
+            fill_and_switch(root, &mut authoring, (&patch, terms), signing, &kept).await?;
         let answer = json!({
             "volume": volume,
             "from": from,
@@ -160,19 +175,11 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
             return Err(out.failed_after(answer, error));
         }
         kept.forget();
-        let old: Vec<_> = (services.iter())
-            .map(|switching| &switching.on.volume.name)
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect();
         let done = out.done(
             &answer,
             format!(
-                "{} now {} on {into}. {} {} kept but no longer backed up.",
-                names(&services),
-                if services.len() == 1 { "runs" } else { "run" },
-                joined(&old),
-                if old.len() == 1 { "is" } else { "are" },
+                "Switched {} to {into}. {old} is kept, but no longer backed up.",
+                names(&services)
             ),
         )?;
         for switching in &services {
@@ -182,36 +189,38 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
     })
 }
 
-/// Each running Service that mounts `volume`: they all move, since what one of them wrote to
-/// the old copy the others would no longer see.
-fn on(authoring: &Authoring, volume: &VolumeName) -> Result<Vec<Switching>, Error> {
+/// Each Service that mounts `volume`: they all move, since what one of them wrote to the old
+/// copy the others would no longer see.
+fn on(authoring: &Authoring, volume: &str) -> Result<Vec<Switching>, Error> {
     let base = authoring.base();
-    let mut every = Vec::new();
     let mut switching = Vec::new();
     for (id, service, specs) in base.services() {
-        every.push(service.to_string());
-        let Some(spec) = specs
-            .first()
-            .map(ployz_core::ResolvedServiceSpec::to_requested)
-        else {
+        let Some(spec) = specs.first() else {
             continue;
         };
+        let spec = spec.to_requested();
         let at = switch::mounted(&spec)
             .into_iter()
-            .find(|mounted| mounted.volume.name.as_str() == volume.as_str())
+            .find(|mounted| mounted.volume.name.as_str() == volume)
             .and_then(|mounted| mounted.at.into_iter().next());
         if let Some(at) = at {
             switching.push(Switching::at((id, service), &spec, Some(&at))?);
         }
     }
-    if switching.is_empty() {
-        return Err(Error::choice_required(format!(
-            "No Service in {} runs on {volume}. Name the one to switch with --service.",
-            authoring.namespace
-        ))
-        .hint(Hint::Valid(every)));
-    }
     Ok(switching)
+}
+
+fn nobody_on(authoring: &Authoring, volume: &VolumeName) -> Error {
+    let base = authoring.base();
+    Error::choice_required(format!(
+        "No Service in {} runs on {volume}. Name the one to switch with --service.",
+        authoring.namespace
+    ))
+    .hint(Hint::Valid(
+        base.services()
+            .map(|(_, service, _)| service.to_string())
+            .collect(),
+    ))
 }
 
 /// Find the copy `from` names: a backup by its digest, else a snapshot on the Server that
@@ -370,7 +379,7 @@ fn unused(
     let mut name = VolumeName::parse(&first)?;
     let mut next = 2;
     while held(&switch::logical(&name)) {
-        name = VolumeName::parse(&format!("{first}-{next}"))?;
+        name = VolumeName::parse(format!("{first}-{next}"))?;
         next += 1;
     }
     Ok(switch::logical(&name))
@@ -378,31 +387,17 @@ fn unused(
 
 /// What a person confirms: what runs on which copy, where, and what isn't in it.
 fn says(
-    services: &[Switching],
+    services: &str,
     volume: &VolumeName,
+    old: &DockerVolumeName,
     taken_at: Timestamp,
     server: &str,
 ) -> [String; 3] {
-    let old: std::collections::BTreeSet<_> = (services.iter())
-        .map(|switching| &switching.on.volume.name)
-        .collect();
-    let one = services.len() == 1;
+    let taken = taken_at.day_and_time(Timestamp::now());
     [
-        format!(
-            "{} will run on a copy of {volume} from {}, on {server}.",
-            names(services),
-            taken_at.day_and_time(Timestamp::now()),
-        ),
-        format!(
-            "{} running while the copy is made, then {} briefly for the switch.",
-            if one { "It keeps" } else { "They keep" },
-            if one { "stops" } else { "stop" },
-        ),
-        format!(
-            "What {} wrote since then stays in {}.",
-            if one { "it" } else { "they" },
-            joined(&old.into_iter().collect::<Vec<_>>()),
-        ),
+        format!("{services} will run on a copy of {volume} from {taken}, on {server}."),
+        format!("Once the copy is made, {services} stops briefly for the switch."),
+        format!("Anything written since then stays in {old}."),
     ]
 }
 
@@ -432,59 +427,62 @@ fn window() -> (Timestamp, Timestamp) {
     (now, now.plus(MAX_LIFETIME_MILLIS))
 }
 
-enum Stopped {
-    /// While the Volume was filling, with what was signed kept.
-    Interrupted,
-    Failed(PatchDeployError),
-    /// What was signed couldn't be kept, so nothing was sent.
-    Kept(Error),
-}
-
 /// Fill the new Volume and switch, under what an earlier run signed when that still holds, else
-/// under a new signature of the same copy. It is kept first, and dropped once a Server refuses
-/// the copy for good, so the next run starts over.
+/// under a new signature of the same copy, kept before a Server sees it.
 async fn fill_and_switch(
+    root: &ArgMatches,
     authoring: &mut Authoring,
     (patch, mut terms): (&Patch, FillMountTerms),
-    (signer, begun): (&Signer, Option<FillMount>),
+    (signer, mut begun): (&Signer, Option<FillMount>),
     kept: &Kept,
-) -> Result<Option<Deployed>, Stopped> {
+) -> Result<Option<Deployed>, Error> {
     let cancellation = cancellation_on_ctrl_c();
-    let mut signed = begun;
     loop {
-        let again = signed.is_some();
-        let filling = match signed.take() {
+        let again = begun.is_some();
+        let signed = match begun.take() {
             Some(begun) => begun,
             None if terms.specs.is_empty() => return Ok(None),
             None => {
                 (terms.copy.issued_at, terms.copy.expires_at) = window();
-                let filling = sign(&terms, signer).map_err(Stopped::Kept)?;
-                kept.write(&filling).map_err(Stopped::Kept)?;
-                filling
+                let signed = sign(&terms, signer)?;
+                kept.write(&signed)?;
+                signed
             }
         };
         let (progress, events) = tokio::sync::mpsc::unbounded_channel();
         let deploying = ployz_client::patch::fill_and_deploy(
             &mut authoring.client,
             patch,
-            &filling,
+            &signed,
             &cancellation,
             Some(progress),
         );
         let (deployed, ()) = tokio::join!(deploying, switch::telling(events));
-        return match deployed {
-            Err(PatchDeployError::Fill { .. }) if cancellation.is_cancelled() => {
-                Err(Stopped::Interrupted)
-            }
-            Err(PatchDeployError::Changed { .. }) if again => continue,
-            Err(error) => {
-                if refused_for_good(&error) {
-                    kept.forget();
-                }
-                Err(Stopped::Failed(error))
-            }
-            Ok(deployed) => Ok(deployed),
+        let error = match deployed {
+            Ok(deployed) => return Ok(deployed),
+            Err(error) => error,
         };
+        if cancellation.is_cancelled() {
+            return Err(Error::unavailable(
+                "Stopped before the switch. Run it again to carry on with the same copy.",
+            )
+            .hint(Rerun::again(root)));
+        }
+        let changed = matches!(error, PatchDeployError::Changed { .. });
+        let refused = matches!(&error, PatchDeployError::Fill { source, .. }
+            if source.code != RpcErrorCode::Unavailable);
+        if again && (changed || refused) {
+            continue;
+        }
+        // A Server that refused this copy refuses it for good, so the next run makes another.
+        if refused {
+            kept.forget();
+        }
+        let error = switch::refused(root, error);
+        return Err(match changed {
+            true => error.hint(Rerun::again(root)),
+            false => error,
+        });
     }
 }
 
@@ -492,11 +490,6 @@ fn sign(terms: &FillMountTerms, signer: &Signer) -> Result<FillMount, Error> {
     let draft = (terms.draft(SignerKey::from(signer.public()))).map_err(Error::command)?;
     let bundle = Signed::sign(&draft.bundle, signer).map_err(Error::command)?;
     draft.signed(&bundle).map_err(Error::command)
-}
-
-/// Whether a Server answered that it won't make this copy, as against not answering.
-fn refused_for_good(error: &PatchDeployError) -> bool {
-    matches!(error, PatchDeployError::Fill { source, .. } if source.code != RpcErrorCode::Unavailable)
 }
 
 /// What a restore signed, on this computer until its switch is done. It holds no secret: a

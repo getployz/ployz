@@ -101,7 +101,7 @@ impl Switching {
         let (service, path) = match typed.split_once(":/") {
             Some((service, path)) => (
                 service,
-                Some(ContainerPath::parse(&format!("/{path}")).map_err(Error::command)?),
+                Some(ContainerPath::parse(format!("/{path}")).map_err(Error::command)?),
             ),
             None => (typed, None),
         };
@@ -271,7 +271,7 @@ pub(in crate::handlers) fn mount(root: &ArgMatches, out: Answer) -> Result<Done,
         if !matches.get_flag("yes") {
             ui::confirm(
                 &format!(
-                    "Switch {service} from {old} to {volume}? It stops briefly, and what it wrote stays in {old}."
+                    "Switch {service} from {old} to {volume}? It stops briefly, and {old} keeps what it wrote."
                 ),
                 |why| {
                     Error::coded(
@@ -304,10 +304,10 @@ pub(in crate::handlers) fn mount(root: &ArgMatches, out: Answer) -> Result<Done,
             "switched": true,
             "outcome": deployed.as_ref().map(|deployed| &deployed.outcome),
         });
-        if let Some(error) = unfinished(root, deployed.as_ref(), &[switching.clone()], &name) {
+        if let Some(error) = unfinished(root, deployed.as_ref(), std::slice::from_ref(&switching), &name) {
             return Err(out.failed_after(answer, error));
         }
-        let done = out.done(&answer, format!("{service} now runs on {volume}."))?;
+        let done = out.done(&answer, format!("Switched {service} to {volume}."))?;
         ui::hint(&switching.undo(root)?);
         Ok(done)
     })
@@ -333,19 +333,17 @@ pub(super) async fn telling(mut events: UnboundedReceiver<DeployEvent>) {
 
 /// A refusal in the words `ployz deploy` gives it, with the command that clears the way.
 pub(super) fn refused(root: &ArgMatches, error: PatchDeployError) -> Error {
-    match error {
-        PatchDeployError::AutoDeploys { .. } => {
-            let error = Error::from(error);
-            match here(root, &["github", "rule", "end"]) {
-                Ok(end) => error.hint(Hint::Next(end)),
-                Err(_) => error,
-            }
-        }
-        PatchDeployError::Conflicts(conflicts) => match review::refuse_conflicts(&conflicts) {
-            Err(error) => error,
-            Ok(()) => PatchDeployError::Conflicts(conflicts).into(),
-        },
-        error => error.into(),
+    if let PatchDeployError::Conflicts(conflicts) = &error
+        && let Err(refused) = review::refuse_conflicts(conflicts)
+    {
+        return refused;
+    }
+    let end = matches!(error, PatchDeployError::AutoDeploys { .. })
+        .then(|| here(root, &["github", "rule", "end"]).ok());
+    let error = Error::from(error);
+    match end.flatten() {
+        Some(end) => error.hint(Hint::Next(end)),
+        None => error,
     }
 }
 
@@ -379,13 +377,9 @@ fn stopped_short(back: &[&Switching], to: &DockerVolumeName) -> String {
         return format!("The switch to {to} didn't finish.");
     };
     let names: Vec<_> = back.iter().map(|switching| &switching.service).collect();
-    let services = joined(&names);
-    let (runs, wrote) = match back.len() {
-        1 => ("runs", "it wrote"),
-        _ => ("run", "they wrote"),
-    };
     format!(
-        "{services} didn't start on {to} and {runs} on {} again. Anything {wrote} to {to} stays there.",
+        "{} didn't start on {to} and went back to {}. Anything written to {to} stays there.",
+        joined(&names),
         first.on.volume.name
     )
 }

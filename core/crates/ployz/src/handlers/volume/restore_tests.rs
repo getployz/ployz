@@ -1,4 +1,4 @@
-use super::super::switch::tests::{birth, db};
+use super::super::switch::tests::birth;
 use super::*;
 
 fn volume() -> VolumeName {
@@ -118,14 +118,5 @@ fn a_backup_of_another_volume_is_refused_and_the_right_one_keeps_its_size_limit(
         assert_eq!(point.machine, machine('2'));
         assert_eq!(point.size.get(), 20_000_000_000);
         assert!(point.backup.is_some());
-    }
-}
-
-#[test]
-fn the_confirmation_names_the_service_the_time_the_server_and_what_is_left_out() {
-    let db = db(&[("data-2", "/data")], None).unwrap();
-    let said = says(&[db], &volume(), at(TAKEN).unwrap(), "web-1").join("\n");
-    for named in ["db ", "25 Dec", "22:35 UTC", "web-1", "stays in data-2"] {
-        assert!(said.contains(named), "{named} in {said}");
     }
 }

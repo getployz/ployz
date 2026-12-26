@@ -31,7 +31,7 @@ pub(crate) fn birth(name: &str, nonce: u8) -> VolumeBirth {
     .unwrap()
 }
 
-pub(crate) fn db(volumes: &[(&str, &str)], path: Option<&str>) -> Result<Switching, Error> {
+fn db(volumes: &[(&str, &str)], path: Option<&str>) -> Result<Switching, Error> {
     let id = ServiceId::parse("a".repeat(32)).unwrap();
     let path = path.map(|path| ContainerPath::parse(path).unwrap());
     let name = ServiceName::parse("db").unwrap();
@@ -77,7 +77,7 @@ fn every_path_on_the_volume_moves_with_it_and_keeps_the_real_size_limit() {
     let namespace = Namespace::parse("shop--production").unwrap();
     let name = DockerVolumeName::parse("data-2").unwrap();
     let onto = (&name, held.size, held.birth.as_ref().unwrap());
-    let patch = patch(&namespace, &[twice.clone()], onto);
+    let patch = patch(&namespace, std::slice::from_ref(&twice), onto);
     let mut landed = spec(&[("data", "/data"), ("data", "/backup")]);
     let Some(ployz_core::patch::ServiceChange::Edit { edits, .. }) =
         patch.services().get(&twice.id)

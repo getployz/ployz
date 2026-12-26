@@ -5,7 +5,7 @@ description: Keep files across deploys and restarts.
 
 A deploy can replace your service's containers. A volume is a folder that survives:
 whatever your service writes there is still there after deploys and restarts. Use one for
-uploads, a SQLite file or a database's data. [Databases](databases.md) come with one.
+uploads or a database's data. [Databases](databases.md) come with one.
 
 Think of a volume as a disk plugged into one of your servers: every service that mounts it
 runs on that server.
@@ -43,7 +43,7 @@ the server's disk, so a deploy fails if the server has no room for it.
 - **A server whose volumes live on its main disk keeps their space** until its last volume is
   deleted and its trash is empty. Then Ployz gives it back to the disk within the hour.
 
-Change a volume's limit while its service runs with `ployz volume set data --size 50GB`. A volume
+Change a volume's limit with `ployz volume set data --size 50GB`. A volume
 shrinks no lower than the size its service was deployed with, or than its data leaves room for;
 the command names the smallest size it takes.
 
@@ -74,9 +74,8 @@ newest first, until they can. Each volume's newest goes only over 95%, when none
 The ones you took go last. Snapshots live on the volume's own server and are lost with it.
 
 Take one before a risky change with `ployz volume snapshot data`, and list them with
-`ployz volume snapshots data`. To put your service on one, run
-`ployz volume restore data --from <snapshot>`; it works like
-[restoring a backup](backups.md#restore-a-backup).
+`ployz volume snapshots data`. [Restore](backups.md#restore-a-backup) one with
+`ployz volume restore data --from <snapshot>`.
 
 ## When your servers show Docker only
 
@@ -102,9 +101,8 @@ as with `docker volume rm`, it stays until you empty the trash, even on a full s
 
 ### Get deleted data back
 
-In Ployz Cloud, **Organization → Trash** lists **Deleted volumes**, and each server's page has a
-**Trash** section, where **Select all** and **Delete** clear
-it. Restore with the CLI below.
+In Ployz Cloud, **Organization → Trash** lists **Deleted volumes**, and **Trash** on each
+server's page clears them with **Select all** and **Delete**. Restore with the CLI below.
 
 From a terminal, run `ployz volume trash` on the server with `sudo`, over SSH with
 `--connect ssh://USER@HOST`, or through Ployz Cloud with `--server`. A context that reaches
