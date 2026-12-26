@@ -1245,11 +1245,7 @@ pub enum PlanError {
         why: &'static str,
     },
     /// A Managed Volume no Server holds yet was placed on a Server that can't take it now.
-    #[error(
-        "Volume {volume} was placed on {}. {}",
-        unfit.place(machine),
-        unfit.remedy(volume, machine)
-    )]
+    #[error("{}", unfit.said(volume, machine))]
     FirstCopyUnfit {
         /// The Volume, as its owner named it.
         volume: String,
@@ -1612,31 +1608,29 @@ pub enum Unfit {
     Excluded,
     /// It has no room for the Volume.
     Full,
+    /// It has no room for the Volume a restore would make.
+    NoRoomToRestore,
 }
 
 impl Unfit {
-    fn place(self, machine: &str) -> String {
-        match self {
-            Self::DifferentTarget => {
-                format!("a different Server (id {machine}) from the one approved")
-            }
-            Self::Unlisted => format!("a Server missing from this view (id {machine})"),
-            Self::Excluded => format!("{machine}, which can't run this service"),
-            Self::Full => format!("{machine}, which has no room for it"),
-        }
-    }
-
-    fn remedy(self, volume: &str, machine: &str) -> String {
+    fn said(self, volume: &str, machine: &str) -> String {
         let reset = format!("remove {volume} and add it again. It holds no data yet.");
         match self {
-            Self::DifferentTarget => {
-                format!("Check the first placement of {volume} before deploying it again.")
-            }
-            Self::Unlisted => format!(
-                "Check that Server held no data in {volume} before you remove {volume} and add it again."
+            Self::DifferentTarget => format!(
+                "Volume {volume} was placed on a different Server (id {machine}) from the one approved. Check the first placement of {volume} before deploying it again."
             ),
-            Self::Excluded => format!("Let {machine} run it, or {reset}"),
-            Self::Full => format!("Free space on {machine}, or {reset}"),
+            Self::Unlisted => format!(
+                "Volume {volume} was placed on a Server missing from this view (id {machine}). Check that Server held no data in {volume} before you remove {volume} and add it again."
+            ),
+            Self::Excluded => format!(
+                "Volume {volume} was placed on {machine}, which can't run this service. Let {machine} run it, or {reset}"
+            ),
+            Self::Full => format!(
+                "Volume {volume} was placed on {machine}, which has no room for it. Free space on {machine}, or {reset}"
+            ),
+            Self::NoRoomToRestore => {
+                format!("{machine} has no room for the copy. Free space there, then restore again.")
+            }
         }
     }
 }

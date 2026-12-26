@@ -6,12 +6,12 @@ use thiserror::Error;
 use ployz_core::{
     BlockedKind, BlockedService, ContainerAction, ContainerId, ContainerKind, ContainerObservation,
     CopyMove, CopyRotation, DataLoss, DependencyCondition, DeploymentLogId, DockerVolumeName,
-    HookContainer, IngressHost, MachineId, MachineObservation, MembershipObservation, Namespace,
-    ObservedDataLoss, PlanMode, PortPublication, PreservedVolume, PruneRefusal, QualifiedService,
-    Region, RequestedServiceSpec, ResolvedServiceSpec, RpcError, ServiceContainer, ServiceId,
-    ServiceMode, ServiceName, ServiceObservation, ServicePlacementEligibility, UpdateOrder,
-    VolumeToCreate, WaitingReplicas, explicit_ingress_hosts, hostname_owner_services,
-    same_service_mode_kind,
+    HookContainer, IngressHost, LeftVolume, MachineId, MachineObservation, MembershipObservation,
+    Namespace, ObservedDataLoss, PlanMode, PortPublication, PreservedVolume, PruneRefusal,
+    QualifiedService, Region, RequestedServiceSpec, ResolvedServiceSpec, RpcError,
+    ServiceContainer, ServiceId, ServiceMode, ServiceName, ServiceObservation,
+    ServicePlacementEligibility, UpdateOrder, VolumeToCreate, WaitingReplicas,
+    explicit_ingress_hosts, hostname_owner_services, same_service_mode_kind,
 };
 
 use super::{
@@ -157,6 +157,8 @@ pub(super) struct Facts {
     /// that fails fails nothing else.
     pub(super) strays: BTreeMap<usize, ServiceName>,
     pub(super) handed_off: BTreeSet<(MachineId, QualifiedService, DeploymentLogId, ServiceId)>,
+    /// The Volume each Service in `handed_off` was being moved onto, when it was.
+    pub(super) left_volumes: BTreeMap<ServiceName, LeftVolume>,
     pub(super) skips_proxy_wait: BTreeMap<QualifiedService, super::cleanup::PlannedCopies>,
     pub(super) image_hints: crate::image::ImageHints,
     pub(super) chosen_ssh: BTreeMap<MachineId, crate::shown::Shown>,
@@ -1092,6 +1094,19 @@ fn moves(planned: &Planned, snapshot: &DeploySnapshot, namespace: &Namespace) ->
     moves
 }
 
+/// The Volume `new` mounts and `old` doesn't, with the one `old` has in its place.
+fn left_volume(old: &ContainerObservation, new: &ContainerObservation) -> Option<LeftVolume> {
+    let [old, new] = [old, new].map(|copy| {
+        (copy.resolved_spec.volume_graph().mounted_volumes())
+            .filter_map(|volume| volume.source.declared_name().cloned())
+            .collect::<BTreeSet<_>>()
+    });
+    Some(LeftVolume {
+        volume: new.difference(&old).next()?.clone(),
+        back_on: old.difference(&new).next()?.clone(),
+    })
+}
+
 fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace) -> DeployPlan {
     let not_switched = super::cleanup::Handoffs::not_switched(&snapshot.containers);
     let unasked_weighed = planned.unasked_weighed.clone();
@@ -1196,6 +1211,14 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 .cloned(),
             skips_proxy_wait,
             strays: planned.strays,
+            left_volumes: (snapshot.containers.iter())
+                .filter(|copy| copy.namespace == *namespace && not_switched.holds(copy))
+                .filter_map(|old| {
+                    let new = (snapshot.containers.iter())
+                        .find(|copy| Some(copy.container_id) == old.replaced_by)?;
+                    Some((old.service_name().clone(), left_volume(old, new)?))
+                })
+                .collect(),
             handed_off: snapshot
                 .containers
                 .iter()

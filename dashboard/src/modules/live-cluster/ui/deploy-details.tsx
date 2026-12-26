@@ -35,6 +35,7 @@ function conflictWords(conflict: PatchConflict, unanswered: string): string {
     case "taken": return "A running service already has this name.";
     case "update_only": return "Its update settings deploy only with a change that starts a new copy.";
     case "one_writer": return `Its volume ${conflict.kind.volume} takes one writer, so it runs one replica. Set its replicas to 1.`;
+    case "in_use": return `${conflict.kind.by} uses volume ${conflict.kind.volume}, and only one service can.`;
     case "invalid_configs": return `Its config files and mounts don't agree: ${conflict.kind.why}`;
     case "renamed": return `The servers run it under this name, but the change was staged for ${conflict.kind.staged}. Discard it and stage it again.`;
   }

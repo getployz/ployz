@@ -9,7 +9,9 @@ use super::{
     GroupRecord, OperationFailure, Ran, Shared, Slots, health_error, inspect, machine_error,
     operation_at, remove_by_id, stop,
 };
-use crate::deploy::cleanup::{EmptyPolicy, NotIn, ProxyWait, RotationFailure};
+use crate::deploy::cleanup::{
+    EmptyPolicy, HandedBack, NotIn, ProxyWait, RotationFailure, ServiceStarted,
+};
 use crate::deploy::machine_calls::{MachineOperations, Observer, naming_machine};
 use crate::deploy::progress::Progress;
 use crate::deploy::schedule::ServiceGroup;
@@ -680,10 +682,21 @@ pub(super) async fn compensate<C: MachineOperations>(
     };
     let compensation = match held_old {
         Some((spec, old)) => {
-            let restore_old_container =
-                restore_old(client, progress, &old, &spec, shared, cancellation)
-                    .await
-                    .attempt;
+            let server_puts_it_back = create_may_still_land(&error)
+                && old.machine_id == operation.machine_id
+                && old.rotation == CopyRotation::Held(shared.plan.run().clone())
+                && operation
+                    .spec
+                    .volume_graph()
+                    .has_mounted_provisioned_volume();
+            let restore_old_container = match server_puts_it_back {
+                true => fence_out_create_and_restore(client, &old, &operation.spec, shared).await,
+                false => {
+                    restore_old(client, progress, &old, &spec, shared, cancellation)
+                        .await
+                        .attempt
+                }
+            };
             if matches!(restore_old_container, RestoreAttempt::TakenBack) {
                 error = error.taken_back(operation.spec.name.clone());
             }
@@ -702,6 +715,34 @@ pub(super) async fn compensate<C: MachineOperations>(
     OperationFailure::Replacement {
         error,
         compensation: Box::new(compensation),
+    }
+}
+
+fn create_may_still_land(error: &ExecutionError) -> bool {
+    matches!(error, ExecutionError::Cancelled)
+        || matches!(error, ExecutionError::Machine { error, .. }
+            if error.code == RpcErrorCode::Unavailable)
+}
+
+async fn fence_out_create_and_restore<C: MachineOperations>(
+    client: &C,
+    old: &cleanup::Copy,
+    spec: &ResolvedServiceSpec,
+    shared: &Shared<'_>,
+) -> RestoreAttempt<ExecutionError> {
+    let restored = client
+        .restore_and_fence_handoff(
+            &old.machine_id,
+            shared.plan.run(),
+            (&old.service, Some(spec.service_id)),
+        )
+        .await;
+    match cleanup::after_restore(client, &old.machine_id, &old.container_id, &restored).await {
+        Ok(ServiceStarted::HandedBack(HandedBack::KeptReplacement)) => RestoreAttempt::NewerServing,
+        Ok(_) => RestoreAttempt::Restored,
+        Err(error) => RestoreAttempt::Failed {
+            error: machine_error(MachineAction::StartContainer, error),
+        },
     }
 }
 

@@ -65,21 +65,19 @@ service:
 | Weekly | Every week | 4 weeks |
 | Monthly | In place of a weekly, once the last monthly is 30 days old | 90 days |
 
-An hourly or daily backup holds only what changed since an earlier backup it can build on, and is
-skipped when nothing was written since. With none to build on, it holds everything. Weekly and monthly backups are
-always full, so a volume nobody writes to still has a backup you can restore.
+An hourly or daily backup holds what changed since an earlier one, and is skipped when nothing
+did. Weekly and monthly backups are always full, so a volume nobody writes to still has one.
 A backup that others build on is kept until they're gone too, and its **kept until** date shows
 that.
 
 These volumes aren't backed up: one that allows shared writes, from an earlier release, one a
-global service mounts, and one no service mounts. Their
-backups stay until their **kept until** date, then go. So do a deleted volume's: you can restore
-them until then.
+global service mounts, and one no service mounts. You can restore their backups, and a deleted
+volume's, until their **kept until** date.
 
-To back up a volume right away, such as before a risky change, run `ployz backup now data`. It
-starts the upload on the volume's server; `ployz backup list` shows the backup once it's done.
+To back up a volume right away, such as before a risky change, run `ployz backup now data`.
+`ployz backup list` shows it once it's done.
 
-A volume with no backup yet isn't listed in the dashboard. A backup still uploading after 14 days
+A volume with no backup isn't listed in the dashboard. A backup still uploading after 14 days
 may be dropped, and the volume can stay unprotected. Use a faster link or a bucket closer to the
 server.
 
@@ -98,6 +96,13 @@ with your bucket's keys can still delete it later, so keep those keys to yoursel
 
 ## Restore a backup
 
-Restoring a backup into a volume isn't available in this release. Your backups stay in the bucket
-until their **kept until** date, and `ployz backup list` shows each one by its digest, so you can
-restore it once a later release brings restores back.
+```sh
+ployz volume restore data --from <digest>
+```
+
+It copies the backup into a new volume, then switches your service to it with a brief stop. Only a
+person at a terminal can confirm it. If it stops, run it again. The server needs room
+for both.
+
+The old volume keeps everything written since the backup, but isn't backed up any more. Go back
+with the command the restore prints, such as `ployz volume mount data --service db`.

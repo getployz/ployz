@@ -108,6 +108,25 @@ ployz volume mirror rm [OPTIONS] <VOLUME-SERVER>
 | `--on <SERVER>` | The Server that holds the Mirror. |
 | `-y, --yes` | Delete without asking. |
 
+## ployz volume mount
+
+Switch a Service to another Volume that exists
+
+```sh
+ployz volume mount [OPTIONS] --service <SERVICE[:/PATH]> <volume>
+```
+
+| Argument | What it does |
+| --- | --- |
+| `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
+| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
+| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
+| `<volume>` | The Volume to switch to. |
+| `--service <SERVICE[:/PATH]>` | The Service to switch, with the path when it mounts several Volumes. |
+| `-y, --yes` | Switch without asking. |
+
+See [services/backups.md](../../services/backups.md).
+
 ## ployz volume rename
 
 Rename a Volume: staged; its data and mounts stay
@@ -125,18 +144,22 @@ ployz volume rename [OPTIONS] <volume> <name>
 
 ## ployz volume restore
 
-Restore a backup from the Cluster's bucket into a new Volume
+Make a new Volume from a snapshot or a backup and switch the Service to it. The old Volume stays as it is. A person confirms it at a terminal. If it stops partway, run the same command again to carry on.
 
 ```sh
-ployz volume restore [OPTIONS] --backup <DIGEST> --into <NAME>
+ployz volume restore [OPTIONS] --from <COPY> <volume>
 ```
 
 | Argument | What it does |
 | --- | --- |
+| `-c, --context <context>` | Act through this local context instead of the current one. Reads `PLOYZ_CONTEXT`. |
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
-| `--backup <DIGEST>` | Restore this backup into a new Volume, Not in use, by the digest `ployz backup list` prints. |
-| `--into <NAME>` | The new Volume's name. |
+| `<volume>` | The Volume the copy was taken of. |
+| `--from <COPY>` | A snapshot from `ployz volume snapshots`, or a backup from `ployz backup list`. |
+| `--service <SERVICE[:/PATH]>` | The Service to switch, when it isn't on this Volume now [default: every Service on it]. |
+
+See [services/backups.md](../../services/backups.md).
 
 ## ployz volume rm
 
@@ -152,22 +175,6 @@ ployz volume rm [OPTIONS] <volume>
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
 | `<volume>` | Volume name. |
 | `-y, --yes` | Delete without asking. |
-
-## ployz volume rollback
-
-Restore a Volume to one of its snapshots as a new Volume, mounted in its place
-
-```sh
-ployz volume rollback [OPTIONS] --to <SNAPSHOT> <volume>
-```
-
-| Argument | What it does |
-| --- | --- |
-| `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
-| `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
-| `<volume>` | Volume name. |
-| `--to <SNAPSHOT>` | The snapshot, as `ployz volume snapshot` prints it. |
-| `-y, --yes` | Roll back without asking. |
 
 ## ployz volume set
 

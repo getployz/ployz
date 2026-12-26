@@ -555,6 +555,63 @@ async fn cancelled_settled_create_removes_its_slot() {
     client.assert_done();
 }
 
+/// The Server can still land the create a cancel stopped waiting for, and a switch to another
+/// Volume lets both copies run, so the Server itself puts the old copy back.
+fn dropped(machine: &MachineId, message: &str) -> RpcError {
+    crate::cluster::answered_by(
+        machine,
+        crate::connect::ConnectError::from(tonic::Status::from_error(Box::new(
+            std::io::Error::new(std::io::ErrorKind::NotConnected, message),
+        ))),
+    )
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_switch_whose_create_never_answered_has_the_server_put_the_old_copy_back() {
+    let machine = machine('1');
+    let (old, new) = (container('a'), container('b'));
+    let mut service = provisioned_spec();
+    service.update.order = ployz_core::UpdateOrder::StopFirst;
+    let plan = vec![DeployOperation::ReplaceContainer(ReplacementOperation {
+        machine_id: machine,
+        old_container_id: old,
+        spec: service,
+        skip_health_monitor: false,
+        hand_over: None,
+    })];
+    let create = Call::Run(machine, ContainerKind::ServiceContainer);
+    for cancel in [true, false] {
+        let created = match cancel {
+            true => created_later(create.clone(), &new),
+            false => Step(
+                create.clone(),
+                Reply::Error(dropped(&machine, "connection lost")),
+            ),
+        };
+        let client = Scripted::new(vec![
+            observed(Call::Inspect(machine, old), running()),
+            ok(Call::Stop(machine, old)),
+            created,
+            ok(Call::DiscardSlot(machine, ContainerKind::ServiceContainer)),
+            ok(Call::Restore(machine, run_id())),
+        ])
+        .with_copy(&machine, &old, CopyRotation::In);
+
+        let outcome = match cancel {
+            true => cancel_while_creating(plan.clone(), &client).await,
+            false => execute_with(&plan, &client, &CancellationToken::new()).await,
+        };
+
+        assert!(
+            matches!(outcome, DeployOutcome::Failed { .. }),
+            "{outcome:?}"
+        );
+        assert_eq!(client.rotation(&old), Some(CopyRotation::In));
+        assert_eq!(client.rotation(&new), None);
+        client.assert_done();
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn cancelled_global_health_wait_removes_the_new_container() {
     let machine = machine('1');
@@ -707,22 +764,14 @@ async fn storage_preparation_lost_to_a_daemon_restart_is_resent() {
 async fn a_create_whose_connection_drops_fails_without_waiting_out_a_restart() {
     let machine = machine('1');
     let plan = vec![run(&machine, spec(Some(0), None, None), false)];
-    let dropped = |message| {
-        crate::cluster::answered_by(
-            &machine,
-            crate::connect::ConnectError::from(tonic::Status::from_error(Box::new(
-                std::io::Error::new(std::io::ErrorKind::NotConnected, message),
-            ))),
-        )
-    };
     let client = Scripted::new(vec![
         Step(
             Call::Run(machine, ContainerKind::ServiceContainer),
-            Reply::Error(dropped("connection lost")),
+            Reply::Error(dropped(&machine, "connection lost")),
         ),
         Step(
             Call::DiscardSlot(machine, ContainerKind::ServiceContainer),
-            Reply::Error(dropped("transport session closed")),
+            Reply::Error(dropped(&machine, "transport session closed")),
         ),
     ]);
     let started = tokio::time::Instant::now();

@@ -508,6 +508,20 @@ mod tests {
         assert_eq!(line, "ployz volume set data '--shared-writes=false'");
     }
 
+    /// A restore that stopped is carried on by running its command again, so the line it
+    /// prints must name the backup and the path as typed.
+    #[test]
+    fn a_retry_names_the_backup_and_the_path_it_was_given() {
+        let digest = "ab".repeat(32);
+        let typed = ["volume", "restore", "data", "--from", &digest];
+        let typed = [&typed[..], &["--service", "db:/var/lib/data"]].concat();
+        let (_, line) = again(&typed);
+        assert_eq!(line, format!("ployz {}", typed.join(" ")));
+        let capitals = digest.to_uppercase();
+        let (_, line) = again(&["volume", "restore", "data", "--from", &capitals]);
+        assert_eq!(line, format!("ployz volume restore data --from {digest}"));
+    }
+
     #[test]
     fn root_version_flags_are_accepted() {
         for flag in ["--version", "-V"] {

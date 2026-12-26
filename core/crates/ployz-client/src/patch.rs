@@ -20,8 +20,8 @@ use ployz_core::{
     DeployOutcome, DeploymentLogId, DockerVolumeName, EnvironmentValues, ExecutionError, Gen,
     LiveServices, MachineId, MachineObservation, Namespace, Operator, PlanOptions,
     ResolvedServiceSpec, RpcError, RpcErrorCode, SealingPublicKey, SeedCopyRequest,
-    SeedVolumeRequest, ServiceContainer, ServiceId, ServiceMode, ServiceName, VolumeCopyView,
-    VolumeOrigin,
+    SeedVolumeRequest, ServiceContainer, ServiceId, ServiceMode, ServiceName, VolumeBirth,
+    VolumeCopyView, VolumeOrigin,
 };
 use serde::Serialize;
 use thiserror::Error;
@@ -89,7 +89,7 @@ pub enum PatchDeployError {
         "{service} runs on another Server than its new volume. Make the volume on the Server {service} runs on. Nothing was changed."
     )]
     VolumeElsewhere { service: ServiceName },
-    #[error("Volume {volume} couldn't be filled. The service still runs on its old volume.")]
+    #[error("Volume {volume} couldn't be filled. Nothing was switched.")]
     Fill {
         volume: DockerVolumeName,
         #[source]
@@ -244,6 +244,21 @@ fn clear(
     clear
 }
 
+/// Where a switch onto a Volume has a Service, by the copies the Servers show of it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Stand {
+    /// A copy on the Volume takes its traffic.
+    Switched,
+    /// A copy on another Volume does.
+    Back,
+    /// None does, and a copy on the Volume runs.
+    Unreached,
+    /// None does, and only a copy on another Volume runs.
+    Unsettled,
+    /// No copy runs.
+    Down,
+}
+
 /// What the Servers that answered run, by Namespace, and the Servers asked.
 #[derive(Debug)]
 pub struct Observed {
@@ -373,6 +388,63 @@ impl Observed {
             .filter(|copy| copy.resolved_spec.service_id == service)
             .map(|copy| copy.machine_id)
             .collect()
+    }
+
+    /// What the copy of `service` runs that a Deploy cut short stopped before its new copy was
+    /// in service: the next Deploy brings it back before anything else.
+    #[must_use]
+    pub fn handed_off(
+        &self,
+        namespace: &Namespace,
+        service: ServiceId,
+    ) -> Option<&ResolvedServiceSpec> {
+        let copies = self.copies.get(namespace)?;
+        let not_switched = crate::deploy::cleanup::Handoffs::not_switched(copies);
+        (copies.iter())
+            .find(|copy| copy.resolved_spec.service_id == service && not_switched.holds(copy))
+            .map(|copy| &copy.resolved_spec)
+    }
+
+    /// Where a switch of `service` onto the Volume born as `onto` is.
+    #[must_use]
+    pub fn stand(&self, namespace: &Namespace, service: ServiceId, onto: &VolumeBirth) -> Stand {
+        let copies = || {
+            (self.copies.get(namespace).into_iter().flatten())
+                .filter(|copy| copy.resolved_spec.service_id == service)
+        };
+        let on_it = |copy: &ContainerObservation| {
+            (copy.resolved_spec.volume_graph())
+                .mounted_provisioned_volumes()
+                .any(|volume| volume.source.birth() == Some(onto))
+        };
+        let any = |up: fn(&ContainerObservation) -> bool, there| {
+            copies().any(|copy| up(copy) && on_it(copy) == there)
+        };
+        let runs = |copy: &ContainerObservation| crate::deploy::is_active_runtime(&copy.runtime);
+        match () {
+            () if any(ContainerObservation::serves, true) => Stand::Switched,
+            () if any(ContainerObservation::serves, false) => Stand::Back,
+            () if any(runs, true) => Stand::Unreached,
+            () if any(runs, false) => Stand::Unsettled,
+            () => Stand::Down,
+        }
+    }
+
+    /// Whether `machine` answered, so what this shows of it is what it runs.
+    #[must_use]
+    pub fn answered(&self, machine: MachineId) -> bool {
+        !self.silent().contains(&machine)
+            && self
+                .machines
+                .iter()
+                .any(|listed| listed.machine.id == machine)
+    }
+
+    /// Whether a copy of `service` takes its traffic.
+    #[must_use]
+    pub fn serves(&self, namespace: &Namespace, service: ServiceId) -> bool {
+        (self.copies.get(namespace).into_iter().flatten())
+            .any(|copy| copy.resolved_spec.service_id == service && copy.serves())
     }
 
     /// What runs in `namespace`: nothing when no Server that answered runs it.

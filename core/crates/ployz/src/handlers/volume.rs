@@ -29,7 +29,9 @@ pub(super) mod backup;
 mod located;
 pub(crate) mod mirror;
 pub(super) mod removal;
+pub(super) mod restore;
 pub(super) mod snapshot;
+pub(super) mod switch;
 pub(crate) mod trash;
 
 pub(super) fn group(command: Command) -> Command {

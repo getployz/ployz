@@ -4,7 +4,7 @@ use serde_json::json;
 
 use super::super::place;
 use super::located::{Environment, Reach, named};
-use crate::cli::{positional, value};
+use crate::cli::positional;
 use crate::cluster::{Call, Deadline};
 use crate::connect::TARGET_RPC_TIMEOUT;
 use crate::handlers::{Error, leaf_matches, runtime};
@@ -62,20 +62,4 @@ pub(in crate::handlers) fn now(root: &ArgMatches, out: Answer) -> Result<Done, E
         &json!({ "volume": name, "server": server, "backup": done }),
         words,
     )?)
-}
-
-pub(in crate::handlers) fn restore_command(command: clap::Command) -> clap::Command {
-    place::scoped(command.about("Restore a backup from the Cluster's bucket into a new Volume"))
-        .arg(
-            value("backup", None)
-                .value_name("DIGEST")
-                .required(true)
-                .help("Restore this backup into a new Volume, Not in use, by the digest `ployz backup list` prints"),
-        )
-        .arg(
-            value("into", None)
-                .value_name("NAME")
-                .required(true)
-                .help("The new Volume's name"),
-        )
 }

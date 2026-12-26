@@ -3,9 +3,8 @@ title: When a volume's server goes down
 description: What happens to a volume when its server goes down, or when it has no writer.
 ---
 
-A [volume](volumes.md) lives on one server. Moving it with its service, and restoring a snapshot
-or a backup into a new volume, aren't available in this release. Your servers still take
-[backups](backups.md) on schedule, and keep a volume's data where it is.
+A [volume](volumes.md) lives on one server. Moving it with its service isn't available in this
+release. To go back to a snapshot or a backup, [restore it](backups.md#restore-a-backup).
 
 ## Keep a mirror on a second server
 

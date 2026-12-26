@@ -72,7 +72,7 @@ pub(super) fn list_command(command: Command) -> Command {
     )
     .long_about(
         "Lists every backup the bucket holds, including those of deleted Volumes, until Ployz \
-         prunes them. Restore one with ployz volume restore --backup DIGEST --into NAME.",
+         prunes them. Restore one with ployz volume restore VOLUME --from BACKUP.",
     )
 }
 
