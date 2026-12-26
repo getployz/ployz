@@ -130,6 +130,12 @@ impl Switching {
         }
     }
 
+    /// Name `volume` as the one it left, once no copy says that but it is on the new one: the
+    /// switch and the way back both start there.
+    pub(super) fn came_from(&mut self, volume: &VolumeName) {
+        self.on.volume.name = logical(volume);
+    }
+
     /// The refusal of a switch to the Volume it is on already, though no copy is in service.
     pub(super) fn not_in_service(&self, root: &ArgMatches, namespace: &Namespace) -> Error {
         let (service, volume) = (&self.service, &self.on.volume.name);

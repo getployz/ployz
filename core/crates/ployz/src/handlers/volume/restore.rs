@@ -139,8 +139,7 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
                 if stand(switching) == Stand::Down {
                     return Err(switching.not_in_service(root, &namespace));
                 }
-                // On the copy already, so only the name it came from is left to say.
-                switching.on.volume.name = switch::logical(&volume);
+                switching.came_from(&volume);
             }
         }
         let Some(old) = services.first().map(|first| &first.on.volume.name) else {
