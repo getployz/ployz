@@ -568,6 +568,7 @@ pub(super) async fn start<C: MachineOperations>(
         adopts || failed == FailedStart::Leave || (keyed_by_spec && failed == FailedStart::Retain);
     if let Err(error) = &started
         && error.code == RpcErrorCode::Unavailable
+        && failed == FailedStart::Discard
         && !keep
         && let Some(deploy) = deploy
         && spec.volume_graph().has_mounted_provisioned_volume()
