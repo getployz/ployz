@@ -25,31 +25,6 @@ receivers:
         exclude:
           interfaces: ['^lo$', '^veth', '^docker0$', '^br-', '^ployz$']
           match_type: regexp
-  docker_stats:
-    endpoint: unix:///var/run/docker.sock
-    collection_interval: 10s
-    container_labels_to_metric_labels:
-      ployz.namespace: ployz.namespace
-      ployz.service.name: ployz.service.name
-      ployz.service.id: ployz.service.id
-      ployz.service.hook: ployz.service.hook
-    metrics:
-      container.cpu.usage.kernelmode:
-        enabled: false
-      container.cpu.usage.usermode:
-        enabled: false
-      container.cpu.utilization:
-        enabled: false
-      container.memory.file:
-        enabled: false
-      container.memory.percent:
-        enabled: false
-      container.memory.total_cache:
-        enabled: false
-      container.network.io.usage.rx_dropped:
-        enabled: false
-      container.network.io.usage.tx_dropped:
-        enabled: false
   otlp/ployzd:
     protocols:
       http:
@@ -59,12 +34,6 @@ processors:
   # flush per interval sends them in a single request.
   batch/metrics:
     timeout: 10s
-  filter/containers:
-    error_mode: ignore
-    metrics:
-      metric:
-        - 'resource.attributes["ployz.namespace"] == nil'
-        - 'resource.attributes["ployz.service.hook"] != nil'
   # Cloud reads each state summed over every core, never one core alone.
   transform/cpu:
     error_mode: ignore
@@ -72,18 +41,8 @@ processors:
       - context: metric
         statements:
           - aggregate_on_attributes("sum", ["state"]) where metric.name == "system.cpu.time"
-  transform/metrics:
-    error_mode: ignore
-    metric_statements:
-      - context: resource
-        statements:
-          - keep_matching_keys(attributes, "^(container[.](id|name)|ployz[.](namespace|service[.](name|id)))$")
 service:
   pipelines:
-    metrics/containers:
-      receivers: [docker_stats]
-      processors: [memory_limiter, filter/containers, transform/metrics, batch/metrics]
-      exporters: [otlp_http]
     metrics:
       receivers: [hostmetrics, otlp/ployzd]
       processors: [memory_limiter, transform/cpu, batch/metrics]
