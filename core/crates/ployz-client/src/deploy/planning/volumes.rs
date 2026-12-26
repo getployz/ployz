@@ -141,9 +141,11 @@ impl<'snapshot> VolumePlan<'snapshot> {
         volumes: impl Iterator<Item = &'volume ServiceVolume>,
     ) -> Result<Option<ployz_core::StorageBudget>, PlanError> {
         let requested = super::storage::bounds(
-            self.assigned_volumes()
-                .filter(|(id, _)| *id == machine.machine.id)
-                .map(|(_, volume)| volume)
+            self.assignments
+                .get(&machine.machine.id)
+                .into_iter()
+                .flat_map(|specs| specs.values())
+                .flat_map(|spec| spec.volume_graph().mounted_volumes())
                 .chain(volumes),
         );
         if requested.is_empty() {
@@ -171,7 +173,11 @@ impl<'snapshot> VolumePlan<'snapshot> {
         self.assignments.retain(|_, specs| !specs.is_empty());
     }
 
+    /// Record `spec` on `machine_id` when it mounts a Volume, all any reader looks at.
     fn assign(&mut self, machine_id: MachineId, spec: &RequestedServiceSpec) {
+        if spec.volume_graph().mounted_volumes().next().is_none() {
+            return;
+        }
         self.assignments
             .entry(machine_id)
             .or_default()
