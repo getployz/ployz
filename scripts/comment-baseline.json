@@ -467,7 +467,7 @@
 "dashboard/src/modules/live-cluster/deploy-plan.ts": 2,
 "dashboard/src/modules/live-cluster/live-cluster-provider.tsx": 1,
 "dashboard/src/modules/live-cluster/live-cluster.server.ts": 1,
-"dashboard/src/modules/live-cluster/live-cluster.ts": 2,
+"dashboard/src/modules/live-cluster/live-cluster.ts": 1,
 "dashboard/src/modules/live-cluster/templates.ts": 1,
 "dashboard/src/modules/live-cluster/ui/add-template.tsx": 3,
 "dashboard/src/modules/live-cluster/ui/service-settings.tsx": 1,

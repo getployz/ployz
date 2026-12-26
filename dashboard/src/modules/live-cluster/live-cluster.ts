@@ -24,6 +24,12 @@ export const VISIT_MS = 15 * 60_000;
 /** How long one Server may take to answer before the read goes on without it. */
 export const ANSWER_MS = 10_000;
 
+/** How long Servers that answer close together are gathered, so the page changes once for them all. */
+const GATHER_MS = 100;
+
+/** The same for Servers that join a page already showing some, long enough for it to read those first. */
+const GATHER_MORE_MS = 1_000;
+
 /** This visit's key: random bytes that live only in this page's memory, never in any storage. */
 let visitSecret: Uint8Array<ArrayBuffer> | null = null;
 
@@ -81,6 +87,7 @@ export type ServerLink = {
   /** Its region as the Servers list it, or null for one Cloud named that no Server listed. */
   readonly region: string | null;
   readonly machine: Machine | null;
+  /** Why it isn't reached, or null when it is or its dial still runs. */
   readonly problem: string | null;
 };
 
@@ -95,11 +102,15 @@ function regionOf(observation: MachineObservation, parseRegion: (value: string) 
   }
 }
 
-/** Every Server this browser reached, each by its own connection, and the Sealing key the entry holds. */
+/** The Servers this browser reached so far, each by its own connection, and the Sealing key they hold. */
 export class Fleet {
   constructor(
     readonly servers: ReadonlyArray<ServerLink>,
     readonly cluster: string | null,
+    /** Whether every dial has ended. Until then a Server may still join or refuse the rest, so nothing is sealed or signed. */
+    readonly settled = true,
+    /** Names the visit: every Fleet one visit shows shares it. */
+    readonly visit: string = crypto.randomUUID(),
   ) {}
 
   get reached() {
@@ -109,15 +120,22 @@ export class Fleet {
   get complete() {
     return this.servers.every((server) => server.machine !== null);
   }
-
-  async close() {
-    await Promise.allSettled(this.reached.map((server) => server.machine.close()));
-  }
 }
 
+/** Connect to the Server `identity` names, with this visit's key. */
 async function dial(identity: string): Promise<Machine> {
   const [{ connect }, { managementCapability }] = await Promise.all([import("@ployz/sdk/browser"), import("@ployz/sdk/authority")]);
-  return within(connect({ capability: managementCapability(identity, secret()) }), ANSWER_MS);
+  return connect({ capability: managementCapability(identity, secret()) });
+}
+
+/** The connection `connecting` opens. One that opens after its {@link ANSWER_MS} is closed. */
+async function inTime(connecting: Promise<Machine>): Promise<Machine> {
+  try {
+    return await within(connecting, ANSWER_MS);
+  } catch (error) {
+    connecting.then((machine) => machine.close()).catch(() => {});
+    throw error;
+  }
 }
 
 const problemOf = <E,>(error: E) => toErrorMessage(error, "It didn't answer.");
@@ -125,54 +143,126 @@ const problemOf = <E,>(error: E) => toErrorMessage(error, "It didn't answer.");
 const sealingKey = (details: MachineDetails) =>
   details.sealing?.kind === "held" || details.sealing?.kind === "awaits_recovery" ? details.sealing.public_key : null;
 
+const listMachines = async (machine: Machine) =>
+  (await within(ask<{ machines: MachineObservation[] }>(machine, "list_machines", {}), ANSWER_MS)).machines;
+
 /**
- * Connect to the Servers Cloud names until one answers, then to every Server that one lists, each by the Management
- * Identity the Servers list for it: the Servers, not Cloud, say which Servers there are and how to reach them. A
- * connection Cloud named under another identity is dropped. The Cluster's Sealing key is the one every Server reached
- * reports, or none when they disagree. A Server that doesn't answer stays listed with its problem.
+ * Connect to the Servers Cloud names, in its order, until one lists the Cluster's Servers. That list is the Fleet's: the
+ * Servers, not Cloud, say which Servers there are and how to reach them, and no later answer replaces it. Every Server
+ * on it is then dialed at once by the Management Identity listed there, and `show` gets the Fleet as each proves it holds
+ * the Sealing key it reports. The returned Fleet is final. Two Servers that report different keys refuse all of it,
+ * however late the second one answers, and proven or not: an honest Server can be unable to prove its key. Aborting
+ * `left` closes every connection, those still opening included, and throws.
  */
-export async function openFleet(terms: Terms): Promise<Fleet> {
-  let entry: { machine: Machine; identity: string } | null = null;
+export async function openFleet(
+  terms: Terms,
+  show: (fleet: Fleet) => void,
+  left: AbortSignal,
+  net: { readonly dial: (identity: string) => Promise<Machine>; readonly proves: typeof proves } = { dial, proves },
+): Promise<Fleet> {
+  left.throwIfAborted();
+  const visit = crypto.randomUUID();
+  const open = new Set<Machine>();
+  const drop = (machine: Machine) => {
+    if (open.delete(machine)) void machine.close().catch(() => {});
+  };
+  const over = new AbortController();
+  const stopped = new Promise<void>((resolve) => {
+    over.signal.addEventListener("abort", () => {
+      open.forEach(drop);
+      resolve();
+    }, { once: true });
+  });
+  left.addEventListener("abort", () => over.abort(), { once: true });
+
+  const reach = async (identity: string) => {
+    const machine = await inTime(net.dial(identity));
+    open.add(machine);
+    if (over.signal.aborted) drop(machine);
+    over.signal.throwIfAborted();
+    return machine;
+  };
+
+  let entry: { readonly machine: Machine; readonly identity: string; readonly machines: ReadonlyArray<MachineObservation> } | null = null;
   const problems = new Map<string, string>();
-  for (const server of terms.servers) {
+  for (const { id, identity } of terms.servers) {
     try {
-      entry = { machine: await dial(server.identity), identity: server.identity };
+      const machine = await reach(identity);
+      entry = { machine, identity, machines: await listMachines(machine) };
       break;
     } catch (error) {
-      problems.set(server.id, problemOf(error));
+      left.throwIfAborted();
+      open.forEach(drop);
+      problems.set(id, problemOf(error));
     }
   }
-  if (entry === null) return new Fleet(terms.servers.map(({ id, name }) => ({ id, name, region: null, machine: null, problem: problems.get(id) ?? "Not reached." })), null);
-  const listed = await within(ask<{ machines: MachineObservation[] }>(entry.machine, "list_machines", {}), ANSWER_MS);
-  const opened = entry;
+  if (entry === null) {
+    return new Fleet(terms.servers.map(({ id, name }) => ({ id, name, region: null, machine: null, problem: problems.get(id) ?? "Not reached." })), null, true, visit);
+  }
   const { parseRegion } = await import("@ployz/sdk/config");
-  const servers = await Promise.all(listed.machines.map(async (observation): Promise<ServerLink> => {
-    const { id, name } = observation.machine;
-    const region = regionOf(observation, parseRegion);
-    const identity = identityOf(observation);
-    if (identity === null) return { id, name, region, machine: null, problem: "It doesn't say how to reach it. Upgrade it." };
-    if (identity === opened.identity) return { id, name, region, machine: opened.machine, problem: null };
+  left.throwIfAborted();
+
+  const opened = entry;
+  let reported: string | null = null;
+  let cluster: string | null = null;
+  let disagreed = false;
+  const join = async (identity: string): Promise<Pick<ServerLink, "machine" | "problem">> => {
+    let machine: Machine | null = null;
     try {
-      return { id, name, region, machine: await dial(identity), problem: null };
+      machine = identity === opened.identity ? opened.machine : await reach(identity);
+      const key = sealingKey(await within(ask<MachineDetails>(machine, "inspect", {}), ANSWER_MS));
+      if (key === null) throw new Error("It doesn't hold your cluster's key.");
+      if (key !== (reported ??= key)) {
+        disagreed = true;
+        over.abort();
+      }
+      over.signal.throwIfAborted();
+      // Reporting the key, which is public, proves nothing.
+      const problem = await net.proves(machine, key);
+      if (problem !== null) throw new Error(problem);
+      cluster = key;
+      return { machine, problem };
     } catch (error) {
-      return { id, name, region, machine: null, problem: problemOf(error) };
+      if (machine !== null) drop(machine);
+      return { machine: null, problem: problemOf(error) };
     }
-  }));
-  if (!servers.some((server) => server.machine === opened.machine)) await opened.machine.close();
-  const keys = await Promise.allSettled(servers.flatMap((server) => server.machine === null ? []
-    : [within(ask<MachineDetails>(server.machine, "inspect", {}), ANSWER_MS).then(sealingKey)]));
-  const held = new Set(keys.flatMap((key) => key.status === "fulfilled" && key.value !== null ? [key.value] : []));
-  const cluster = held.size === 1 ? [...held][0] ?? null : null;
-  // A Server is read only once it opens a nonce sealed to the Cluster's key over this browser's own connection:
-  // reporting the key, which is public, proves nothing.
-  const proven = await Promise.all(servers.map(async (server): Promise<ServerLink> => {
-    if (server.machine === null) return server;
-    const problem = cluster === null ? "Your servers don't agree on the cluster's key." : await proves(server.machine, cluster);
-    if (problem === null) return server;
-    await server.machine.close();
-    return { ...server, machine: null, problem };
-  }));
-  return new Fleet(proven, cluster);
+  };
+
+  /** One for each entry of the list, in its order: a list that repeats a Server keeps both. */
+  const links: ServerLink[] = [];
+  let shown = false;
+  let gathering: ReturnType<typeof setTimeout> | undefined;
+  const settle = (at: number, link: ServerLink) => {
+    links[at] = link;
+    if (over.signal.aborted) return;
+    gathering ??= setTimeout(() => {
+      gathering = undefined;
+      const fleet = new Fleet([...links], cluster, false, visit);
+      if (fleet.reached.length === 0) return;
+      shown = true;
+      show(fleet);
+    }, shown ? GATHER_MORE_MS : GATHER_MS);
+  };
+  /** One join for each identity, which every Server listed under it shares. */
+  const joins = new Map<string, ReturnType<typeof join>>();
+  const settling = opened.machines.map(async (observation, at) => {
+    const { id, name } = observation.machine;
+    const link = { id, name, region: regionOf(observation, parseRegion), machine: null, problem: null };
+    links[at] = link;
+    const identity = identityOf(observation);
+    if (identity === null) return settle(at, { ...link, problem: "It doesn't say how to reach it. Upgrade it." });
+    const joining = joins.get(identity) ?? join(identity);
+    joins.set(identity, joining);
+    settle(at, { ...link, ...await joining });
+  });
+  if (!joins.has(opened.identity)) drop(opened.machine);
+
+  await Promise.race([Promise.all(settling), stopped]);
+  clearTimeout(gathering);
+  left.throwIfAborted();
+  if (!disagreed) return new Fleet(links, cluster, true, visit);
+  const problem = "Your servers don't agree on the cluster's key.";
+  return new Fleet(links.map((link) => ({ ...link, machine: null, problem })), null, true, visit);
 }
 
 const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
@@ -199,6 +289,8 @@ export type LiveService = {
 
 /** What the Servers that answered run in one Namespace, read by this browser. */
 export type LiveNamespace = {
+  /** The Fleet it was read from. What signs, seals, rolls back or picks a Server waits for a read of a settled one. */
+  readonly fleet: Fleet;
   readonly namespace: string;
   readonly services: ReadonlyArray<LiveService>;
   /** The specs a Patch lands on, Sealed values as ciphertext, as `ployz deploy` reads them. */
@@ -212,7 +304,8 @@ export type LiveNamespace = {
   readonly complete: boolean;
   /** What the Servers that didn't answer last ran, or null when the one asked can't tell. */
   readonly lastRan: PatchLastRan | null;
-  readonly unanswered: ReadonlyArray<{ readonly name: string; readonly problem: string }>;
+  /** The Servers this read is without, each with why, or null while it is still being dialed. */
+  readonly unanswered: ReadonlyArray<{ readonly name: string; readonly problem: string | null }>;
 };
 
 const ACTIVE = new Set(["running", "paused", "restarting"]);
@@ -291,9 +384,9 @@ async function readLastRan(machine: Machine, silent: ReadonlyArray<string>, name
 export async function readNamespace(fleet: Fleet, namespace: string): Promise<LiveNamespace> {
   type Answer =
     | { readonly server: ServerLink; readonly containers: ContainerObservation[]; readonly volumes: DockerVolume[] }
-    | { readonly server: ServerLink; readonly problem: string };
+    | { readonly server: ServerLink; readonly problem: string | null };
   const answers = await Promise.all(fleet.servers.map(async (server): Promise<Answer> => {
-    if (server.machine === null) return { server, problem: server.problem ?? "Not reached." };
+    if (server.machine === null) return { server, problem: server.problem };
     try {
       const [listed, volumes] = await Promise.all([
         within(ask<{ containers: ContainerObservation[] }>(server.machine, "list_containers", { environment: "included", namespace }), ANSWER_MS),
@@ -317,6 +410,7 @@ export async function readNamespace(fleet: Fleet, namespace: string): Promise<Li
   const unanswered = answers.flatMap((answer) => "problem" in answer ? [{ id: answer.server.id, name: answer.server.name, problem: answer.problem }] : []);
   const entry = answers.find((answer) => "containers" in answer)?.server.machine ?? null;
   return {
+    fleet,
     namespace,
     services: [...services.values()].sort((left, right) => left.name.localeCompare(right.name)),
     installed,
@@ -333,7 +427,7 @@ export async function readNamespace(fleet: Fleet, namespace: string): Promise<Li
 export type NamedService = { readonly namespace: string; readonly place: Place; readonly name: string };
 
 /** Every Service the Servers that answered run, by name in its Namespace, read redacted. */
-export async function readNamespaces(fleet: Fleet): Promise<{ services: NamedService[]; complete: boolean }> {
+export async function readNamespaces(fleet: Fleet): Promise<{ fleet: Fleet; services: NamedService[]; complete: boolean }> {
   const [{ placeOf }, answers] = await Promise.all([import("@ployz/sdk/config"), Promise.allSettled(fleet.reached.map((server) =>
     within(ask<{ containers: ContainerObservation[] }>(server.machine, "list_containers", {}), ANSWER_MS)))]);
   const services = new Map<string, NamedService>();
@@ -348,6 +442,7 @@ export async function readNamespaces(fleet: Fleet): Promise<{ services: NamedSer
   }
   const named = [...services.values()].sort((left, right) => left.namespace.localeCompare(right.namespace) || left.name.localeCompare(right.name));
   return {
+    fleet,
     services: named,
     complete: fleet.complete && answers.every((answer) => answer.status === "fulfilled"),
   };

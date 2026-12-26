@@ -8,7 +8,7 @@ Files: `ENV/_canvas/route.tsx`, `ENV/_canvas/services/$serviceId.tsx`, `ENV/_can
 
 - Every page load shows **Connect with passkey** (`button "Connect with passkey"`) until this visit's browser key is trusted. Click it, then **Use passkey** on the identity step. The key lives in page memory only, so a full load (`open`, `reload`) asks again; navigate by clicking to keep it.
 - Needs `scripts/verify/passkey.sh add` then `AI_AGENT=0 scripts/verify/passkey.sh trust` first. Between the two, Connect fails with the passkey untrusted.
-- A Server that didn't answer shows in a banner at the top, with why.
+- The canvas opens once a Server answers. A banner at the top names each one still connecting and each that didn't answer, with why. **Deploy**, sealing a secret and **Add from template** wait until every dial has ended, at most about 10 seconds after an offline Server's dial began.
 
 ## Canvas
 

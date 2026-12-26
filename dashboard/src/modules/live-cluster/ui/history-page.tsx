@@ -11,7 +11,8 @@ import { Button } from "#/components/ui/button";
 import { Skeleton } from "#/components/ui/skeleton";
 import { toErrorMessage } from "#/lib/error-message";
 import { canvasServices, type CanvasService } from "../environment-model";
-import { useFleet, useLiveNamespace, useServerName } from "../live-cluster-provider";
+import type { Fleet } from "../live-cluster";
+import { useLiveNamespace, useServerName } from "../live-cluster-provider";
 import { useStaging } from "../use-staging";
 import { HistoryPending } from "./history-pending";
 import { deployHistoryQuery, type DeployRecord, type KeptVersion, serviceVersionsQuery } from "../live-cluster.queries";
@@ -44,13 +45,12 @@ export function HistoryPage({ namespace, place }: { namespace: string; place: Pl
   if (services.length === 0) return <p className="text-sm text-muted-foreground">Nothing runs here yet.</p>;
   return (
     <div className="flex flex-col gap-8">
-      {services.map((service) => <ServiceHistory key={service.key} namespace={namespace} place={place} service={service} />)}
+      {services.map((service) => <ServiceHistory key={service.key} namespace={namespace} place={place} service={service} fleet={live.data.fleet} />)}
     </div>
   );
 }
 
-function ServiceHistory({ namespace, place, service }: { namespace: string; place: Place; service: CanvasService }) {
-  const fleet = useFleet();
+function ServiceHistory({ namespace, place, service, fleet }: { namespace: string; place: Place; service: CanvasService; fleet: Fleet }) {
   const id = service.id ?? "";
   const versions = useQuery(serviceVersionsQuery(fleet, id));
   const history = useQuery(deployHistoryQuery(fleet, id));
@@ -92,7 +92,7 @@ function ServiceHistory({ namespace, place, service }: { namespace: string; plac
                     <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{version.spec.container.image}</span>
                     <span className="text-muted-foreground">{at === null ? "" : when(at)}</span>
                     {current ? <Badge variant="secondary">Running</Badge>
-                      : <Button variant="outline" size="xs" disabled={stage.isPending || service.mixed} onClick={() => rollBack(version.spec)}>Roll back to this</Button>}
+                      : <Button variant="outline" size="xs" disabled={stage.isPending || service.mixed || !fleet.settled} onClick={() => rollBack(version.spec)}>Roll back to this</Button>}
                   </li>
                 );
               })}
