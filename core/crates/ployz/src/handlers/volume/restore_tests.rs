@@ -161,3 +161,45 @@ fn a_restored_volumes_name_fits_and_takes_the_time_of_the_newest_restore() {
         assert!(next.as_str().ends_with("-223507-2"), "{next}");
     }
 }
+
+/// A copy stopped partway is in its Server's storage, and no listing has it until a Service
+/// ran on it.
+#[test]
+fn an_abandoned_copy_keeps_its_name_and_only_one_that_never_ran_is_gone_on_with() {
+    let docker = DockerVolumeName::parse("shop--production_data-20261225-223507").unwrap();
+    let on = |machine: char, value: serde_json::Value| json!({ "machine_id": self::machine(machine), "value": value });
+    let listing = |volumes: serde_json::Value| -> PartialResult<VolumeInventory, RpcError> {
+        serde_json::from_value(json!({
+            "successes": [on('1', json!({ "volumes": volumes }))], "failures": [], "omissions": [],
+        }))
+        .unwrap()
+    };
+    let stored: PartialResult<StorageCapacity, RpcError> = serde_json::from_value(json!({
+        "successes": [on('1', json!({
+            "backing": { "type": "fixed", "pool_size_bytes": 1 },
+            "unmanaged_used_bytes": 0,
+            "volumes": {},
+            "copies": { docker.as_str(): { "role": "slot", "maximum_bytes": 5, "used_bytes": 1 } },
+        }))],
+        "failures": [], "omissions": [],
+    }))
+    .unwrap();
+    let unlisted = listing(json!([]));
+    assert!(taken(&unlisted, &stored, &docker));
+    assert!(!taken(
+        &unlisted,
+        &stored,
+        &DockerVolumeName::parse("shop--production_data").unwrap()
+    ));
+
+    assert!(!may_have_run(&unlisted, machine('1'), &docker));
+    assert!(
+        may_have_run(&unlisted, machine('2'), &docker),
+        "a Server that doesn't answer may have run it"
+    );
+    let listed = listing(json!([{
+        "id": { "machine_id": machine('1'), "name": docker },
+        "storage": { "kind": "plain", "driver": "ployz" },
+    }]));
+    assert!(may_have_run(&listed, machine('1'), &docker));
+}

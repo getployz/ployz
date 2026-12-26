@@ -20,7 +20,7 @@ use ployz_core::patch::Patch;
 use ployz_core::{
     BirthNonce, BucketBackups, DockerVolumeName, Hint, MachineId, MachineTarget, Namespace,
     OperationId, PartialResult, ProvisionedVolumeMaximumBytes, RpcError, RpcErrorCode,
-    SnapshotGuid, VolumeBirth, VolumeInventory, VolumeName, VolumeOrigin, op,
+    SnapshotGuid, StorageCapacity, VolumeBirth, VolumeInventory, VolumeName, VolumeOrigin, op,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -119,9 +119,10 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
             return Err(nobody_on(&authoring, &volume));
         };
         let old = &first.on.volume.name;
-        let listed = (authoring.client)
-            .list_volumes(&authoring.live.machines)
-            .await;
+        let (listed, stored) = tokio::join!(
+            (authoring.client).list_volumes(&authoring.live.machines),
+            (authoring.client).inspect_storage(&authoring.live.machines),
+        );
         let point = point(
             &mut authoring,
             &listed,
@@ -132,9 +133,7 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
         let begun = begun.filter(|begun| begun.copy.machine == point.machine);
         let (into, birth) = new_volume(begun.as_ref(), (&namespace, &volume), &point, |name| {
             let docker = namespace.volume_name(name);
-            (listed.successes.iter())
-                .flat_map(|listing| &listing.value.volumes)
-                .any(|volume| volume.id.name == docker)
+            taken(&listed, &stored, &docker)
         })?;
         let patch = switch::patch(&namespace, &services, (&into, point.size, &birth));
         let (issued_at, expires_at) = window();
@@ -203,9 +202,14 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
             "outcome": deployed.as_ref().map(|deployed| &deployed.outcome),
         });
         if let Some(error) = short {
-            let copy_was_used = |deployed: &Deployed| !switch::back(deployed, &services).is_empty();
-            if deployed.as_ref().is_some_and(copy_was_used) {
-                kept.forget();
+            let went_back = |deployed: &Deployed| !switch::back(deployed, &services).is_empty();
+            if deployed.as_ref().is_some_and(went_back) {
+                let listed = (authoring.client)
+                    .list_volumes(&authoring.live.machines)
+                    .await;
+                if may_have_run(&listed, point.machine, &namespace.volume_name(&into)) {
+                    kept.forget();
+                }
             }
             return Err(out.failed_after(answer, error));
         }
@@ -416,6 +420,39 @@ fn new_volume(
         restored: true,
     };
     Ok((name, birth))
+}
+
+/// Whether a Server holds a copy named `docker`. One no Service has run on yet, as when its
+/// restore stopped partway, is only in what the Server's storage lists.
+fn taken(
+    listed: &PartialResult<VolumeInventory, RpcError>,
+    stored: &PartialResult<StorageCapacity, RpcError>,
+    docker: &DockerVolumeName,
+) -> bool {
+    (listed.successes.iter())
+        .flat_map(|listing| &listing.value.volumes)
+        .any(|volume| volume.id.name == *docker)
+        || (stored.successes.iter())
+            .flat_map(|stored| stored.value.roles())
+            .any(|(name, _)| name == docker)
+}
+
+/// Whether a Service may have written to the copy `docker` on `machine`. A Server lists a
+/// copy a restore made once a Container is made on it, and not before.
+fn may_have_run(
+    listed: &PartialResult<VolumeInventory, RpcError>,
+    machine: MachineId,
+    docker: &DockerVolumeName,
+) -> bool {
+    (listed.successes.iter())
+        .find(|listing| listing.machine_id == machine)
+        .is_none_or(|listing| {
+            let failed = listing.value.failures.iter().map(|failure| &failure.id);
+            (listing.value.volumes.iter())
+                .map(|volume| &volume.id)
+                .chain(failed)
+                .any(|id| id.name == *docker)
+        })
 }
 
 /// The new Volume's name: the old one, cut to fit and without the time an earlier restore gave

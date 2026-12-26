@@ -3883,6 +3883,51 @@ fn the_approved_first_server_wins_over_free_space_and_a_conflicting_plan_waits()
     assert_eq!(blocked.len(), 1);
 }
 
+/// A restore stopped partway leaves a copy with no writer, which the same restore goes on
+/// filling.
+#[test]
+fn only_the_restore_filling_a_volume_plans_over_its_unfinished_copy() {
+    let mut snapshot = copies_snapshot(&[('1', CopyRole::Slot)], vec![]);
+    for machine in &mut snapshot.machines {
+        (machine.machine.runtime.capabilities).insert(ployz_core::VOLUME_ORIGIN_CAPABILITY.into());
+    }
+    for (restored, filling, deployed) in [
+        (true, true, false),
+        (false, true, false),
+        (true, false, false),
+        (true, true, true),
+    ] {
+        let mut intent = automatic_provisioned_intent();
+        let service = intent.target.first_mut().expect("provisioned service");
+        service.mount_graph = service.mount_graph.with_births(|name| {
+            Some(ployz_core::VolumeBirth {
+                namespace: intent.namespace.clone(),
+                name: name.to_string(),
+                made_at: ployz_core::authority::Timestamp::from_millis(100).unwrap(),
+                nonce: ployz_core::BirthNonce::from_bytes([32; 16]),
+                adopts: None,
+                first_on: Some(machine_id('1')),
+                restored,
+            })
+        });
+        let filled = filling.then(|| (app_volume("data"), machine_id('1')));
+        let intent = intent
+            .with_first_copies(filled.into_iter().collect())
+            .with_deployed_volumes(deployed.then(|| app_volume("data")).into_iter().collect());
+
+        let (creates, blocked) = first_copies_planned(&intent, &snapshot);
+
+        let case = format!("restored {restored}, filling {filling}, deployed {deployed}");
+        if restored && filling && !deployed {
+            assert!(blocked.is_empty(), "{case}: {blocked:?}");
+            assert_eq!(creates, [(machine_id('1'), None)], "{case}");
+        } else {
+            assert!(creates.is_empty(), "{case}: {creates:?}");
+            assert_eq!(blocked.len(), 1, "{case}");
+        }
+    }
+}
+
 /// While no Server holds a copy, a Volume an earlier Deployment placed starts only on
 /// that Server, so a late step of that Deployment can't leave a second first copy. A
 /// Writer a Move put elsewhere is registered where it is.

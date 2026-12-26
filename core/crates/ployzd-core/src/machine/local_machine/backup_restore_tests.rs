@@ -103,4 +103,42 @@ fn a_poll_after_a_landed_restore_settles_answers_landed_and_starts_nothing() {
         Err(Error::Backup(BackupError::Restore(_)))
     ));
     assert!(claim_kept(&dir.0).is_empty());
+
+    forget_landed(&dir.0, &wanted.seed.into).unwrap();
+    assert_eq!(
+        keep(
+            &dir.0,
+            &wanted,
+            StepDigest::of("after the Volume was removed"),
+            Some(manifest("a"))
+        )
+        .unwrap(),
+        Kept::Started
+    );
+}
+
+#[test]
+fn a_restore_with_no_room_fails_at_once_and_one_a_later_try_can_make_goes_on() {
+    let full = StorageCapacityError::PoolCannotGrow {
+        required_bytes: 4,
+        capacity_bytes: 2,
+        committed_bytes: 3,
+        requested_bytes: 1,
+    };
+    let short = StorageCapacityError::InsufficientStorage {
+        required_growth_bytes: 3,
+        available_bytes: 2,
+        reserve_bytes: 1,
+    };
+    for error in [full, short] {
+        assert!(matches!(
+            Retry::from(Error::StoragePreparation(error.into_rpc_error())),
+            Retry::Never(_)
+        ));
+    }
+    let away = StorageCapacityError::PoolMissing.into_rpc_error();
+    assert!(matches!(
+        Retry::from(Error::StoragePreparation(away)),
+        Retry::Again(_)
+    ));
 }
