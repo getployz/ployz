@@ -5,13 +5,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use ployz_core::{
-    Claim, DropPeerSpecsRequest, LIST_PEER_SPECS_CAPABILITY, ListPeerSpecsRequest, MachineId,
-    MachineName, MachineObservation, MachineTarget, Namespace, PeerSpec, PeerSpecs, Place,
-    PullPolicy, RawVolumeSource, ResolvedServiceSpec, ServiceId, ServiceName, op,
+    Claim, DropPeerSpecsRequest, InspectRequest, LIST_PEER_SPECS_CAPABILITY, ListPeerSpecsRequest,
+    MachineId, MachineName, MachineObservation, MachineTarget, Namespace, PeerSpec, PeerSpecs,
+    Place, PullPolicy, RawVolumeSource, ResolvedServiceSpec, ServiceId, ServiceName,
+    WireGuardObservation, op,
 };
 use serde::Serialize;
 
-use crate::cluster::Call;
+use crate::cluster::{Call, unanswered_kept};
 use crate::connect::Client;
 use crate::image::available_variant;
 use crate::patch::Observed;
@@ -142,9 +143,14 @@ impl Copies {
 }
 
 /// The Services no Server that answered `live` runs, with each whose image none of them has
-/// held.
-pub async fn read(client: &Client, live: &Observed) -> Vec<Lost> {
-    let mut lost = Copies::read(client, live).await.lost(live);
+/// held, or `None` when a Server that didn't answer may be up: it may run any of them. One
+/// `live` left out has `within` to answer.
+pub async fn read(client: &Client, live: &Observed, within: Duration) -> Option<Vec<Lost>> {
+    let (off, copies) = tokio::join!(all_off(client, live, within), Copies::read(client, live));
+    if !off {
+        return None;
+    }
+    let mut lost = copies.lost(live);
     let silent = live.silent();
     let answered: Vec<_> = (live.machines.iter())
         .map(|seen| seen.machine.clone())
@@ -170,7 +176,33 @@ pub async fn read(client: &Client, live: &Observed) -> Vec<Lost> {
             service.held = Some(Held::Image);
         }
     }
-    lost
+    Some(lost)
+}
+
+/// Whether every Server missing from `live` is off: this client asked it and heard nothing,
+/// or has no way to ask it and the entry's WireGuard sees it down. Membership doesn't say
+/// so: the entry can be cut off from a Server this client reaches, and just after a restart
+/// it knows none. So each one `live` left out is asked here.
+async fn all_off(client: &Client, live: &Observed, within: Duration) -> bool {
+    if (live.failures.iter()).any(|failure| !failure.error.target_unanswered()) {
+        return false;
+    }
+    let left_out = (live.machines.iter()).filter(|seen| live.omitted.contains(&seen.machine.id));
+    let off = left_out.map(|seen| async move {
+        let target = MachineTarget::from(&seen.machine.id);
+        let request = InspectRequest::default();
+        let asked = (client.clone())
+            .call::<op::Inspect>(request, Call::read().to(&target).budget(within))
+            .await;
+        asked.is_err_and(|error| {
+            let unasked = error.unreached();
+            unanswered_kept(error).target_unanswered()
+                || (unasked && matches!(seen.wireguard, Some(WireGuardObservation::Down { .. })))
+        })
+    });
+    (futures_util::future::join_all(off).await)
+        .into_iter()
+        .all(|off| off)
 }
 
 /// Have each Server that answered `live` drop the copies it keeps of Service `id`. Returns

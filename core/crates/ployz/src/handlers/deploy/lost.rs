@@ -13,6 +13,8 @@ use super::super::authoring::{Authoring, acting_as_agent, sealed_here};
 use super::run::{Asked, show};
 use crate::ui;
 
+const LEFT_THERE: &str = "Any files kept outside a volume stay on the old Server.";
+
 /// The specs of the lost Services this deploy starts again: those a person at a terminal
 /// says yes to, and with `--plan` those it would ask about. The rest of the deploy goes on
 /// without the ones they turn down, and one `patch` removes isn't asked about. `--yes` doesn't
@@ -27,7 +29,7 @@ pub(super) fn agreed(
     patch: &Patch,
 ) -> Result<Vec<ResolvedServiceSpec>, Error> {
     let named = !asked.only.is_empty();
-    let (starting, held): (Vec<&Lost>, Vec<&Lost>) = (authoring.lost.iter())
+    let (starting, held): (Vec<&Lost>, Vec<&Lost>) = (authoring.lost.iter().flatten())
         .filter(|lost| asked.names(&lost.service_id, &lost.service))
         .filter(|lost| {
             let staged = patch.services().get(&lost.service_id);
@@ -54,7 +56,9 @@ pub(super) fn agreed(
         ui::warn(line);
     }
     let services = listed(&starting);
-    if !asked.plan {
+    if asked.plan {
+        ui::warn(LEFT_THERE);
+    } else {
         let next = Hint::Next("ployz deploy at a terminal, without --yes".to_owned());
         match says(ui::unasked(), acting_as_agent(), asked.yes, named) {
             Says::Person => {}
@@ -73,6 +77,7 @@ pub(super) fn agreed(
             }
         }
         review(authoring, &starting);
+        ui::warn(LEFT_THERE);
         if !starting.iter().all(|lost| lost.server_left) {
             ui::warn(
                 "If the old Server is only cut off from here, both copies run until it's back and you deploy again.",

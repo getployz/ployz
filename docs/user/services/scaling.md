@@ -93,18 +93,18 @@ To bring services back:
    only some services. A service with a replica on another server gets its lost ones back there.
 
    For services only the offline server ran, it shows their image, domains, variables and secret
-   names, and asks before it starts them on another server. They keep their secrets and config
-   files. A change made in the last 20 seconds may be missing. If the server is only cut off from
-   you, both copies run until it's back and you deploy again.
+   names, and asks before starting them elsewhere. They keep their secrets and config files; other
+   files outside a volume stay on the old server. Changes from the last 20 seconds may be missing.
+   If the server is only cut off from you, both copies run until it's back and you deploy again.
 
-   These don't start on another server:
-   - A service with a volume or a host folder, because its data is on the offline server.
+   These don't start elsewhere:
+   - A service with a volume or a host folder: its data is on the offline server.
    - A service whose built image was only there. Build it again.
    - A service someone had stopped, until you name it: `ployz deploy worker`.
-   - A preview, until the next push to its pull request.
+   - A preview, until its pull request's next push.
 
-   With `--yes`, in CI, from a coding agent or from the dashboard, a deploy leaves these services
-   out. To let go of one, run `ployz service rm web`: it deletes its settings for good.
+   With `--yes`, in CI, from a coding agent or the dashboard, a deploy leaves these services
+   out. To drop one, run `ployz service rm web`: it deletes its settings for good.
 
    A new service starts on your other servers, unless the offline server last ran one with its
    name or domain: then the deploy names the server and starts nothing until it's back.

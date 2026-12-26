@@ -29,8 +29,8 @@ pub(super) struct Authoring {
     /// Whether nothing runs or is staged in the Environment yet.
     pub(super) new: bool,
     /// The Services there only a Server that is gone ran, read by [`Self::open_with_lost`]
-    /// alone.
-    pub(super) lost: Vec<Lost>,
+    /// alone, or `None` when a Server that can't be checked may run them.
+    pub(super) lost: Option<Vec<Lost>>,
     /// The key a secret seals to, once [`Self::trust_sealing`] checked it.
     sealing: Option<SealingPublicKey>,
 }
@@ -217,8 +217,11 @@ impl Authoring {
             })?;
         let live = ployz_client::patch::read_live(&mut client).await?;
         let mut lost = match with_lost {
-            true => ployz_client::lost::read(&client, &live).await,
-            false => Vec::new(),
+            true => {
+                ployz_client::lost::read(&client, &live, crate::connect::target_read_timeout())
+                    .await
+            }
+            false => Some(Vec::new()),
         };
         let staging = staging(leaf, context, &config, &cluster).await?;
         let drafts = staging.drafts().await?;
@@ -226,9 +229,11 @@ impl Authoring {
             scope,
             (live.namespaces())
                 .chain(drafts.iter().map(Patch::namespace))
-                .chain(lost.iter().map(|service| &service.namespace)),
+                .chain(lost.iter().flatten().map(|service| &service.namespace)),
         )?;
-        lost.retain(|service| service.namespace == namespace);
+        if let Some(lost) = &mut lost {
+            lost.retain(|service| service.namespace == namespace);
+        }
         let new = !live.namespaces().any(|running| *running == namespace)
             && !drafts.iter().any(|draft| *draft.namespace() == namespace);
         if let Some(staged) = drafts.iter().find(|draft| *draft.namespace() == namespace)
@@ -330,11 +335,17 @@ impl Authoring {
         {
             return Ok(Named::Draft(Box::new(draft.clone())));
         }
-        Err(Error::not_found(format!(
+        let missing = format!(
             "No Service {typed} runs or is staged in {}.",
             self.namespace
-        ))
-        .hint(Hint::Next(format!(
+        );
+        if self.lost.is_none() {
+            return Err(Error::not_found(format!(
+                "{missing} It may run on {}, which can't be checked from here.",
+                self.gaps().listed()
+            )));
+        }
+        Err(Error::not_found(missing).hint(Hint::Next(format!(
             "ployz service add {typed} --image IMAGE"
         ))))
     }
@@ -342,7 +353,7 @@ impl Authoring {
     /// The Service `typed` names, by name or Service ID, among those only a Server that is gone
     /// ran.
     pub(super) fn lost_named(&self, typed: &str) -> Option<&Lost> {
-        (self.lost.iter())
+        (self.lost.iter().flatten())
             .find(|lost| lost.service.as_str() == typed || lost.service_id.as_str() == typed)
     }
 

@@ -525,6 +525,7 @@ async fn a_dead_servers_services_start_elsewhere_once_and_whole() {
     let sealing = (client.confirm_entry().await.unwrap())
         .and_then(ployz_core::Sealing::held_key)
         .unwrap();
+    let within = Duration::from_secs(10);
     let namespace = Namespace::parse("shop--production").unwrap();
     let identity = ployz_core::SealedIdentity {
         organization: "standalone".into(),
@@ -583,7 +584,7 @@ async fn a_dead_servers_services_start_elsewhere_once_and_whole() {
     cluster.stop(1).unwrap();
     let live = read_live(&mut client).await.unwrap();
     assert!(!live.complete());
-    let gone = lost::read(&client, &live).await;
+    let gone = lost::read(&client, &live, within).await.unwrap();
     let held: Vec<_> = (gone.iter())
         .map(|lost| (lost.service.as_str(), lost.held.clone()))
         .collect();
@@ -666,7 +667,7 @@ async fn a_dead_servers_services_start_elsewhere_once_and_whole() {
     .await
     .unwrap();
     let live = read_live(&mut client).await.unwrap();
-    assert!(lost::read(&client, &live).await.is_empty());
+    assert!(lost::read(&client, &live, within).await.unwrap().is_empty());
     let tidy = Beside {
         tidied: live.replaced(&namespace),
         returning: vec![api.clone(), web.clone()],
@@ -686,10 +687,10 @@ async fn a_dead_servers_services_start_elsewhere_once_and_whole() {
 
     cluster.stop(1).unwrap();
     let live = read_live(&mut client).await.unwrap();
-    assert_eq!(lost::read(&client, &live).await.len(), 1);
+    assert_eq!(lost::read(&client, &live, within).await.unwrap().len(), 1);
     let kept = lost::drop_copies(&client, &live, &namespace, db.service_id).await;
     assert_eq!(kept.into_keys().collect::<Vec<_>>(), [machines[1].id]);
-    assert!(lost::read(&client, &live).await.is_empty());
+    assert!(lost::read(&client, &live, within).await.unwrap().is_empty());
 }
 
 /// Deploy `patch` and `beside` with the test's own approved key.

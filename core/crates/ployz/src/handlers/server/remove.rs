@@ -131,8 +131,9 @@ struct Surveyed {
     observed: ployz_core::ObservedDataLoss,
     movable: Vec<QualifiedService>,
     short: LeftShort,
-    /// What only a Server that didn't answer ran, by the copies the others keep.
-    lost: Vec<Lost>,
+    /// What only it ran when it didn't answer, by the copies the others keep, or `None` when
+    /// another Server that can't be checked may run it.
+    lost: Option<Vec<Lost>>,
 }
 
 /// The Data Loss the operator accepted, and what they call each Volume of it.
@@ -260,11 +261,15 @@ async fn survey(client: &mut Client, chosen: &Chosen) -> Result<Surveyed, Error>
     let lost = match chosen.dead() {
         true => {
             let live = ployz_client::patch::read_live(client).await?;
-            let mut lost = ployz_client::lost::read(client, &live).await;
-            lost.retain(|lost| lost.server_id == selected.id);
+            let mut lost =
+                ployz_client::lost::read(client, &live, crate::connect::target_read_timeout())
+                    .await;
+            if let Some(lost) = &mut lost {
+                lost.retain(|lost| lost.server_id == selected.id);
+            }
             lost
         }
-        false => Vec::new(),
+        false => Some(Vec::new()),
     };
     let last = chosen.last();
     let movable = if last {
@@ -321,7 +326,7 @@ fn confirm(
                 selected.name,
                 crate::connect::target_read_timeout().as_secs()
             ));
-            lines.extend(gives_up(&surveyed.lost));
+            lines.extend(gives_up(surveyed.lost.as_deref().unwrap_or_default()));
         } else {
             lines.push(super::super::data_loss::loss(
                 observed,
@@ -428,7 +433,7 @@ fn report(
     for warning in short.warnings() {
         crate::ui::warn(warning);
     }
-    let environments: BTreeSet<String> = (surveyed.lost.iter())
+    let environments: BTreeSet<String> = (surveyed.lost.iter().flatten())
         .filter(|lost| lost.held.is_none())
         .map(deploy_command)
         .collect();

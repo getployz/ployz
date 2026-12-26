@@ -108,7 +108,7 @@ struct Status {
     /// Each Server whose Trash holds data only a person deletes.
     trash: Vec<WaitingTrash>,
     /// The Services only a Server that is gone ran, but for those a person had stopped and
-    /// previews, or `None` when what runs couldn't be read in time.
+    /// previews, or `None` when that can't be told from here.
     lost: Option<Vec<Lost>>,
     scope: Scope,
     /// The Environment, what is staged in it, its Deployments and what needs attention
@@ -175,7 +175,9 @@ async fn cluster(
     let mut reading = client.clone();
     let lost = tokio::time::timeout(CLUSTER_WITHIN, async {
         let live = ployz_client::patch::read_live(&mut reading).await.ok()?;
-        let mut lost = ployz_client::lost::read(&reading, &live).await;
+        let mut lost =
+            ployz_client::lost::read(&reading, &live, crate::connect::observe_read_timeout())
+                .await?;
         lost.retain(|lost| !matches!(lost.held, Some(Held::Stopped | Held::Preview)));
         Some(lost)
     });

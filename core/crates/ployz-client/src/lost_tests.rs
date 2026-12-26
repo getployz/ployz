@@ -133,3 +133,77 @@ fn a_service_with_data_a_stop_or_a_preview_is_held() {
         Some(Held::Preview)
     );
 }
+
+/// A Server counts as gone only when this client asked it and heard nothing, or can't ask it
+/// and the entry's link to it is down. Until then nothing it may run is lost.
+#[tokio::test]
+async fn nothing_is_lost_while_a_server_that_did_not_answer_may_be_up() {
+    use ployz_core::MembershipObservation::{Unknown, Up};
+    let mut entry = machine('1', "machine-1");
+    entry.runtime.capabilities = [LIST_PEER_SPECS_CAPABILITY.to_owned()].into();
+    let away = machine('2', "machine-2").id;
+    enum Route {
+        Missing,
+        Answers,
+        Dead,
+    }
+    for (membership, linked, route, lists) in [
+        (Up, true, Route::Missing, false),
+        (Up, false, Route::Missing, false),
+        (Unknown, true, Route::Missing, false),
+        (Unknown, false, Route::Missing, true),
+        (Unknown, true, Route::Answers, false),
+        (Unknown, false, Route::Answers, false),
+        (Unknown, true, Route::Dead, true),
+    ] {
+        let (answering, dead) = match route {
+            Route::Missing => (vec![entry.id], vec![]),
+            Route::Answers => (vec![entry.id, away], vec![]),
+            Route::Dead => (vec![entry.id], vec![away]),
+        };
+        let client = crate::connect::test_support::fleet_routes(
+            crate::context::Connection::tcp("127.0.0.1:1".parse().unwrap()),
+            &answering,
+            &dead,
+            |_, rpc: tonic::Request<ployz_core::OpaquePayload>| async move {
+                let asked = rpc.into_inner().decode_request().unwrap().body;
+                let answer = match matches!(asked, ployz_core::RpcRequestBody::ListPeerSpecs(_)) {
+                    true => ployz_core::RpcResponse::from(PeerSpecs {
+                        specs: vec![copy('2', 5, json!({}))],
+                        whole: Vec::new(),
+                    }),
+                    false => ployz_core::RpcError::internal("it is up").into(),
+                };
+                Ok(tonic::Response::new(answer.encode().unwrap()))
+            },
+            &[],
+            |_, _: tonic::Request<tonic::Streaming<ployz_core::OpaquePayload>>| async {
+                Err::<tonic::Response<futures_util::stream::Empty<_>>, _>(
+                    tonic::Status::unimplemented("no stream"),
+                )
+            },
+        )
+        .await;
+        let said = format!("{membership:?}, linked: {linked}, lists: {lists}");
+        let mut seen = live(vec![]);
+        seen.machines[0].machine = entry.clone();
+        seen.machines[1].membership = membership.clone();
+        seen.machines[1].wireguard = Some(match linked {
+            true => WireGuardObservation::Up,
+            false => WireGuardObservation::Down {
+                since_handshake_secs: Some(300),
+            },
+        });
+        if membership == Up {
+            seen.omitted.clear();
+            seen.failures.push(ployz_core::MachineFailure {
+                machine_id: away,
+                error: unanswered_kept(crate::connect::ConnectError::NoRoute {
+                    target: Some(away),
+                }),
+            });
+        }
+        let lost = read(&client, &seen, Duration::from_secs(10)).await;
+        assert_eq!(lost.map(|lost| lost.len()), lists.then_some(1), "{said}");
+    }
+}
