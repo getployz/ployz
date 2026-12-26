@@ -231,43 +231,19 @@ async fn judge(client: &Client, live: &Observed) -> (BTreeSet<MachineId>, Vec<Un
     if silent.is_empty() {
         return Default::default();
     }
-    let asked = live.machines.iter().map(|seen| async {
-        let runs_known = !silent.contains(&seen.machine.id);
-        let target = MachineTarget::from(&seen.machine.id);
-        let call = (Call::once().to(&target)).within(Deadline::Target(observe_read_timeout()));
-        let listed = client.call_shared::<op::ListMachines>(ListMachinesRequest::OMITTED, call);
-        match listed.await {
-            Ok(list) => Asked::Answered(list.machines),
-            Err(_) if runs_known => Asked::Answered(Vec::new()),
-            Err(error) if error.target_unanswered() || error.unreplied() => Asked::Silent,
-            Err(error) if !error.unreached() => Asked::Answered(Vec::new()),
-            Err(error) if error.retry() == Retry::Never => Asked::Unasked,
-            Err(_) => Asked::Silent,
-        }
-    });
-    let asked = futures_util::future::join_all(asked).await;
-    let views: Vec<_> = (asked.iter())
-        .filter_map(|asked| match asked {
-            Asked::Answered(view) => Some(view),
-            Asked::Silent | Asked::Unasked => None,
-        })
-        .collect();
-    let half = views.len() * 2 >= live.machines.len();
+    let views = ask(client, live).await;
+    let answered = (views.iter())
+        .filter(|asked| matches!(asked, Asked::Answered(_)))
+        .count();
+    let half = answered * 2 >= live.machines.len();
     let mut off = BTreeSet::new();
     let mut unsure = Vec::new();
-    for (server, asked) in live.machines.iter().zip(&asked) {
+    for (server, asked) in live.machines.iter().zip(&views) {
         let id = server.machine.id;
         if !silent.contains(&id) {
             continue;
         }
-        let down = !views.is_empty()
-            && views.iter().all(|view| {
-                view.iter().any(|seen| {
-                    seen.machine.id == id
-                        && seen.membership != MembershipObservation::Up
-                        && matches!(seen.wireguard, Some(WireGuardObservation::Down { .. }))
-                })
-            });
+        let down = down(live, &views, id);
         let told = half || matches!(asked, Asked::Silent);
         let seen = match asked {
             Asked::Answered(_) => Seen::Up,
@@ -287,12 +263,57 @@ async fn judge(client: &Client, live: &Observed) -> (BTreeSet<MachineId>, Vec<Un
     (off, unsure)
 }
 
-/// The Servers that are off now. None when the Servers can't be listed.
-pub(crate) async fn off(client: &Client) -> BTreeSet<MachineId> {
-    match crate::patch::read_live(&mut client.clone()).await {
-        Ok(live) => judge(client, &live).await.0,
-        Err(_) => BTreeSet::new(),
+/// What each Server of `live` says, in its order, when asked how it sees the others.
+async fn ask(client: &Client, live: &Observed) -> Vec<Asked> {
+    let silent = live.silent();
+    let asked = live.machines.iter().map(|seen| async {
+        let runs_known = !silent.contains(&seen.machine.id);
+        let target = MachineTarget::from(&seen.machine.id);
+        let call = (Call::once().to(&target)).within(Deadline::Target(observe_read_timeout()));
+        let listed = client.call_shared::<op::ListMachines>(ListMachinesRequest::OMITTED, call);
+        match listed.await {
+            Ok(list) => Asked::Answered(list.machines),
+            Err(_) if runs_known => Asked::Answered(Vec::new()),
+            Err(error) if error.target_unanswered() || error.unreplied() => Asked::Silent,
+            Err(error) if !error.unreached() => Asked::Answered(Vec::new()),
+            Err(error) if error.retry() == Retry::Never => Asked::Unasked,
+            Err(_) => Asked::Silent,
+        }
+    });
+    futures_util::future::join_all(asked).await
+}
+
+/// Whether every other Server that answered sees its link to `id` down and no longer hears it.
+fn down(live: &Observed, asked: &[Asked], id: MachineId) -> bool {
+    let mut views = (live.machines.iter().zip(asked))
+        .filter(|(server, _)| server.machine.id != id)
+        .filter_map(|(_, asked)| match asked {
+            Asked::Answered(view) => Some(view),
+            Asked::Silent | Asked::Unasked => None,
+        })
+        .peekable();
+    views.peek().is_some()
+        && views.all(|view| {
+            view.iter().any(|seen| {
+                seen.machine.id == id
+                    && seen.membership != MembershipObservation::Up
+                    && matches!(seen.wireguard, Some(WireGuardObservation::Down { .. }))
+            })
+        })
+}
+
+/// The Servers no other Server that answers has a link to, off or only cut off. None when the
+/// Servers can't be listed.
+pub(crate) async fn cut_off(client: &Client) -> BTreeSet<MachineId> {
+    let Ok(live) = crate::patch::read_live(&mut client.clone()).await else {
+        return BTreeSet::new();
+    };
+    let mut silent = live.silent();
+    if !silent.is_empty() {
+        let asked = ask(client, &live).await;
+        silent.retain(|id| down(&live, &asked, *id));
     }
+    silent
 }
 
 /// Have each Server that answered `live` drop the copies it keeps of Service `id`. Returns

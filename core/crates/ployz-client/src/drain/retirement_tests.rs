@@ -124,7 +124,7 @@ impl CopyLifecycle for Cluster {
             .collect())
     }
 
-    async fn servers_off(&self) -> BTreeSet<MachineId> {
+    async fn servers_cut_off(&self) -> BTreeSet<MachineId> {
         BTreeSet::new()
     }
 

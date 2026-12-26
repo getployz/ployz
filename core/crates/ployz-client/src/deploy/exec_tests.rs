@@ -1523,7 +1523,7 @@ impl CopyLifecycle for Scripted {
         })
     }
 
-    async fn servers_off(&self) -> BTreeSet<MachineId> {
+    async fn servers_cut_off(&self) -> BTreeSet<MachineId> {
         self.off.clone()
     }
 

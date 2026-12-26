@@ -56,8 +56,8 @@ impl CopyLifecycle for Recording {
         self.fake.service_containers(service).await
     }
 
-    async fn servers_off(&self) -> BTreeSet<MachineId> {
-        self.fake.servers_off().await
+    async fn servers_cut_off(&self) -> BTreeSet<MachineId> {
+        self.fake.servers_cut_off().await
     }
 
     async fn replicated_containers(&self) -> Result<Vec<ContainerObservation>, RpcError> {

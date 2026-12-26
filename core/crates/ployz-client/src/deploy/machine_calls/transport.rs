@@ -240,7 +240,7 @@ restart_policy! {
         wait fn listed_copies(&self, service: &QualifiedService) -> Result<Listed, RpcError>;
         wait fn listed_copies_on(&self, machines: &BTreeSet<MachineId>, service: &QualifiedService) -> Result<Listed, RpcError>;
         wait fn target_copies(&self, machine_id: &MachineId, service: &QualifiedService) -> Result<Vec<ContainerObservation>, RpcError>;
-        once("a Server that can't be judged off is waited for") fn servers_off(&self) -> BTreeSet<MachineId>;
+        once("a Server that can't be judged is waited for") fn servers_cut_off(&self) -> BTreeSet<MachineId>;
         once("a failed read leaves the gen to the live answers") fn replicated_containers(&self) -> Result<Vec<ContainerObservation>, RpcError>;
         once("the dependency wait reads again on its own poll") fn containers_in_own_store(&self, machine_id: &MachineId) -> Result<Vec<ContainerObservation>, RpcError>;
         wait fn ensure_container(&self, machine_id: &MachineId, want: ContainerWant) -> Result<(ContainerNow, Option<HealthVerdict>), RpcError>;
