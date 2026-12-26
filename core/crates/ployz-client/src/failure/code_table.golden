@@ -215,4 +215,8 @@ patch/births | conflict | {"volumes":["shop--production_data"]}
 patch/unbound-build | invalid_argument | {"image":"ployz-build/web:pending","service":"web"}
 patch/no-cluster | conflict | null
 patch/unsettled | unavailable | null
+patch/auto-deploys | conflict | {"service":"web"}
+patch/volume-elsewhere | conflict | {"service":"web"}
+patch/fill | unavailable | {"volume":"shop--production_data"}
+patch/changed | conflict | {"service":"web"}
 patch/read | unavailable | null

@@ -206,7 +206,7 @@ const volumeNames = ({ volumes }: Staged): Words[] => volumes.map(({ source }) =
 
 type EditKind = PatchEdit extends infer Edit ? Edit extends unknown ? keyof Edit : never : never;
 type SpecField = Exclude<keyof RequestedServiceSpec | keyof ServiceContainerSpec, "name" | "container">;
-type Setting = SpecField | Exclude<EditKind, "var" | "config"> | "env";
+type Setting = SpecField | Exclude<EditKind, "var" | "config" | "volume"> | "env";
 type Phrases = (lines: ReadonlyArray<Signed>, staged: Staged, settings: ReadonlySet<string>) => ReadonlyArray<Words>;
 
 /** What each setting says in its Service's line. A setting missing here says its own name. */

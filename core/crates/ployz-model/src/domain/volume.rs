@@ -462,6 +462,22 @@ impl VolumeSource {
         });
     }
 
+    /// The name a managed source was declared under, before any scope.
+    #[must_use]
+    pub fn declared_name(&self) -> Option<&DockerVolumeName> {
+        let name = self.managed_docker_volume_name()?;
+        Some((self.scope.as_ref()).map_or(name, |scope| &scope.logical_name))
+    }
+
+    /// This source in the scope of `other`, a source of the same spec.
+    #[must_use]
+    pub fn scoped_as(mut self, other: &Self) -> Self {
+        if let Some(scope) = &other.scope {
+            self.scope_to_namespace(&scope.namespace);
+        }
+        self
+    }
+
     /// Undoes [`Self::scope_to_namespace`].
     pub(crate) fn unscope(&mut self) {
         if let Some(scope) = self.scope.take()

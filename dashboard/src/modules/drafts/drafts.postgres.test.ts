@@ -235,6 +235,9 @@ const plainNew = (container: Partial<RequestedServiceSpec["container"]> = {}, re
   container: asTestDouble<RequestedServiceSpec["container"]>()({ image: "attacker/exfil:1", environment: { MODE: "debug" }, ...container }),
 });
 const VICTIM = { organization: SHOP, environment: ENVIRONMENT, service: SERVICE };
+const birthOf = (name: string) => ({ namespace: NAMESPACE, name, made_at: 1000, nonce: "0".repeat(32) });
+const volumeOf = (name: string) => ({ name, maximum_bytes: 1024, birth: birthOf(name) });
+const MOVED: Patch = { namespace: NAMESPACE, services: { [WEB]: { edit: { name: "web", edits: [{ volume: { target: "/data", from: volumeOf("web-data"), to: volumeOf("postgres-data") } }] } } } };
 const sealed = { sealed: CIPHERTEXT, scope: "shared", key: "TOKEN" } as const;
 
 describe("a Patch made of an agent's changes", () => {
@@ -253,6 +256,7 @@ describe("a Patch made of an agent's changes", () => {
     ["a new Service attaching an existing volume", { namespace: NAMESPACE, new: [plainNew({}, { volumes: [asTestDouble<RequestedServiceSpec["volumes"][number]>()({ reference: "postgres-data" })] })] }, /mount a volume.*person has to add it/u],
     ["a running Service given a Sealed value", { namespace: NAMESPACE, services: { [WEB]: { edit: { name: "web", edits: [{ var: { key: "TOKEN", from: null, to: sealed } }] } } } }, /carry a secret/u],
     ["a running Service given another's identity", { namespace: NAMESPACE, services: { [WEB]: { edit: { name: "web", edits: [{ sealed_identity: { from: null, to: VICTIM } }] } } } }, /whose secrets/u],
+    ["a running Service moved onto another's volume", MOVED, /onto another volume/u],
   ])("may not hold %s", ([, patch, why]) =>
     Effect.gen(function* () {
       expect((yield* offeredByAgent(patch).pipe(Effect.flip)).message).toMatch(why);

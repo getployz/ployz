@@ -326,6 +326,12 @@ impl<'de> Deserialize<'de> for VolumeCopyView {
 }
 
 impl VolumeCopyView {
+    /// Whether the copy is a landed one of the data `birth` names.
+    #[must_use]
+    pub fn landed(&self, birth: crate::VolumeOrigin) -> bool {
+        matches!(&self.copy, Some(VolumeCopy::Root { origin: Some(origin), .. }) if *origin == birth)
+    }
+
     /// An answer that carries no proof.
     #[must_use]
     pub const fn of(copy: Option<VolumeCopy>) -> Self {

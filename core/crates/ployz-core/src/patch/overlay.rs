@@ -441,7 +441,7 @@ pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
         }
         let mut moved = BTreeSet::new();
         let mut invalid = None;
-        let landed = (installed.specs.iter())
+        let landed: Vec<RequestedServiceSpec> = (installed.specs.iter())
             .map(|spec| {
                 let mut spec = spec.to_requested();
                 let result = super::land_edits(edits, &mut spec);
@@ -465,6 +465,14 @@ pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
                     kind: ConflictKind::InvalidConfigs { why },
                 });
             }
+            continue;
+        }
+        if let Some(volume) = switched_beside_another(edits, installed.specs.iter(), &landed) {
+            overlay.conflicts.push(Conflict {
+                service: installed.name.clone(),
+                service_id: Some(*id),
+                kind: ConflictKind::OneWriter { volume },
+            });
             continue;
         }
         overlay.settle(Some(*id), installed, landed);
@@ -741,6 +749,26 @@ fn only_pin<'a>(image: &str, images: impl Iterator<Item = &'a String>) -> Option
         (Some(pin), None) => Some(pin.clone()),
         _ => None,
     }
+}
+
+/// The Volume `edits` move a Service onto though it runs or would run more than one copy: one
+/// still on the old Volume would write data the new one never sees.
+fn switched_beside_another<'a>(
+    edits: &[Edit],
+    installed: impl Iterator<Item = &'a ResolvedServiceSpec>,
+    landed: &[RequestedServiceSpec],
+) -> Option<String> {
+    let one = |mode: &ServiceMode| matches!(mode, ServiceMode::Replicated { replicas } if replicas.get() == 1);
+    let alone = (installed.map(|spec| &spec.mode))
+        .chain(landed.iter().map(|spec| &spec.mode))
+        .all(one);
+    let onto = edits.iter().find_map(|edit| {
+        let Edit::Volume { to, .. } = edit else {
+            return None;
+        };
+        Some(to.name.to_string())
+    })?;
+    (!alone).then_some(onto)
 }
 
 #[cfg(test)]

@@ -9,8 +9,10 @@
 
 pub mod confirm;
 mod overlay;
+mod volume;
 
 pub use overlay::*;
+pub use volume::MountedVolume;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
@@ -20,9 +22,10 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    ConfigMount, ConfigSpec, ContainerResources, EnvValue, HealthcheckSpec, Namespace, Placement,
-    PortPublication, PreDeployHook, Region, ReplicaRowSpec, RequestedServiceSpec, RestartPolicy,
-    SealedIdentity, ServiceConfigGraph, ServiceId, ServiceMode, ServiceName, UpdateConfig,
+    ConfigMount, ConfigSpec, ContainerPath, ContainerResources, EnvValue, HealthcheckSpec,
+    Namespace, Placement, PortPublication, PreDeployHook, Region, ReplicaRowSpec,
+    RequestedServiceSpec, RestartPolicy, SealedIdentity, ServiceConfigGraph, ServiceId,
+    ServiceMode, ServiceName, UpdateConfig,
 };
 
 /// Authored config, so strict: a field or edit this release doesn't know is refused
@@ -123,6 +126,13 @@ pub enum Edit {
     },
     /// Where each config file is mounted in the Service's containers, and as whom.
     ConfigMounts(Change<Vec<ConfigMount>>),
+    /// Which Volume the Service mounts at one path, both of them existing. The old copy
+    /// always stops before the new one starts, whatever order the Service asks for.
+    Volume {
+        target: ContainerPath,
+        from: Box<MountedVolume>,
+        to: Box<MountedVolume>,
+    },
 }
 
 /// How many copies a Service runs and where, which only change together: `mode` holds the
@@ -179,6 +189,7 @@ pub enum Field {
     Update,
     Config { name: String },
     ConfigMounts,
+    Volume { target: ContainerPath },
 }
 
 impl std::fmt::Display for Field {
@@ -186,6 +197,7 @@ impl std::fmt::Display for Field {
         let name = match self {
             Self::Var { key } => return write!(formatter, "variable {key}"),
             Self::Config { name } => return write!(formatter, "config file {name}"),
+            Self::Volume { target } => return write!(formatter, "volume at {target}"),
             Self::Image => "image",
             Self::Command => "start command",
             Self::Entrypoint => "entrypoint",
@@ -252,6 +264,9 @@ impl Edit {
             Self::Update(_) => Field::Update,
             Self::Config { name, .. } => Field::Config { name: name.clone() },
             Self::ConfigMounts(_) => Field::ConfigMounts,
+            Self::Volume { target, .. } => Field::Volume {
+                target: target.clone(),
+            },
         }
     }
 
@@ -302,6 +317,7 @@ impl Edit {
                 files.land(self)?;
                 files.put(spec).map_err(|_| Moved)
             }
+            Self::Volume { target, from, to } => volume::land(spec, target, from, to),
         }
     }
 
@@ -323,6 +339,7 @@ impl Edit {
             Self::Update(change) => change.is_noop(),
             Self::Config { from, to, .. } => from == to,
             Self::ConfigMounts(change) => change.is_noop(),
+            Self::Volume { from, to, .. } => from.is(to),
         }
     }
 
@@ -357,13 +374,17 @@ impl Edit {
             (Self::ConfigMounts(first), Self::ConfigMounts(then)) => {
                 Self::ConfigMounts(first.then(then))
             }
+            (Self::Volume { target, from, .. }, Self::Volume { to, .. }) => {
+                Self::Volume { target, from, to }
+            }
             (_, later) => later,
         }
     }
 }
 
-/// A difference between two specs no Patch edit carries, such as a Volume, a label or a
-/// privilege: a Patch can't make one spec of the other.
+/// A difference between two specs the edits made here don't carry, such as a label, a
+/// privilege or a Volume: only [`Edit::Volume`] staged on purpose moves a Service to other
+/// data, never a rollback.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Unreachable;
 
@@ -621,7 +642,8 @@ impl ConfigFiles {
             | Edit::Placement(_)
             | Edit::Ports(_)
             | Edit::PreDeploy(_)
-            | Edit::Update(_) => Ok(()),
+            | Edit::Update(_)
+            | Edit::Volume { .. } => Ok(()),
         }
     }
 
@@ -667,7 +689,8 @@ pub fn land_edits(edits: &[Edit], spec: &mut RequestedServiceSpec) -> Landed {
             | Edit::Placement(_)
             | Edit::Ports(_)
             | Edit::PreDeploy(_)
-            | Edit::Update(_) => edit.land(spec),
+            | Edit::Update(_)
+            | Edit::Volume { .. } => edit.land(spec),
         };
         if result.is_err() {
             landed.moved.insert(edit.field());
@@ -854,6 +877,13 @@ impl Patch {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.services.is_empty() && self.new.is_empty()
+    }
+
+    /// Whether this moves `service` onto another Volume.
+    #[must_use]
+    pub fn switches_volume(&self, service: &ServiceId) -> bool {
+        matches!(self.services.get(service), Some(ServiceChange::Edit { edits, .. })
+            if edits.iter().any(|edit| matches!(edit, Edit::Volume { .. })))
     }
 
     /// Stage `edit` on Service `service`, called `name`. A second edit of a field keeps the

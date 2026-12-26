@@ -86,7 +86,11 @@ export const offered = (patch: Patch) => {
   if ((patch.new ?? []).length > 0) {
     return Effect.fail(notProposed("A proposal can't add a Service. Add it with ployz service add."));
   }
-  return Object.values(patch.services ?? {}).some((change) => "edit" in change && change.edit.edits.some((edit) => "sealed_identity" in edit))
+  const edits = Object.values(patch.services ?? {}).flatMap((change) => "edit" in change ? change.edit.edits : []);
+  if (edits.some((edit) => "volume" in edit)) {
+    return Effect.fail(notProposed("A proposal can't move a Service onto another volume. A person has to do that themselves."));
+  }
+  return edits.some((edit) => "sealed_identity" in edit)
     ? Effect.fail(notProposed("A proposal can't change whose secrets a Service opens. Ask a person to set the secret under the Service's Variables in the dashboard."))
     : Effect.succeed(patch);
 };

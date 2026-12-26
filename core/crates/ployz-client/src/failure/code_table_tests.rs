@@ -1014,6 +1014,31 @@ fn staging_and_patch_rows() -> Vec<Row> {
         row("patch/no-cluster", PatchDeployError::NoCluster),
         row("patch/unsettled", PatchDeployError::Unsettled),
         row(
+            "patch/auto-deploys",
+            PatchDeployError::AutoDeploys {
+                service: ServiceName::parse("web").unwrap(),
+            },
+        ),
+        row(
+            "patch/volume-elsewhere",
+            PatchDeployError::VolumeElsewhere {
+                service: ServiceName::parse("web").unwrap(),
+            },
+        ),
+        row(
+            "patch/fill",
+            PatchDeployError::Fill {
+                volume: ployz_core::DockerVolumeName::parse("shop--production_data").unwrap(),
+                source: Box::new(rpc(RpcErrorCode::Unavailable)),
+            },
+        ),
+        row(
+            "patch/changed",
+            PatchDeployError::Changed {
+                service: ServiceName::parse("web").unwrap(),
+            },
+        ),
+        row(
             "patch/read",
             PatchDeployError::Read(rpc(RpcErrorCode::Unavailable)),
         ),

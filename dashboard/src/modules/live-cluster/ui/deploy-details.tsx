@@ -17,6 +17,7 @@ import { SignedLines, Warning } from "./signed-lines";
 
 const isVarField = Schema.is(Schema.Struct({ var: Schema.Struct({ key: Schema.String }) }));
 const isConfigField = Schema.is(Schema.Struct({ config: Schema.Struct({ name: Schema.String }) }));
+const isVolumeField = Schema.is(Schema.Struct({ volume: Schema.Struct({ target: Schema.String }) }));
 
 /** Why a staged change can't deploy, as `ployz diff` words it. */
 function conflictWords(conflict: PatchConflict, unanswered: string): string {
@@ -24,7 +25,8 @@ function conflictWords(conflict: PatchConflict, unanswered: string): string {
     case "moved": {
       const { field } = conflict.kind;
       const named = isVarField(field) ? `variable ${field.var.key}`
-        : isConfigField(field) ? `config file ${field.config.name}` : field.replaceAll("_", " ");
+        : isConfigField(field) ? `config file ${field.config.name}`
+        : isVolumeField(field) ? `volume at ${field.volume.target}` : field.replaceAll("_", " ");
       return `Its ${named} changed on the servers since this was staged.`;
     }
     case "mixed": return `Its copies run ${conflict.kind.versions} different specs.`;
