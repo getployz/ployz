@@ -124,7 +124,32 @@ fn a_backup_of_another_volume_is_refused_and_the_right_one_keeps_its_size_limit(
 }
 
 #[test]
-fn a_restore_of_a_long_name_is_kept_until_its_volume_is_known_in_use() {
+fn the_same_restore_again_finishes_what_the_servers_show_unfinished() {
+    use Stand::{Back, Down, Switched, Unreached, Unsettled};
+    for (stands, unwritten, written, unread) in [
+        (&[Switched][..], Next::Done, Next::Done, Next::Done),
+        (&[Back], Next::CarryOn, Next::Fresh, Next::CantTell),
+        (&[Unreached], Next::CarryOn, Next::CarryOn, Next::CantTell),
+        (&[Unsettled], Next::CarryOn, Next::CarryOn, Next::CantTell),
+        (&[Down], Next::CarryOn, Next::CarryOn, Next::CantTell),
+        (&[Switched, Switched], Next::Done, Next::Done, Next::Done),
+        (&[Back, Back], Next::CarryOn, Next::Fresh, Next::CantTell),
+        (
+            &[Switched, Back],
+            Next::CarryOn,
+            Next::CarryOn,
+            Next::CantTell,
+        ),
+        (&[Down, Back], Next::CarryOn, Next::CarryOn, Next::CantTell),
+    ] {
+        assert_eq!(next(stands, Wrote::No), unwritten, "{stands:?}");
+        assert_eq!(next(stands, Wrote::Maybe), written, "{stands:?}");
+        assert_eq!(next(stands, Wrote::Unread), unread, "{stands:?}");
+    }
+}
+
+#[test]
+fn a_restore_of_a_long_name_is_found_again_in_either_case() {
     let home = tempfile::tempdir().unwrap();
     let config = home.path().join("config.toml");
     let cluster = ployz_core::SealingPublicKey::from_bytes([1; 32]);
@@ -134,14 +159,6 @@ fn a_restore_of_a_long_name_is_kept_until_its_volume_is_known_in_use() {
     let kept = |from: &str| Kept::new(&config, &cluster, &source, from);
     kept(&digest).write(&begun()).unwrap();
     assert!(kept(&digest.to_uppercase()).read().is_some());
-
-    finished(&config, &birth("data-20261225-223507", 8));
-    assert!(kept(&digest).read().is_some(), "another Volume is in use");
-    finished(&config, &begun().copy.birth);
-    assert!(
-        kept(&digest).read().is_none(),
-        "the next copy is a fresh one"
-    );
 }
 
 #[test]
@@ -165,7 +182,7 @@ fn a_restored_volumes_name_fits_and_takes_the_time_of_the_newest_restore() {
 /// A copy stopped partway is in its Server's storage, and no listing has it until a Service
 /// ran on it.
 #[test]
-fn an_abandoned_copy_keeps_its_name_and_only_one_that_never_ran_is_gone_on_with() {
+fn an_abandoned_copy_keeps_its_name_and_tells_whether_a_service_ran_on_it() {
     let docker = DockerVolumeName::parse("shop--production_data-20261225-223507").unwrap();
     let on = |machine: char, value: serde_json::Value| json!({ "machine_id": self::machine(machine), "value": value });
     let listing = |volumes: serde_json::Value| -> PartialResult<VolumeInventory, RpcError> {
@@ -192,14 +209,11 @@ fn an_abandoned_copy_keeps_its_name_and_only_one_that_never_ran_is_gone_on_with(
         &DockerVolumeName::parse("shop--production_data").unwrap()
     ));
 
-    assert!(!may_have_run(&unlisted, machine('1'), &docker));
-    assert!(
-        may_have_run(&unlisted, machine('2'), &docker),
-        "a Server that doesn't answer may have run it"
-    );
+    assert_eq!(wrote(&unlisted, machine('1'), &docker), Wrote::No);
+    assert_eq!(wrote(&unlisted, machine('2'), &docker), Wrote::Unread);
     let listed = listing(json!([{
         "id": { "machine_id": machine('1'), "name": docker },
         "storage": { "kind": "plain", "driver": "ployz" },
     }]));
-    assert!(may_have_run(&listed, machine('1'), &docker));
+    assert_eq!(wrote(&listed, machine('1'), &docker), Wrote::Maybe);
 }

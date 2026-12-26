@@ -1,14 +1,15 @@
 //! `volume restore`: a new Volume made from a snapshot or a backup, and the Services that ran
 //! on the old one switched onto it. A person confirms it at a terminal, and one signature by
-//! this computer's key covers both. The signature is kept until the switch is done, so the
-//! same command after a crash goes on with the copy it began.
+//! this computer's key covers both. The signature is kept, and the same command run again
+//! decides from what the Servers show then whether to go on with the copy it names.
 
 use std::path::{Path, PathBuf};
 
 use clap::{ArgMatches, Command};
 use ployz_client::atomic_file::{OWNER_ONLY, replace};
+use ployz_client::coded::Coded;
 use ployz_client::config_dir::ConfigDir;
-use ployz_client::patch::{Deployed, PatchDeployError};
+use ployz_client::patch::{Deployed, PatchDeployError, Stand};
 use ployz_core::authority::copy::BackupSource;
 use ployz_core::authority::fill_mount::{FillMount, FillMountTerms};
 use ployz_core::authority::validity::MAX_LIFETIME_MILLIS;
@@ -16,7 +17,7 @@ use ployz_core::authority::{
     CopyStep, CopyTerms, ServiceVersion, Signed, Signer, SignerKey, Timestamp,
 };
 use ployz_core::mirror::ListSnapshotsRequest;
-use ployz_core::patch::Patch;
+use ployz_core::patch::{MountedVolume, Patch};
 use ployz_core::{
     BirthNonce, BucketBackups, DockerVolumeName, Hint, MachineId, MachineTarget, Namespace,
     OperationId, PartialResult, ProvisionedVolumeMaximumBytes, RpcError, RpcErrorCode,
@@ -86,43 +87,65 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
         let cluster =
             (cluster.and_then(ployz_core::Sealing::held_key)).ok_or(PatchDeployError::NoCluster)?;
         let kept = Kept::new(&authoring.config, &cluster, &source, &from);
-        let begun = kept.read();
+        let mut begun = kept.read();
         let mut services = match &service {
-            Some(typed) => vec![Switching::typed(&authoring, typed)?],
-            None => on(&authoring, volume.as_str())?,
+            Some(typed) => vec![Switching::typed(&authoring, typed)?.began(&authoring)?],
+            None => on(&authoring, |mounted| {
+                mounted.name.as_str() == volume.as_str()
+                    || (begun.as_ref()).is_some_and(|begun| begun.copy.birth == mounted.birth)
+            })?,
         };
-        if let Some(begun) = &begun {
-            let into = begun.copy.birth.name.as_str();
-            let mut switched = match &service {
-                Some(_) => services.clone(),
-                None => on(&authoring, into)?,
-            };
-            switched.retain(|switching| switching.on.volume.birth == begun.copy.birth);
-            services.retain(|left| !switched.iter().any(|switching| switching.id == left.id));
-            for switching in &switched {
-                match switching.cut_short(&authoring)? {
-                    Some(at) if at.on.volume.name == switching.on.volume.name => {
-                        return Err(switching.not_in_service(root, &namespace));
-                    }
-                    at => services.extend(at),
-                }
-            }
-            if services.is_empty() && !switched.is_empty() {
-                kept.forget();
-                return Ok(out.done(
-                    &json!({ "volume": volume, "from": from, "into": into }),
-                    format!("Already switched {} to {into}.", names(&switched)),
-                )?);
-            }
-        }
-        let Some(first) = services.first() else {
+        if services.is_empty() {
             return Err(nobody_on(&authoring, &volume));
-        };
-        let old = &first.on.volume.name;
+        }
         let (listed, stored) = tokio::join!(
             (authoring.client).list_volumes(&authoring.live.machines),
             (authoring.client).inspect_storage(&authoring.live.machines),
         );
+        let mut keeps = None;
+        if let Some(copy) = begun.as_ref().map(|begun| begun.copy.clone()) {
+            let into = &copy.birth.name;
+            let live = &authoring.live;
+            let stand = |switching: &Switching| live.stand(&namespace, switching.id, &copy.birth);
+            let stands: Vec<_> = services.iter().map(stand).collect();
+            let wrote = match live.answered(copy.machine) {
+                true => wrote(&listed, copy.machine, &copy.into),
+                false => Wrote::Unread,
+            };
+            match next(&stands, wrote) {
+                Next::Done => {
+                    return Ok(out.done(
+                        &json!({ "volume": volume, "from": from, "into": into }),
+                        format!("Already switched {} to {into}.", names(&services)),
+                    )?);
+                }
+                Next::CantTell => {
+                    let server = server(&authoring, copy.machine);
+                    return Err(Error::unavailable(format!(
+                        "{server} isn't answering, so the last restore can't be checked. Nothing changed."
+                    ))
+                    .hint(Rerun::again(root)));
+                }
+                Next::Fresh => begun = None,
+                Next::CarryOn => {
+                    services.retain(|switching| stand(switching) != Stand::Switched);
+                    keeps = (wrote == Wrote::Maybe).then(|| into.clone());
+                }
+            }
+            for switching in &mut services {
+                if switching.on.volume.birth != copy.birth {
+                    continue;
+                }
+                if stand(switching) == Stand::Down {
+                    return Err(switching.not_in_service(root, &namespace));
+                }
+                // On the copy already, so only the name it came from is left to say.
+                switching.on.volume.name = switch::logical(&volume);
+            }
+        }
+        let Some(old) = services.first().map(|first| &first.on.volume.name) else {
+            return Err(nobody_on(&authoring, &volume));
+        };
         let point = point(
             &mut authoring,
             &listed,
@@ -146,7 +169,7 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
             point: point.guid,
             taken_at: point.taken_at,
             into: namespace.volume_name(&into),
-            birth,
+            birth: birth.clone(),
             backup: point.backup,
             origin: point.origin,
             operation: OperationId::random(),
@@ -156,14 +179,14 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
         let (terms, _) = ployz_client::patch::fill_terms(&mut authoring.client, &patch, terms)
             .await
             .map_err(|error| switch::refused(root, error))?;
-        let server = (authoring.live.machines.iter())
-            .find(|machine| machine.machine.id == point.machine)
-            .map_or_else(
-                || point.machine.to_string(),
-                |found| found.machine.name.to_string(),
-            );
+        let server = server(&authoring, point.machine);
         for line in says(&names(&services), &volume, old, point.taken_at, &server) {
             ui::note(line);
+        }
+        if let Some(into) = keeps {
+            ui::note(format!(
+                "This carries on with {into} from the last restore, and keeps anything written to it."
+            ));
         }
         if point.unproven {
             ui::note(format!(
@@ -179,16 +202,15 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
         )?;
         let signer = switch::signer(&authoring)?;
         ui::note(format!("Copying {volume} into {into}."));
-        for switching in &services {
-            finished(&authoring.config, &switching.on.volume.birth);
-        }
         let signing = (&signer, begun);
         let cancellation = cancellation_on_ctrl_c();
         let with = (&kept, &cancellation);
         let deployed =
             fill_and_switch(root, &mut authoring, (&patch, terms), signing, with).await?;
         let stopped = cancellation.is_cancelled();
-        let short = switch::unfinished(root, deployed.as_ref(), &services, &into, stopped);
+        let onto = (&services[..], &birth, point.machine);
+        let short =
+            switch::unfinished(root, &mut authoring, deployed.as_ref(), onto, stopped).await;
         let undo = (services.iter())
             .map(|switching| switching.undo(root))
             .collect::<Result<Vec<_>, _>>()?;
@@ -202,18 +224,8 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
             "outcome": deployed.as_ref().map(|deployed| &deployed.outcome),
         });
         if let Some(error) = short {
-            let went_back = |deployed: &Deployed| !switch::back(deployed, &services).is_empty();
-            if deployed.as_ref().is_some_and(went_back) {
-                let listed = (authoring.client)
-                    .list_volumes(&authoring.live.machines)
-                    .await;
-                if may_have_run(&listed, point.machine, &namespace.volume_name(&into)) {
-                    kept.forget();
-                }
-            }
             return Err(out.failed_after(answer, error));
         }
-        kept.forget();
         let done = out.done(
             &answer,
             format!(
@@ -228,25 +240,64 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
     })
 }
 
-/// Each Service that mounts `volume`: they all move, since what one of them wrote to the old
-/// copy the others would no longer see.
-fn on(authoring: &Authoring, volume: &str) -> Result<Vec<Switching>, Error> {
+/// What the same restore run again does with the copy the last run began.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Next {
+    /// Every Service is in service on it.
+    Done,
+    /// Go on with it, keeping what was written to it.
+    CarryOn,
+    /// Make another beside it: every Service is back on its old Volume, and one may have
+    /// written to it.
+    Fresh,
+    CantTell,
+}
+
+/// Whether a Service may have written to a copy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Wrote {
+    No,
+    Maybe,
+    /// Its Server didn't answer.
+    Unread,
+}
+
+fn next(stands: &[Stand], wrote: Wrote) -> Next {
+    let every = |stand| stands.iter().all(|at| *at == stand);
+    match wrote {
+        _ if every(Stand::Switched) => Next::Done,
+        Wrote::Unread => Next::CantTell,
+        Wrote::Maybe if every(Stand::Back) => Next::Fresh,
+        Wrote::Maybe | Wrote::No => Next::CarryOn,
+    }
+}
+
+/// Each Service that mounts a Volume `is` accepts, as before a switch cut short: they all
+/// move, since what one of them wrote to the old copy the others would no longer see.
+fn on(authoring: &Authoring, is: impl Fn(&MountedVolume) -> bool) -> Result<Vec<Switching>, Error> {
     let base = authoring.base();
     let mut switching = Vec::new();
     for (id, service, specs) in base.services() {
-        let Some(spec) = specs.first() else {
+        let held = (authoring.live).handed_off(&authoring.namespace, id);
+        let Some(spec) = held.or(specs.first()) else {
             continue;
         };
         let spec = spec.to_requested();
         let at = switch::mounted(&spec)
             .into_iter()
-            .find(|mounted| mounted.volume.name.as_str() == volume)
+            .find(|mounted| is(&mounted.volume))
             .and_then(|mounted| mounted.at.into_iter().next());
         if let Some(at) = at {
             switching.push(Switching::at((id, service), &spec, Some(&at))?);
         }
     }
     Ok(switching)
+}
+
+fn server(authoring: &Authoring, id: MachineId) -> String {
+    (authoring.live.machines.iter())
+        .find(|machine| machine.machine.id == id)
+        .map_or_else(|| id.to_string(), |found| found.machine.name.to_string())
 }
 
 fn nobody_on(authoring: &Authoring, volume: &VolumeName) -> Error {
@@ -439,20 +490,23 @@ fn taken(
 
 /// Whether a Service may have written to the copy `docker` on `machine`. A Server lists a
 /// copy a restore made once a Container is made on it, and not before.
-fn may_have_run(
+fn wrote(
     listed: &PartialResult<VolumeInventory, RpcError>,
     machine: MachineId,
     docker: &DockerVolumeName,
-) -> bool {
-    (listed.successes.iter())
-        .find(|listing| listing.machine_id == machine)
-        .is_none_or(|listing| {
-            let failed = listing.value.failures.iter().map(|failure| &failure.id);
-            (listing.value.volumes.iter())
-                .map(|volume| &volume.id)
-                .chain(failed)
-                .any(|id| id.name == *docker)
-        })
+) -> Wrote {
+    let Some(listing) = (listed.successes.iter()).find(|listing| listing.machine_id == machine)
+    else {
+        return Wrote::Unread;
+    };
+    let failed = listing.value.failures.iter().map(|failure| &failure.id);
+    let mut ids = (listing.value.volumes.iter())
+        .map(|volume| &volume.id)
+        .chain(failed);
+    match ids.any(|id| id.name == *docker) {
+        true => Wrote::Maybe,
+        false => Wrote::No,
+    }
 }
 
 /// The new Volume's name: the old one, cut to fit and without the time an earlier restore gave
@@ -602,8 +656,9 @@ async fn fill_and_switch(
         if refused {
             kept.forget();
         }
+        let unanswered = error.code() == RpcErrorCode::Unavailable;
         let error = switch::refused(root, error);
-        return Err(match changed {
+        return Err(match changed || unanswered {
             true => error.hint(Rerun::again(root)),
             false => error,
         });
@@ -616,8 +671,8 @@ fn sign(terms: &FillMountTerms, signer: &Signer) -> Result<FillMount, Error> {
     draft.signed(&bundle).map_err(Error::command)
 }
 
-/// What a restore signed, on this computer until its switch is done. It holds no secret: a
-/// Server takes the copy once, and each version names the whole spec it starts.
+/// What a restore signed, on this computer until the same one makes another copy. It holds no
+/// secret: a Server takes the copy once, and each version names the whole spec it starts.
 struct Kept(PathBuf);
 
 #[derive(Serialize, Deserialize)]
@@ -670,20 +725,6 @@ impl Kept {
 
     fn forget(&self) {
         let _ = std::fs::remove_file(&self.0);
-    }
-}
-
-/// Forget what a restore into the Volume born as `birth` kept, once a Service is known to have
-/// switched to it: the same restore again makes a fresh copy, never one written to since.
-pub(super) fn finished(config: &Path, birth: &VolumeBirth) {
-    let listed = |path: PathBuf| std::fs::read_dir(path).into_iter().flatten().flatten();
-    for cluster in listed(ConfigDir::new(config).pending_steps()) {
-        for file in listed(cluster.path()) {
-            let kept = Kept(file.path());
-            if kept.read().is_some_and(|begun| begun.copy.birth == *birth) {
-                kept.forget();
-            }
-        }
     }
 }
 

@@ -9,10 +9,10 @@ use ts_rs::TS;
 use super::{Edit, Field, Patch, ServiceChange};
 use crate::authority::deploy::{content_addressed, pins_tag};
 use crate::{
-    ContainerKind, ContainerObservation, DeployIntent, DockerVolumeName, IngressHost, MachineId,
-    Namespace, PlanOptions, PruneScope, RequestedServiceSpec, ResolvedServiceSpec, RuntimeView,
-    ServiceAttempt, ServiceId, ServiceMode, ServiceName, ServiceRemovals, ServiceVolumeGraph,
-    ServiceVolumeReference, SpecChange, compare_specs, explicit_ingress_hosts,
+    ContainerKind, ContainerObservation, CopyRotation, DeployIntent, DockerVolumeName, IngressHost,
+    MachineId, Namespace, PlanOptions, PruneScope, RequestedServiceSpec, ResolvedServiceSpec,
+    RuntimeView, ServiceAttempt, ServiceId, ServiceMode, ServiceName, ServiceRemovals,
+    ServiceVolumeGraph, ServiceVolumeReference, SpecChange, compare_specs, explicit_ingress_hosts,
 };
 
 /// What the Servers that answered run in one Namespace: each Service's distinct specs.
@@ -113,6 +113,20 @@ struct Running {
     up: bool,
     /// Whether any copy is stopped, still starting or failing.
     unwell: bool,
+}
+
+/// The Services a Deploy cut short left with their old copy stopped and its replacement not
+/// in service. No person stopped them, and the next Deploy puts the old copy back.
+fn partway(copies: &[&ContainerObservation]) -> BTreeSet<ServiceId> {
+    let routed: BTreeSet<_> = (copies.iter())
+        .filter(|copy| *copy.rotation() == CopyRotation::In)
+        .map(|copy| copy.container_id)
+        .collect();
+    (copies.iter())
+        .filter(|copy| copy.handed_off.is_some())
+        .filter(|copy| !(copy.replaced_by).is_some_and(|new| routed.contains(&new)))
+        .map(|copy| copy.resolved_spec.service_id)
+        .collect()
 }
 
 impl Installed {
@@ -249,12 +263,16 @@ impl Base {
         mut self,
         copies: impl IntoIterator<Item = &'a ContainerObservation>,
     ) -> Self {
+        let copies: Vec<_> = copies.into_iter().collect();
+        let partway = partway(&copies);
         for copy in copies {
-            if let Some(installed) = self.services.get_mut(&copy.resolved_spec.service_id) {
+            let service = copy.resolved_spec.service_id;
+            if let Some(installed) = self.services.get_mut(&service) {
                 let running = installed.running.get_or_insert_default();
+                let partway = partway.contains(&service);
                 running.serving += usize::from(copy.serves());
-                running.up |= !copy.runtime.at_rest();
-                running.unwell |= !copy.runtime.may_serve();
+                running.up |= partway || !copy.runtime.at_rest();
+                running.unwell |= !partway && !copy.runtime.may_serve();
             }
         }
         self

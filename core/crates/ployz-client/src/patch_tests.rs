@@ -1399,42 +1399,72 @@ fn copies_on(copies: &[(&str, CopyRotation, bool)]) -> super::Observed {
 /// reaches that copy and the next Deploy brings the old one back.
 #[test]
 fn a_switch_is_finished_only_once_its_new_copy_is_in_service() {
+    use super::Stand;
     let namespace = Namespace::parse("shop--production").unwrap();
     let held = CopyRotation::Held(DeploymentLogId::parse("cut-short").unwrap());
     let old = ("data", held, true);
     let new = |rotation| ("data-2", rotation, false);
-    for (why, copies, still_on, serves) in [
+    let name = |spec: &ployz_core::ResolvedServiceSpec| {
+        let source = &spec.volume_graph().mounted_volumes().next().unwrap().source;
+        source.declared_name().map(ToString::to_string)
+    };
+    let onto = mounted("data-2", false).birth;
+    for (why, copies, still_on, stand, put_back) in [
         (
             "cut before the new copy",
             vec![old.clone()],
             Some("data"),
-            false,
+            Stand::Down,
+            true,
         ),
         (
             "cut before the new copy is in service",
             vec![old.clone(), new(CopyRotation::Pending)],
             Some("data"),
-            false,
+            Stand::Unreached,
+            true,
         ),
         (
             "cut before the old copy is removed",
             vec![old, new(CopyRotation::In)],
             None,
+            Stand::Switched,
+            false,
+        ),
+        (
+            "finished",
+            vec![new(CopyRotation::In)],
+            None,
+            Stand::Switched,
             true,
         ),
-        ("finished", vec![new(CopyRotation::In)], None, true),
+        (
+            "put back",
+            vec![("data", CopyRotation::In, false)],
+            None,
+            Stand::Back,
+            true,
+        ),
+        (
+            "put back, and not reached yet",
+            vec![("data", CopyRotation::Pending, false)],
+            None,
+            Stand::Unsettled,
+            true,
+        ),
     ] {
         let live = copies_on(&copies);
-        let on = (live.handed_off(&namespace, service_id('a')))
-            .and_then(|spec| {
-                spec.volume_graph()
-                    .mounted_volumes()
-                    .next()?
-                    .source
-                    .declared_name()
-            })
-            .map(ToString::to_string);
+        let on = (live.handed_off(&namespace, service_id('a'))).and_then(name);
         assert_eq!(on.as_deref(), still_on, "{why}");
-        assert_eq!(live.serves(&namespace, service_id('a')), serves, "{why}");
+        assert_eq!(
+            live.stand(&namespace, service_id('a'), &onto),
+            stand,
+            "{why}"
+        );
+        assert_eq!(
+            live.base(&namespace).placeable().count() == 1,
+            put_back,
+            "{why}"
+        );
     }
 }

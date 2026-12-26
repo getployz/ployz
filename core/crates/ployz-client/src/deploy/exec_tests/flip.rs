@@ -3552,6 +3552,19 @@ async fn a_deploy_that_undoes_a_volume_switch_names_the_volume_with_the_later_wr
         })
         .unwrap();
     }
+    // Another Project's Service of the same name was cut short too, on other Volumes.
+    let elsewhere = snapshot.containers.clone().into_iter().map(|mut copy| {
+        copy.try_update(|parts| {
+            let spec = serde_json::to_string(&parts.resolved_spec).unwrap();
+            let spec = spec.replace("data", "files");
+            parts.resolved_spec = serde_json::from_str(&spec).unwrap();
+            parts.namespace = Namespace::parse("other").unwrap();
+        })
+        .unwrap();
+        copy
+    });
+    let elsewhere: Vec<_> = elsewhere.collect();
+    snapshot.containers.extend(elsewhere);
     let plan = crate::deploy::plan_deploy(&new_image_intent(), &snapshot).unwrap();
 
     let outcome = super::super::execute_operation_sequence(

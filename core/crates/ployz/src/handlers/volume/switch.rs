@@ -2,15 +2,18 @@
 //! Volume's data touched, and the parts of a switch `volume restore` shares.
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use clap::{Arg, ArgMatches, Command};
-use ployz_client::patch::{Beside, Deployed, FirstCopies, PatchDeployError};
+use ployz_client::patch::{
+    Beside, Deployed, FirstCopies, Observed, PatchDeployError, Stand, read_live_within,
+};
 use ployz_core::patch::{Edit, MountedVolume, Patch};
 use ployz_core::{
     ContainerPath, CopyRole, DeployEvent, DeployOutcome, DockerVolumeName,
     DockerVolumeStorageObservation, ExecutionError, FailedOperation, Hint, MachineId, Namespace,
     OperationStatus, PartialResult, ProvisionedVolumeMaximumBytes, RequestedServiceSpec, RpcError,
-    RpcErrorCode, ServiceId, ServiceName, ServiceResult, VolumeBirth, VolumeInventory, VolumeName,
+    RpcErrorCode, ServiceId, ServiceName, VolumeBirth, VolumeInventory, VolumeName,
 };
 use serde_json::json;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -19,7 +22,6 @@ use super::super::authoring::{Authoring, Named};
 use super::super::deploy::run;
 use super::super::{joined, place, review};
 use super::located::named;
-use super::restore;
 use crate::cli::{Rerun, base, positional, value};
 use crate::handlers::{Error, cancellation_on_ctrl_c, leaf_matches, runtime};
 use crate::ui::{self, Answer, Done};
@@ -116,16 +118,16 @@ impl Switching {
         }
     }
 
-    /// This Service where a switch cut short began: on the Volume of the old copy still held
-    /// for it, or as it is when no copy of it is in service. `None` once its switch is
-    /// finished.
-    pub(super) fn cut_short(&self, authoring: &Authoring) -> Result<Option<Self>, Error> {
-        let (live, namespace) = (&authoring.live, &authoring.namespace);
-        if let Some(old) = live.handed_off(namespace, self.id) {
-            let (service, path) = ((self.id, &self.service), self.on.at.first());
-            return Self::at(service, &old.to_requested(), path).map(Some);
+    /// This Service on the Volume of the old copy a switch cut short still holds for it, which
+    /// the next Deploy puts back first, or as it is.
+    pub(super) fn began(self, authoring: &Authoring) -> Result<Self, Error> {
+        match (authoring.live).handed_off(&authoring.namespace, self.id) {
+            Some(old) => {
+                let (service, path) = ((self.id, &self.service), self.on.at.first());
+                Self::at(service, &old.to_requested(), path)
+            }
+            None => Ok(self),
         }
-        Ok((!live.serves(namespace, self.id)).then(|| self.clone()))
     }
 
     /// The refusal of a switch to the Volume it is on already, though no copy is in service.
@@ -263,22 +265,18 @@ pub(in crate::handlers) fn mount(root: &ArgMatches, out: Answer) -> Result<Done,
         let mut authoring = Authoring::open(root).await?;
         let typed = service;
         let mut switching = Switching::typed(&authoring, &typed)?;
-        let leaving = switching.on.volume.birth.clone();
         if switching.on.volume.name.as_str() == volume.as_str() {
-            match switching.cut_short(&authoring)? {
-                None => {
-                    restore::finished(&authoring.config, &leaving);
-                    let service = &switching.service;
-                    return Ok(out.done(
-                        &json!({ "service": service, "volume": volume, "switched": false }),
-                        format!("{service} already runs on {volume}."),
-                    )?);
-                }
-                Some(began) if began.on.volume.name == switching.on.volume.name => {
-                    return Err(switching.not_in_service(root, &authoring.namespace));
-                }
-                Some(began) => switching = began,
+            switching = switching.began(&authoring)?;
+        }
+        if switching.on.volume.name.as_str() == volume.as_str() {
+            if !(authoring.live).serves(&authoring.namespace, switching.id) {
+                return Err(switching.not_in_service(root, &authoring.namespace));
             }
+            let service = &switching.service;
+            return Ok(out.done(
+                &json!({ "service": service, "volume": volume, "switched": false }),
+                format!("{service} already runs on {volume}."),
+            )?);
         }
         let (service, old) = (switching.service.clone(), switching.on.volume.name.clone());
         let name = logical(&volume);
@@ -323,9 +321,6 @@ pub(in crate::handlers) fn mount(root: &ArgMatches, out: Answer) -> Result<Done,
             )?;
         }
         let signer = signer(&authoring)?;
-        if leaving != *birth {
-            restore::finished(&authoring.config, &leaving);
-        }
         let cancellation = cancellation_on_ctrl_c();
         let first = FirstCopies::new();
         let mut again = false;
@@ -355,11 +350,12 @@ pub(in crate::handlers) fn mount(root: &ArgMatches, out: Answer) -> Result<Done,
         };
         let short = unfinished(
             root,
+            &mut authoring,
             deployed.as_ref(),
-            std::slice::from_ref(&switching),
-            &name,
+            (std::slice::from_ref(&switching), birth, held.on),
             cancellation.is_cancelled(),
-        );
+        )
+        .await;
         let undo = switching.undo(root)?;
         let answer = json!({
             "service": service,
@@ -371,7 +367,6 @@ pub(in crate::handlers) fn mount(root: &ArgMatches, out: Answer) -> Result<Done,
         if let Some(error) = short {
             return Err(out.failed_after(answer, error));
         }
-        restore::finished(&authoring.config, birth);
         let done = out.done(&answer, format!("Switched {service} to {volume}."))?;
         ui::hint(&Hint::Undo(undo));
         Ok(done)
@@ -432,49 +427,75 @@ pub(super) fn refused(root: &ArgMatches, error: PatchDeployError) -> Error {
     }
 }
 
-/// Why `services` didn't all move onto `to`, or `None` when they did. `stopped` is a person's
-/// Ctrl-C.
-pub(super) fn unfinished(
+/// How long the last read of a switch that didn't finish takes at most.
+const LAST_READ: Duration = Duration::from_secs(15);
+
+/// Why `services` didn't all move onto the Volume born as `onto` on `machine`, or `None` when
+/// they did. `stopped` is a person's Ctrl-C. A run that was cut off can't know what it left,
+/// so the Servers say it.
+pub(super) async fn unfinished(
     root: &ArgMatches,
+    authoring: &mut Authoring,
     deployed: Option<&Deployed>,
-    services: &[Switching],
-    to: &DockerVolumeName,
+    (services, onto, machine): (&[Switching], &VolumeBirth, MachineId),
     stopped: bool,
 ) -> Option<Error> {
-    let deployed = deployed.filter(|deployed| !run::finished_everywhere(deployed))?;
-    let back = back(deployed, services);
-    let error = Error::coded(RpcErrorCode::Internal, stopped_short(&back, to, stopped));
-    Some(match back.is_empty() || stopped {
-        true => error.hint(Rerun::again(root)).outcome(),
-        false => error.outcome(),
-    })
+    deployed.filter(|deployed| !run::finished_everywhere(deployed))?;
+    let reading = read_live_within(&mut authoring.client, LAST_READ / 3);
+    let live = tokio::time::timeout(LAST_READ, reading).await;
+    let left = (live.ok().and_then(Result::ok))
+        .and_then(|live| left(&live, &authoring.namespace, services, onto, machine));
+    let said = stopped_short(left, services, &onto.name, stopped);
+    let error = Error::coded(RpcErrorCode::Internal, said);
+    Some(error.hint(Rerun::again(root)).outcome())
 }
 
-/// Those of `services` whose old copy runs again because the new one didn't start.
-pub(super) fn back<'a>(deployed: &Deployed, services: &'a [Switching]) -> Vec<&'a Switching> {
-    (services.iter())
-        .filter(|switching| went_back(&deployed.outcome, &switching.service))
-        .collect()
+/// Where a switch left all of `services`, or `None` when they differ or a Server that could
+/// tell didn't answer.
+fn left(
+    live: &Observed,
+    namespace: &Namespace,
+    services: &[Switching],
+    onto: &VolumeBirth,
+    machine: MachineId,
+) -> Option<Stand> {
+    let mut stands = (services.iter()).map(|switching| live.stand(namespace, switching.id, onto));
+    let first = stands.next().filter(|_| live.answered(machine))?;
+    let told = first != Stand::Down || live.complete();
+    (told && stands.all(|stand| stand == first)).then_some(first)
 }
 
-fn went_back<E>(outcome: &DeployOutcome<E>, service: &ServiceName) -> bool {
-    (outcome.services().iter())
-        .any(|ended| ended.service == *service && ended.result == ServiceResult::Old)
-}
-
-/// What a person must know of a switch that didn't finish: a new copy that ran before it was
-/// found unhealthy may have written, and that isn't on the Volume the old one is back on.
-fn stopped_short(back: &[&Switching], to: &DockerVolumeName, stopped: bool) -> String {
-    let Some(first) = back.first() else {
-        return format!("The switch to {to} didn't finish.");
+/// What a person must know of a switch that didn't finish: a new copy that ran may have
+/// written, and that isn't on the Volume the old one is back on.
+fn stopped_short(left: Option<Stand>, services: &[Switching], to: &str, stopped: bool) -> String {
+    let names: Vec<_> = services
+        .iter()
+        .map(|switching| &switching.service)
+        .collect();
+    let names = joined(&names);
+    let short = format!("The switch to {to} didn't finish");
+    let said = match (left, services.first()) {
+        (Some(Stand::Switched), _) => {
+            format!("{names} switched to {to}, but not every step finished.")
+        }
+        (Some(Stand::Unreached), _) => {
+            format!("{names} started on {to}, but can't be reached yet.")
+        }
+        (Some(Stand::Back), Some(first)) => {
+            let back = format!("{names} went back to {}", first.on.volume.name);
+            let back = match stopped {
+                true => back,
+                false => format!("{short}, and {back}"),
+            };
+            format!("{back}. Anything written to {to} stays there.")
+        }
+        (Some(Stand::Down), _) => format!("{short}, and no copy of {names} runs now."),
+        (Some(Stand::Back | Stand::Unsettled) | None, _) => format!("{short}."),
     };
-    let names: Vec<_> = back.iter().map(|switching| &switching.service).collect();
-    let (names, on) = (joined(&names), &first.on.volume.name);
-    let ended = match stopped {
-        true => format!("Stopped. {names} went back to {on}."),
-        false => format!("{names} didn't start on {to} and went back to {on}."),
-    };
-    format!("{ended} Anything written to {to} stays there.")
+    match stopped {
+        true => format!("Stopped. {said}"),
+        false => said,
+    }
 }
 
 #[cfg(test)]
