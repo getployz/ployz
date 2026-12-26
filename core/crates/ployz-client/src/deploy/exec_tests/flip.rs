@@ -3093,6 +3093,53 @@ async fn an_unconfirmed_stop_first_hold_brings_the_old_copy_back_in() {
     client.assert_done();
 }
 
+/// Nothing reaches the old copy through a Server that is off, so its proxy holds up no
+/// stop. One that may be up, or that answers again, still does.
+#[tokio::test(start_paused = true)]
+async fn only_the_proxy_of_a_server_that_is_off_is_left_out_of_a_stop_first_hold() {
+    for (case, ack, is_off, replaced) in [
+        ("off", Ack::Missing, true, true),
+        ("silent, maybe up", Ack::Missing, false, false),
+        (
+            "back and still routing the old copy",
+            Ack::Never,
+            true,
+            false,
+        ),
+    ] {
+        let (machine, other) = (machine('1'), machine('2'));
+        let (old, new) = (container('a'), container('b'));
+        let plan = vec![global_replacement(&machine, &old, UpdateOrder::StopFirst)];
+        let mut steps = vec![observed(Call::Inspect(machine, old), running())];
+        if replaced {
+            steps.extend([
+                ok(Call::Stop(machine, old)),
+                created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+                observed(Call::Inspect(machine, old), exited(0)),
+                ok(Call::Remove(machine, old)),
+            ]);
+        }
+        let client = Scripted {
+            acks: BTreeMap::from([(other, ack)]),
+            off: is_off.then_some(other).into_iter().collect(),
+            ..Scripted::new(steps)
+        }
+        .with_copy(&machine, &old, CopyRotation::In);
+
+        let (outcome, warnings) =
+            execute_reported(&plan, &[machine, other], &client, &CancellationToken::new()).await;
+
+        assert_eq!(
+            matches!(outcome, DeployOutcome::Success { .. }),
+            replaced,
+            "{case}: {outcome:?}, {warnings:?}"
+        );
+        let kept = (!replaced).then_some(CopyRotation::In);
+        assert_eq!(client.rotation(&old), kept, "{case}");
+        client.assert_done();
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_refused_restore_after_an_interrupted_hold_is_reported() {
     let machine = machine('1');
