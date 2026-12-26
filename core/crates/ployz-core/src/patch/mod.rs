@@ -22,8 +22,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::{
-    ConfigMount, ConfigSpec, ContainerPath, ContainerResources, EnvValue, HealthcheckSpec,
-    Namespace, Placement, PortPublication, PreDeployHook, Region, ReplicaRowSpec,
+    ConfigMount, ConfigSpec, ContainerPath, ContainerResources, DockerVolumeName, EnvValue,
+    HealthcheckSpec, Namespace, Placement, PortPublication, PreDeployHook, Region, ReplicaRowSpec,
     RequestedServiceSpec, RestartPolicy, SealedIdentity, ServiceConfigGraph, ServiceId,
     ServiceMode, ServiceName, UpdateConfig,
 };
@@ -882,8 +882,22 @@ impl Patch {
     /// Whether this moves `service` onto another Volume.
     #[must_use]
     pub fn switches_volume(&self, service: &ServiceId) -> bool {
-        matches!(self.services.get(service), Some(ServiceChange::Edit { edits, .. })
-            if edits.iter().any(|edit| matches!(edit, Edit::Volume { .. })))
+        !self.volumes_switched_to(service).is_empty()
+    }
+
+    /// The Volumes this moves `service` onto, by the names it declares.
+    pub(crate) fn volumes_switched_to(&self, service: &ServiceId) -> Vec<&DockerVolumeName> {
+        let Some(ServiceChange::Edit { edits, .. }) = self.services.get(service) else {
+            return Vec::new();
+        };
+        (edits.iter())
+            .filter_map(|edit| {
+                let Edit::Volume { to, .. } = edit else {
+                    return None;
+                };
+                Some(&to.name)
+            })
+            .collect()
     }
 
     /// Stage `edit` on Service `service`, called `name`. A second edit of a field keeps the

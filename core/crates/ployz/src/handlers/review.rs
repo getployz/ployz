@@ -350,6 +350,9 @@ fn why(conflict: &Conflict) -> String {
         ConflictKind::OneWriter { volume } => format!(
             "its volume {volume} takes one writer, so it runs one replica; set its replicas to 1"
         ),
+        ConflictKind::InUse { volume, by } => {
+            format!("{by} uses volume {volume}, and only one service can")
+        }
         ConflictKind::InvalidConfigs { why } => {
             format!("its config files and mounts don't agree: {why}")
         }

@@ -98,6 +98,27 @@ with your bucket's keys can still delete it later, so keep those keys to yoursel
 
 ## Restore a backup
 
-Restoring a backup into a volume isn't available in this release. Your backups stay in the bucket
-until their **kept until** date, and `ployz backup list` shows each one by its digest, so you can
-restore it once a later release brings restores back.
+Restoring copies the backup into a new volume and switches your service to it. The old volume
+stays as it is, so you can go back.
+
+```sh
+ployz backup list
+ployz volume restore data --from <digest>
+```
+
+It names the service, when the backup was taken and the server, then asks once. Your service keeps
+running while the copy is made and stops briefly for the switch. Anything it wrote after the
+backup stays in the old volume.
+
+A person confirms every restore at a terminal, so an agent or CI can't run one. If it stops
+partway, run the same command again and it carries on with the same copy. The server needs room
+for a second volume with the same storage limit.
+
+To go back, run the command the restore prints, such as:
+
+```sh
+ployz volume mount data --service db
+```
+
+The volume your service left isn't backed up any more. Once you're sure you don't need it, delete
+it with `ployz volume rm data`.

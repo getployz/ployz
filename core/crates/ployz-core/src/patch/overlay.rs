@@ -9,10 +9,10 @@ use ts_rs::TS;
 use super::{Edit, Field, Patch, ServiceChange};
 use crate::authority::deploy::{content_addressed, pins_tag};
 use crate::{
-    ContainerKind, ContainerObservation, DeployIntent, IngressHost, MachineId, Namespace,
-    PlanOptions, PruneScope, RequestedServiceSpec, ResolvedServiceSpec, RuntimeView,
-    ServiceAttempt, ServiceId, ServiceMode, ServiceName, ServiceRemovals, SpecChange,
-    compare_specs, explicit_ingress_hosts,
+    ContainerKind, ContainerObservation, DeployIntent, DockerVolumeName, IngressHost, MachineId,
+    Namespace, PlanOptions, PruneScope, RequestedServiceSpec, ResolvedServiceSpec, RuntimeView,
+    ServiceAttempt, ServiceId, ServiceMode, ServiceName, ServiceRemovals, ServiceVolumeGraph,
+    ServiceVolumeReference, SpecChange, compare_specs, explicit_ingress_hosts,
 };
 
 /// What the Servers that answered run in one Namespace: each Service's distinct specs.
@@ -422,6 +422,9 @@ pub enum ConflictKind {
     /// The Service would run more than one copy on `volume`, which takes one writer, so no
     /// Server would start the second.
     OneWriter { volume: String },
+    /// The Service would move onto `volume`, which Service `by` mounts, running or stopped,
+    /// and they don't both share it.
+    InUse { volume: String, by: ServiceName },
     /// Once every edit landed, the Service's config files and mounts don't agree: a mount
     /// names a file it doesn't have, or two files share a name.
     InvalidConfigs { why: String },
@@ -565,6 +568,7 @@ pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
         }
     }
     overlay.refuse_second_writers(base);
+    overlay.refuse_volumes_in_use(patch, base);
     overlay
         .targets
         .sort_by(|left, right| left.spec.name.cmp(&right.spec.name));
@@ -702,6 +706,56 @@ impl Overlay {
             });
             false
         });
+    }
+
+    /// Refuse each target the Patch moves onto a Volume another Service mounts, as it runs or
+    /// as the Patch lands it, unless both share its writes. Its Server would refuse the new
+    /// copy only once the old one stopped.
+    fn refuse_volumes_in_use(&mut self, patch: &Patch, base: &Base) {
+        let mounts: Vec<Mounts> = (base.services.values())
+            .flat_map(|installed| &installed.specs)
+            .flat_map(|spec| {
+                mounts(
+                    &spec.name,
+                    spec.volume_graph(),
+                    &spec.container.shared_writes,
+                )
+            })
+            .chain((self.targets.iter()).flat_map(|target| {
+                let spec = &target.spec;
+                mounts(
+                    &spec.name,
+                    spec.volume_graph(),
+                    &spec.container.shared_writes,
+                )
+            }))
+            .collect();
+        let refused: Vec<Conflict> = (self.targets.iter())
+            .filter_map(|target| {
+                let service = &target.spec.name;
+                let onto = patch.volumes_switched_to(&target.service_id?);
+                let used = mounts.iter().find(|used| {
+                    used.by != *service
+                        && onto.contains(&&used.volume)
+                        && !(used.shared
+                            && (mounts.iter()).any(|own| {
+                                own.by == *service && own.volume == used.volume && own.shared
+                            }))
+                })?;
+                Some(Conflict {
+                    service: service.clone(),
+                    service_id: target.service_id,
+                    kind: ConflictKind::InUse {
+                        volume: used.volume.to_string(),
+                        by: used.by.clone(),
+                    },
+                })
+            })
+            .collect();
+        self.targets.retain(|target| {
+            !(refused.iter()).any(|conflict| conflict.service == target.spec.name)
+        });
+        self.conflicts.extend(refused);
     }
 
     /// Also target each Service in `placed` as it runs, unless the Patch names it, so the
@@ -857,6 +911,29 @@ fn switched_beside_another<'a>(
         Some(to.name.to_string())
     })?;
     (!alone).then_some(onto)
+}
+
+/// A Volume a Service mounts, by the name it declares.
+struct Mounts {
+    by: ServiceName,
+    volume: DockerVolumeName,
+    shared: bool,
+}
+
+fn mounts(
+    by: &ServiceName,
+    graph: &ServiceVolumeGraph,
+    shared: &BTreeSet<ServiceVolumeReference>,
+) -> Vec<Mounts> {
+    (graph.mounted_volumes())
+        .filter_map(|volume| {
+            Some(Mounts {
+                by: by.clone(),
+                volume: volume.source.declared_name()?.clone(),
+                shared: shared.contains(&volume.reference),
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

@@ -74,7 +74,9 @@ newest first, until they can. Each volume's newest goes only over 95%, when none
 The ones you took go last. Snapshots live on the volume's own server and are lost with it.
 
 Take one before a risky change with `ployz volume snapshot data`, and list them with
-`ployz volume snapshots data`. You can't restore a snapshot in this release.
+`ployz volume snapshots data`. To put your service on one, run
+`ployz volume restore data --from <snapshot>`; it works like
+[restoring a backup](backups.md#restore-a-backup).
 
 ## When your servers show Docker only
 

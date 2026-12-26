@@ -123,7 +123,7 @@ pub struct VolumeSnapshots {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 pub struct ListedSnapshot {
-    /// The part after `@`, as `volume rollback` takes it.
+    /// The part after `@`, as `volume restore --from` takes it.
     pub snapshot: String,
     pub guid: crate::SnapshotGuid,
     pub kind: SnapshotKind,

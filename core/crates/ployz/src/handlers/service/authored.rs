@@ -181,9 +181,13 @@ pub(in crate::handlers) async fn mount(
             .any(|volume| volume.id.name == physical);
         if held {
             return Err(Error::conflict(format!(
-                "Volume {name} already holds data in {}; a new Service can't mount it yet.",
-                authoring.namespace
-            )));
+                "Volume {name} already holds data in {}. Add {} with a new Volume, deploy it, then switch it to {name}.",
+                authoring.namespace, spec.name
+            ))
+            .hint(Hint::Next(format!(
+                "ployz volume mount {name} --service {}",
+                spec.name
+            ))));
         }
         let birth = VolumeBirth {
             namespace: authoring.namespace.clone(),

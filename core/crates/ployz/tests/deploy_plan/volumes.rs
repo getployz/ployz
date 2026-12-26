@@ -897,7 +897,7 @@ fn a_provisioned_volume_without_a_writer_refuses_and_names_the_way_back() {
         automatic_provisioned_intent()
             .with_first_copies([(app_volume("data"), machine_id('1'))].into())
     };
-    let backup = "ployz volume restore --backup <digest> --into <new name>";
+    let backup = "ployz volume restore <volume> --from <backup>";
     for (case, intent, copies, rows, commands) in [
         (
             "a slot alone",
@@ -2281,7 +2281,7 @@ fn a_deployed_volume_no_member_holds_refuses_instead_of_starting_empty() {
     let rpc = only_blocked(&preview);
     for command in [
         "add that Server back and deploy again",
-        "ployz volume restore --backup <digest> --into <new name>",
+        "ployz volume restore <volume> --from <backup>",
     ] {
         assert!(rpc.message.contains(command), "{}", rpc.message);
     }

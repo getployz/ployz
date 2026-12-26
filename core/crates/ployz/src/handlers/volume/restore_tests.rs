@@ -1,0 +1,131 @@
+use super::super::switch::tests::{birth, db};
+use super::*;
+
+fn volume() -> VolumeName {
+    VolumeName::parse("data").unwrap()
+}
+
+fn machine(digit: char) -> MachineId {
+    MachineId::parse(digit.to_string().repeat(32)).unwrap()
+}
+
+/// 25 December 2026, 22:35:07 UTC.
+const TAKEN: u64 = 1_798_238_107;
+
+fn point() -> Point {
+    Point {
+        machine: machine('1'),
+        guid: serde_json::from_value(json!("42")).unwrap(),
+        taken_at: at(TAKEN).unwrap(),
+        origin: None,
+        backup: None,
+        size: ProvisionedVolumeMaximumBytes::parse_gb("5GB").unwrap(),
+    }
+}
+
+/// What a run keeps, with no signature on it: only a person makes one.
+fn begun() -> FillMount {
+    let copy = json!({
+        "cluster": ployz_core::SealingPublicKey::from_bytes([1; 32]),
+        "namespace": "shop--production",
+        "proposal": { "operation": "0f8fad5bd9cb469fa16570867728950e", "index": 0 },
+        "signer": SignerKey::from(Signer::from_seed(&[7; 32]).public()),
+        "machine": machine('1'),
+        "source": "shop--production_data",
+        "origin": VolumeOrigin::of(&birth("data", 1)).unwrap(),
+        "point": "42",
+        "taken_at": TAKEN * 1000,
+        "into": "shop--production_data-20261225-223507",
+        "birth": birth("data-20261225-223507", 9),
+    });
+    let begun: Begun = serde_json::from_value(json!({
+        "step": { "body": copy.to_string(), "signatures": [] }, "copy": copy, "versions": [],
+    }))
+    .unwrap();
+    FillMount {
+        copy: begun.copy,
+        step: begun.step,
+        versions: begun.versions,
+    }
+}
+
+#[test]
+fn only_a_person_at_a_terminal_restores() {
+    for (unasked, agent) in [
+        (Some(ui::Unasked::NoTerminal), false),
+        (Some(ui::Unasked::Ci), false),
+        (None, true),
+    ] {
+        let refused = person_only(unasked, agent).unwrap_err();
+        assert_eq!(
+            refused.report().code,
+            RpcErrorCode::from(ployz_core::APPROVAL_REQUIRED_CODE)
+        );
+    }
+    assert!(person_only(None, false).is_ok());
+}
+
+#[test]
+fn a_restore_run_again_goes_on_with_the_volume_it_began() {
+    let home = tempfile::tempdir().unwrap();
+    let cluster = ployz_core::SealingPublicKey::from_bytes([1; 32]);
+    let source = DockerVolumeName::parse("shop--production_data").unwrap();
+    let config = home.path().join("config.toml");
+    let kept = |from: &str| Kept::new(&config, &cluster, &source, from);
+    let namespace = Namespace::parse("shop--production").unwrap();
+    let into = |begun: Option<&FillMount>| {
+        // The half-made copy is on its Server under the name the first run chose.
+        let held = |name: &DockerVolumeName| name.as_str() == "data-20261225-223507";
+        new_volume(begun, (&namespace, &volume()), &point(), held).unwrap()
+    };
+
+    kept("manual-1").write(&begun()).unwrap();
+    let again = kept("manual-1").read().unwrap();
+    assert_eq!(again.step, begun().step);
+    assert_eq!(into(Some(&again)).1, begun().copy.birth);
+    assert!(
+        kept("manual-2").read().is_none(),
+        "another copy is another restore"
+    );
+
+    kept("manual-1").forget();
+    assert!(kept("manual-1").read().is_none());
+    let (name, fresh) = into(None);
+    assert_eq!(name.as_str(), "data-20261225-223507-2");
+    assert!(fresh.restores_onto(machine('1')));
+}
+
+#[test]
+fn a_backup_of_another_volume_is_refused_and_the_right_one_keeps_its_size_limit() {
+    let digest = "ab".repeat(32);
+    let of = |name: &str| VolumeOrigin::of(&birth(name, 1)).unwrap();
+    let backups: BucketBackups = serde_json::from_value(json!({
+        "record": "cd".repeat(32),
+        "bucket": { "endpoint": "https://s3.example.com", "bucket": "b", "region": "r", "generation": 1 },
+        "volumes": [{ "volume": of("data"), "backups": [{
+            "upload": 1, "tier": "daily", "snapped": TAKEN, "guid": "42", "manifest": digest,
+            "bound": 20_000_000_000_u64, "kept_until": TAKEN + 1000,
+        }]}],
+    }))
+    .unwrap();
+    let from = |source: Option<&VolumeOrigin>| {
+        backed_up(&backups, &digest, &volume(), machine('2'), source)
+    };
+    let refused = from(Some(&of("files"))).err().unwrap();
+    assert_eq!(refused.report().code, RpcErrorCode::Conflict);
+    for source in [Some(&of("data")), None] {
+        let point = from(source).unwrap();
+        assert_eq!(point.machine, machine('2'));
+        assert_eq!(point.size.get(), 20_000_000_000);
+        assert!(point.backup.is_some());
+    }
+}
+
+#[test]
+fn the_confirmation_names_the_service_the_time_the_server_and_what_is_left_out() {
+    let db = db(&[("data-2", "/data")], None).unwrap();
+    let said = says(&[db], &volume(), at(TAKEN).unwrap(), "web-1").join("\n");
+    for named in ["db ", "25 Dec", "22:35 UTC", "web-1", "stays in data-2"] {
+        assert!(said.contains(named), "{named} in {said}");
+    }
+}
