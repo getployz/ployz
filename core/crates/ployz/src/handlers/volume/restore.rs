@@ -135,15 +135,17 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
             )));
         }
         let begun = begun.filter(|begun| begun.copy.machine == point.machine);
+        let lost_mounts = |name: &DockerVolumeName| {
+            (authoring.lost.iter().flatten())
+                .flat_map(|lost| switch::mounted(&lost.spec.to_requested()))
+                .any(|mounted| mounted.volume.name == *name)
+        };
         let (into, birth) = new_volume(begun.as_ref(), (&namespace, &volume), &point, |name| {
             let docker = namespace.volume_name(name);
             (listed.successes.iter())
                 .flat_map(|listing| &listing.value.volumes)
                 .any(|volume| volume.id.name == docker)
-                // A Server that is gone may still hold what its Services mounted.
-                || (authoring.lost.iter().flatten())
-                    .flat_map(|lost| switch::mounted(&lost.spec.to_requested()))
-                    .any(|mounted| mounted.volume.name == *name)
+                || lost_mounts(name)
         })?;
         let patch = switch::patch(&namespace, &services, (&into, point.size, &birth));
         let (issued_at, expires_at) = window();
@@ -200,9 +202,9 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
         let deployed =
             fill_and_switch(root, &mut authoring, (&patch, &beside, terms), signing, &kept).await?;
         let short = switch::unfinished(root, deployed.as_ref(), &services, &into);
-        // A Volume on a Server that is gone is nowhere to go back to.
+        let old_answers = |switching: &&Switching| switching.lost.is_none();
         let undo = (services.iter())
-            .filter(|switching| switching.lost.is_none())
+            .filter(old_answers)
             .map(|switching| switching.undo(root))
             .collect::<Result<Vec<_>, _>>()?;
         let answer = json!({

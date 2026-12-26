@@ -385,7 +385,6 @@ pub(super) fn unfinished(
     let again = Rerun::again(root);
     Some(match &back[..] {
         [] => error.hint(again).outcome(),
-        // The copy it left behind isn't on the Volume this line names, so it names the Service.
         [first, ..] if first.lost.is_some() => {
             error.hint(again.set("service", &first.flag())).outcome()
         }

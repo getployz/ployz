@@ -13,7 +13,7 @@ use ployz_core::{
     backup::{BucketCredentials, Tier},
     op,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::volume::switch::mounted;
 use super::{Error, joined, leaf_matches, recovery, route, runtime};
@@ -287,10 +287,11 @@ pub(super) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
         }
     }
     let mut body = json!(listed);
-    for (shown, volume) in
-        (body["volumes"].as_array_mut().into_iter().flatten()).zip(&listed.volumes)
-    {
-        shown["of"] = json!(named.get(&volume.volume));
+    let volumes = body.get_mut("volumes").and_then(Value::as_array_mut);
+    for (shown, volume) in volumes.into_iter().flatten().zip(&listed.volumes) {
+        if let Some(shown) = shown.as_object_mut() {
+            shown.insert("of".to_owned(), json!(named.get(&volume.volume)));
+        }
     }
     out.list(&body, &table).map_err(Into::into)
 }
