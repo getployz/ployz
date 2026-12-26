@@ -1928,10 +1928,21 @@ pub struct PartwayService {
     pub service: ServiceName,
     /// Every Restore brought the old version back.
     pub restored: bool,
+    /// The Volume the stopped Deploy was moving the Service onto, whose copy may have written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub left: Option<LeftVolume>,
     /// Each Server whose Restore failed, by name, with why.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(optional, as = "Option<BTreeMap<String, String>>")]
     pub failed_on: BTreeMap<String, String>,
+}
+
+/// A move to another Volume that was undone, by the names the Service declares.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct LeftVolume {
+    pub volume: DockerVolumeName,
+    pub back_on: DockerVolumeName,
 }
 
 fn stopped_partway(services: &[PartwayService]) -> String {
@@ -1948,6 +1959,12 @@ fn stopped_partway(services: &[PartwayService]) -> String {
                     .join(", ");
                 format!(
                     "{service}'s last deploy stopped partway, and its old version couldn't be brought back on {on}."
+                )
+            } else if let (true, Some(LeftVolume { volume, back_on })) =
+                (partway.restored, &partway.left)
+            {
+                format!(
+                    "{service}'s last deploy stopped partway. Its old version is back, on {back_on}. Anything written to {volume} stays there."
                 )
             } else if partway.restored {
                 format!("{service}'s last deploy stopped partway. Its old version is back.")

@@ -375,6 +375,28 @@ impl Observed {
             .collect()
     }
 
+    /// What the copy of `service` runs that a Deploy cut short stopped before its new copy was
+    /// in service: the next Deploy brings it back before anything else.
+    #[must_use]
+    pub fn handed_off(
+        &self,
+        namespace: &Namespace,
+        service: ServiceId,
+    ) -> Option<&ResolvedServiceSpec> {
+        let copies = self.copies.get(namespace)?;
+        let not_switched = crate::deploy::cleanup::Handoffs::not_switched(copies);
+        (copies.iter())
+            .find(|copy| copy.resolved_spec.service_id == service && not_switched.holds(copy))
+            .map(|copy| &copy.resolved_spec)
+    }
+
+    /// Whether a copy of `service` takes its traffic.
+    #[must_use]
+    pub fn serves(&self, namespace: &Namespace, service: ServiceId) -> bool {
+        (self.copies.get(namespace).into_iter().flatten())
+            .any(|copy| copy.resolved_spec.service_id == service && copy.serves())
+    }
+
     /// What runs in `namespace`: nothing when no Server that answered runs it.
     #[must_use]
     pub fn base(&self, namespace: &Namespace) -> Base {

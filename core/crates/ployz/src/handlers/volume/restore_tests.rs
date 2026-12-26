@@ -20,6 +20,7 @@ fn point() -> Point {
         origin: None,
         backup: None,
         size: ProvisionedVolumeMaximumBytes::parse_gb("5GB").unwrap(),
+        unproven: false,
     }
 }
 
@@ -118,5 +119,45 @@ fn a_backup_of_another_volume_is_refused_and_the_right_one_keeps_its_size_limit(
         assert_eq!(point.machine, machine('2'));
         assert_eq!(point.size.get(), 20_000_000_000);
         assert!(point.backup.is_some());
+        assert_eq!(point.unproven, source.is_none());
+    }
+}
+
+#[test]
+fn a_restore_of_a_long_name_is_kept_until_its_volume_is_known_in_use() {
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join("config.toml");
+    let cluster = ployz_core::SealingPublicKey::from_bytes([1; 32]);
+    let long = format!("acme-customer-portal--production_{}", "d".repeat(63));
+    let source = DockerVolumeName::parse(&long).unwrap();
+    let digest = "ab".repeat(32);
+    let kept = |from: &str| Kept::new(&config, &cluster, &source, from);
+    kept(&digest).write(&begun()).unwrap();
+    assert!(kept(&digest.to_uppercase()).read().is_some());
+
+    finished(&config, &birth("data-20261225-223507", 8));
+    assert!(kept(&digest).read().is_some(), "another Volume is in use");
+    finished(&config, &begun().copy.birth);
+    assert!(
+        kept(&digest).read().is_none(),
+        "the next copy is a fresh one"
+    );
+}
+
+#[test]
+fn a_restored_volumes_name_fits_and_takes_the_time_of_the_newest_restore() {
+    let long = "d".repeat(63);
+    for (volume, expected) in [
+        ("data", "data-20261225-223507".to_owned()),
+        ("data-20250101-000000", "data-20261225-223507".to_owned()),
+        ("data-20250101-000000-2", "data-20261225-223507".to_owned()),
+        ("data-2", "data-2-20261225-223507".to_owned()),
+        (&long, format!("{}-20261225-223507", "d".repeat(47))),
+    ] {
+        let volume = VolumeName::parse(volume).unwrap();
+        let name = unused(&volume, at(TAKEN).unwrap(), |_| false).unwrap();
+        assert_eq!(name.as_str(), expected);
+        let next = unused(&volume, at(TAKEN).unwrap(), |held| *held == name).unwrap();
+        assert!(next.as_str().ends_with("-223507-2"), "{next}");
     }
 }
