@@ -287,6 +287,14 @@ async fn judge(client: &Client, live: &Observed) -> (BTreeSet<MachineId>, Vec<Un
     (off, unsure)
 }
 
+/// The Servers that are off now. None when the Servers can't be listed.
+pub(crate) async fn off(client: &Client) -> BTreeSet<MachineId> {
+    match crate::patch::read_live(&mut client.clone()).await {
+        Ok(live) => judge(client, &live).await.0,
+        Err(_) => BTreeSet::new(),
+    }
+}
+
 /// Have each Server that answered `live` drop the copies it keeps of Service `id`. Returns
 /// the Servers that may still keep one: each that didn't answer or didn't drop it. A Server
 /// too old to keep copies isn't asked.

@@ -179,6 +179,8 @@ pub trait CopyLifecycle: Session {
         copies.retain(|copy| copy.machine_id == *machine_id);
         Ok(copies)
     }
+    /// The Servers that are off, as [`crate::lost`] judges them.
+    async fn servers_off(&self) -> BTreeSet<MachineId>;
     /// Every Container row in the entry Machine's store, which keeps the rows of
     /// a Machine that does not answer.
     async fn replicated_containers(&self) -> Result<Vec<ContainerObservation>, RpcError>;
@@ -372,6 +374,10 @@ impl CopyLifecycle for Client {
             .map_err(RpcError::from)?
             .containers;
         listed_of(&machines, listed, service)
+    }
+
+    async fn servers_off(&self) -> BTreeSet<MachineId> {
+        crate::lost::off(self).await
     }
 
     async fn listed_copies_on(
@@ -976,6 +982,10 @@ impl CopyLifecycle for Approved {
 
     async fn listed_copies(&self, service: &QualifiedService) -> Result<Listed, RpcError> {
         self.client.listed_copies(service).await
+    }
+
+    async fn servers_off(&self) -> BTreeSet<MachineId> {
+        self.client.servers_off().await
     }
 
     async fn listed_copies_on(
