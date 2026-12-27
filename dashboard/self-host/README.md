@@ -4,12 +4,11 @@ Ployz Cloud is the dashboard at ployz.dev. This guide runs your own copy with Do
 [`compose.yml`](compose.yml) and [`.env.example`](.env.example). Your apps run on your servers
 either way: self-hosting moves only the dashboard.
 
-Your servers hold what they run, the versions they ran and your automatic deploy rules. Ployz
+Your servers hold what they run, the versions they ran and which branches deploy on push. Ployz
 Cloud keeps sign-ins, organizations and members, each environment's staged changes, and
 connections to GitHub and your servers in Postgres, and, with the `observe` profile, log and
 metric history in ClickHouse. Its worker deploys only what a person signed: a deploy handed off
-from the dashboard, a push your servers build under a rule, and new images of a tag a rule
-follows.
+from the dashboard, and pushes to a branch they approved.
 
 ```mermaid
 flowchart LR
