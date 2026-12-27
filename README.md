@@ -66,7 +66,7 @@ One platform replaces your metered PaaS, external load balancer, VPN mesh, datab
 
 ### Deploys and builds
 
-- **Git push deploys from GitHub.** Deploy on push, wait for CI checks, filter by watch paths, and deploy multiple services from a monorepo.
+- **Git push deploys from GitHub.** Add a service from a repository, ship it on every push, and deploy multiple services from a monorepo.
 - **Railpack, Dockerfiles, or any registry.** Build Node, Python, Go, Rust, Ruby, PHP, Java, and Elixir without a Dockerfile, bring your own Dockerfile, or pull from any public or private Docker registry.
 - **Builds off your app servers.** Run builds on a dedicated build box (including one behind NAT) or GitHub Actions with build caching and resource limits, with zero container registry to maintain.
 - **Zero-downtime swaps, staged diffs, and rollbacks.** Swap replicas behind HTTP health checks (custom port, up to 1-hour slow-boot timeout), run pre-deploy migrations, stage newer image or commit updates before shipping, review every diff, and undo or roll back from full deploy history.
