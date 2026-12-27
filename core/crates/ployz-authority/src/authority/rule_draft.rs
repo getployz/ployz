@@ -188,6 +188,12 @@ pub enum RuleDraftError {
     Nothing,
     #[error("There's no automatic deploy rule to turn off.")]
     NoRule,
+    #[error("Pushes to {repository} {branch} already deploy.")]
+    AlreadyOn { repository: String, branch: String },
+    #[error("Nothing this branch deployed is left to turn on. Add a service from GitHub instead.")]
+    NothingToTurnOn,
+    #[error("{0} may run on a server that didn't answer. Turn this on once that server is back.")]
+    Unseen(ServiceName),
     #[error("No service in this environment runs an image from {0}.")]
     NoImages(String),
     #[error("{service} builds from {repository}, so previews can't build it.")]
@@ -234,7 +240,7 @@ pub struct RuleSummary {
     pub servers: usize,
     pub ended: bool,
     pub services: Vec<RuleServiceSummary>,
-    /// The Services the kept generation names that this one no longer does.
+    /// The Services the kept generation deploys that this one no longer does.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<ServiceName>>")]
     pub withdrawn: Vec<ServiceName>,
@@ -562,7 +568,7 @@ impl AutoDeployRule {
     #[must_use]
     pub fn summary(&self, basis: &RuleBasis) -> RuleSummary {
         let kept = basis.kept_rule(self.rule);
-        let withdrawn = (kept.iter())
+        let withdrawn = (kept.iter().filter(|kept| !kept.ended))
             .flat_map(|kept| &kept.services)
             .filter(|service| self.service(&service.name).is_none())
             .map(|service| service.name.clone())

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { use, useState } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "#/components/confirm-dialog";
 import { Button } from "#/components/ui/button";
@@ -8,15 +8,17 @@ import { toErrorMessage } from "#/lib/error-message";
 import { listNames } from "#/lib/plural";
 import { shortSha } from "#/lib/short-sha";
 import { cn } from "#/lib/utils";
+import { isBuiltImage } from "#/modules/drafts/staged-source";
 import { organizationStateQueryOptions } from "#/modules/organization/organization-state.queries";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import { problemOf } from "#/modules/passkeys/passkey-statement";
 import { formatRelativeTime } from "#/utils/relative-time";
+import { DeployContext } from "../deploy-context";
 import { type BranchRule, signEnd } from "../deploy-on-push";
 import { pushedServicesQueryOptions } from "../deploy-on-push.queries";
 import type { LastPush } from "../deploy-on-push.server";
 import { turnOffDeployOnPushServerFn } from "../live-cluster.functions";
-import { useFleet, useLiveCluster } from "../live-cluster-provider";
+import { useFleet, useLiveCluster, useLiveNamespace } from "../live-cluster-provider";
 import { branchRulesQuery } from "../live-cluster.queries";
 
 const useOffered = (organizationSlug: string) => useQuery(organizationStateQueryOptions(organizationSlug)).data?.addFromGithub === true;
@@ -150,6 +152,32 @@ function TurnOff({ rule, settled, service, tap = TAP }: { rule: BranchRule; sett
   );
 }
 
+/**
+ * The branch Turn on brings `service` back to: the last to deploy it, once no Server is known to any more, while it is in
+ * `builds`, the Services that run a build. The signed draft picks the branch's Services by the same rule.
+ */
+function endedFor(rules: ReadonlyArray<BranchRule>, service: string, builds: ReadonlySet<string>): BranchRule | null {
+  const naming = rules.filter((rule) => rule.services.includes(service));
+  if (!builds.has(service) || naming.some(canTurnOff)) return null;
+  const last = [...naming].sort((left, right) => right.issuedAt - left.issuedAt)[0];
+  if (last === undefined) return null;
+  const from = last.runsBuildOf.get(service);
+  return from === undefined || endedFor(rules, from, builds)?.rule === last.rule ? last : null;
+}
+
+/** The review a person signs to deploy a branch on each push again, for every Service that turning it off stopped. */
+function TurnOn({ rule: { rule, repositoryId, repository, branch }, settled }: { rule: BranchRule; settled: boolean }) {
+  const deploy = use(DeployContext);
+  return (
+    <div>
+      <Button variant="outline" size="sm" disabled={!settled || deploy === null || deploy.connecting || deploy.pending} aria-label={`Turn on deploy on push from ${repository} ${branch}`}
+        onClick={() => deploy?.turnOn({ rule, repositoryId, branch })}>
+        Turn on
+      </Button>
+    </div>
+  );
+}
+
 function useBranchRules(namespace: string) {
   const { organizationSlug } = useLiveCluster();
   const offered = useOffered(organizationSlug);
@@ -158,14 +186,17 @@ function useBranchRules(namespace: string) {
   const lastOf = (rule: BranchRule, service: string) => pushed.find((one) =>
     one.service === service && one.repositoryId === rule.repositoryId && one.branch === rule.branch)?.last ?? null;
   const settled = rules.data?.fleet.settled === true;
-  return { offered, rules: rules.data?.rules.filter((rule) => hasLine(rule, settled)) ?? [], settled, unread: rules.isError && rules.data === undefined, lastOf };
+  const every = rules.data?.rules ?? [];
+  return { offered, every, rules: every.filter((rule) => hasLine(rule, settled)), settled, unread: rules.isError && rules.data === undefined, lastOf };
 }
 
 /** One Service's own branch in the inspector: whether pushes deploy it, how the last one went, and Turn off. */
 export function ServiceDeployOnPush({ namespace, service, tap }: { namespace: string; service: string; tap?: Tap }) {
-  const { offered, rules, settled, unread, lastOf } = useBranchRules(namespace);
+  const { offered, every, rules, settled, unread, lastOf } = useBranchRules(namespace);
   const covering = rules.filter((rule) => rule.services.includes(service));
-  if (!offered || (covering.length === 0 && !unread)) return null;
+  const installed = useLiveNamespace(namespace).data?.installed ?? [];
+  const ended = endedFor(every, service, new Set(installed.filter(({ container }) => isBuiltImage(container.image)).map(({ name }) => name)));
+  if (!offered || (covering.length === 0 && ended === null && !unread)) return null;
   return (
     <section className="flex flex-col gap-2">
       <h3 className="text-sm font-semibold">Deploy on push</h3>
@@ -180,6 +211,7 @@ export function ServiceDeployOnPush({ namespace, service, tap }: { namespace: st
           </div>
         );
       })}
+      {ended === null ? null : <TurnOn rule={ended} settled={settled} />}
     </section>
   );
 }

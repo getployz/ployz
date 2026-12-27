@@ -34,6 +34,9 @@ export const sourceOf = (sources: StagedSources, name: string) =>
 /** The image of a Service no build has run for yet, as `ployz_core::pending_image` names it. No client signs it. */
 export const pendingImage = (service: string) => `ployz-build/${service}:pending`;
 
+/** Whether a Server built `image`, as `ployz_core::is_built_image` reads it. */
+export const isBuiltImage = (image: string) => image.startsWith("ployz-build/");
+
 /** The sources `patch` still builds from: one goes with its Service's draft, or once the draft runs another image. */
 export const sourcesIn = (patch: Patch, sources: StagedSources): StagedSources =>
   Object.fromEntries((patch.new ?? []).flatMap(({ name, container }) => {
