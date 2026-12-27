@@ -2,6 +2,7 @@ import "@tanstack/react-start/server-only";
 import { eq } from "drizzle-orm";
 import { Clock, Effect, Option, Schema } from "effect";
 import { dropShippedStaging, readStaging, parseNamespace } from "#/modules/drafts/drafts.server";
+import { lessLanding } from "#/modules/drafts/staged-fields";
 import { readServiceShip } from "#/modules/driver/branch-ship.server";
 import { type HandOffInput, handOffSignedPlan } from "#/modules/driver/drive.server";
 import type { Actor } from "#/modules/identity/actor";
@@ -108,7 +109,7 @@ export const dropRanStaging = Effect.fn("LiveCluster.dropRan")(function* (actor:
   const staged = yield* readStaging(organization.id, namespace);
   const opened = yield* (yield* OrganizationRuntime).open(organization.id);
   if (opened.status !== "connected") return staged;
-  const ran = yield* Effect.option(opened.connected.alreadyRuns(staged.patch));
+  const ran = yield* Effect.option(opened.connected.alreadyRuns(lessLanding(staged.patch, staged.landing)));
   if (Option.isNone(ran)) return staged;
   yield* dropShippedStaging(organization.id, namespace, JSON.stringify(ran.value));
   return yield* readStaging(organization.id, namespace);

@@ -96,6 +96,13 @@ describe("a domain edit", () => {
     });
   });
 
+  it("counts from the domains a Deploy landed since the page showed them staged", () => {
+    const shown = { ...service, edits: [{ ports: { from: [open], to: [open, ops] } }] };
+    expect(portsAction({ namespace: "ns" }, shown, (ports) => withDomain(ports, ops.hostname, null))).toEqual({
+      stage: { service_id: id, name: "web", edit: { ports: { from: [open, ops], to: [open] } } },
+    });
+  });
+
   it("refuses a Service staged for removal since", () => {
     const latest: Patch = { namespace: "ns", services: { [id]: { remove: { name: "web" } } } };
     expect(() => portsAction(latest, service, (ports) => [...ports])).toThrow("web changed elsewhere");

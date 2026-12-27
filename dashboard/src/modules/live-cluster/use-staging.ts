@@ -37,7 +37,7 @@ export function useStaging(namespace: string) {
   const staging = useQuery(options);
   const { patch, ran } = useMemo(() => {
     const staged: Patch = staging.data?.patch ?? { namespace };
-    const ran = live === undefined ? null : ranOf(staged, live);
+    const ran = live === undefined ? null : ranOf(staged, live, staging.data?.landing);
     return { patch: lessRan(staged, ran), ran };
   }, [staging.data, live, namespace]);
   useQuery(ranStagingQueryOptions(organizationSlug, namespace, staging.data?.revision ?? 0, ran));

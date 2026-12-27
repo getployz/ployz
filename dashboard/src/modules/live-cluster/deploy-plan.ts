@@ -7,6 +7,8 @@
 import type { Patch, PatchConflict, RequestedServiceSpec, RuleInstall, SignedLine, Signed, StagedFile } from "@ployz/sdk";
 import type { AddedFromGithub, RulesAsked, RuleSummary } from "@ployz/sdk/authority";
 import { alreadyRuns, overlayPatch, signedLines, stagedFiles } from "@ployz/sdk/config";
+import type { Staging } from "#/modules/drafts/drafts.server";
+import { editsOn, lessLanding } from "#/modules/drafts/staged-fields";
 import { engineSources, isBuiltImage, pendingImage, type StagedSources } from "#/modules/drafts/staged-source";
 import { silentServers, secretWarnings, type LastKnown } from "./deploy-summary";
 import type { LiveNamespace } from "./live-cluster";
@@ -44,30 +46,41 @@ export type Prepared =
 const copiesOf = (live: LiveNamespace) => live.services.flatMap((service) => service.copies);
 
 /** Each read's last answer from {@link ranOf}, which every component on a page asks for the same staging. */
-const answered = new WeakMap<LiveNamespace, { readonly staged: Patch; readonly ran: Patch | null }>();
+const answered = new WeakMap<LiveNamespace, { readonly staged: Patch; readonly landing: ReadonlyArray<Patch>; readonly ran: Patch | null }>();
 
-/** The part of `staged` every Server already runs, or null when none of it does. */
-export function ranOf(staged: Patch, live: LiveNamespace): Patch | null {
+const NONE: ReadonlyArray<Patch> = [];
+
+/** The part of `staged` every Server already runs and no Deploy in `landing` is changing, or null when there is none. */
+export function ranOf(staged: Patch, live: LiveNamespace, landing = NONE): Patch | null {
   if (Object.keys(staged.services ?? {}).length === 0 && (staged.new ?? []).length === 0) return null;
   const last = answered.get(live);
-  if (last?.staged === staged) return last.ran;
-  const runs = alreadyRuns(staged, live.installed, live.complete, copiesOf(live));
+  if (last?.staged === staged && last.landing === landing) return last.ran;
+  const runs = alreadyRuns(lessLanding(staged, landing), live.installed, live.complete, copiesOf(live));
   const ran = runs.services === undefined && runs.new === undefined ? null : runs;
-  answered.set(live, { staged, ran });
+  answered.set(live, { staged, landing, ran });
   return ran;
 }
 
-/** `staged` landed on what this browser read, or why it can't deploy yet. `handed` is what was already deployed from it. */
+/** What was deployed from a staging before: what it set, and what of that is still landing. */
+export type Earlier = Pick<Staging, "handed" | "landing">;
+
+const NOTHING_EARLIER: Earlier = { handed: NONE, landing: NONE };
+
+/** `staged` landed on what this browser read, or why it can't deploy yet. */
 export function prepare(
-  staged: Patch, live: LiveNamespace, sealedHere: Iterable<string>, sources: StagedSources = {}, handed: ReadonlyArray<Patch> = [],
+  staged: Patch, live: LiveNamespace, sealedHere: Iterable<string>, sources: StagedSources = {}, { handed, landing } = NOTHING_EARLIER,
 ): Prepared {
   const landed = overlayPatch(staged, live.installed, live.complete, copiesOf(live), live.lastRan, handed);
   if (landed.conflicts.length > 0) return { kind: "conflicts", conflicts: landed.conflicts };
   const builds = engineSources(sources);
   const added: AddedFromGithub[] = [];
   const specs: RequestedServiceSpec[] = [];
-  for (const { spec, settled } of landed.targets) {
-    if (settled) continue;
+  const free = lessLanding(staged, landing);
+  /** Whether the Servers run `spec` only until an earlier Deploy lands. */
+  const changing = (id: string | null, { name }: RequestedServiceSpec) => (id !== null && editsOn(free, id).length < editsOn(staged, id).length)
+    || ((staged.new ?? []).some((draft) => draft.name === name) && !(free.new ?? []).some((draft) => draft.name === name));
+  for (const { service_id, spec, settled } of landed.targets) {
+    if (settled && !changing(service_id, spec)) continue;
     const source = spec.container.image === pendingImage(spec.name) && Object.hasOwn(builds, spec.name) ? builds[spec.name] : undefined;
     if (source === undefined) specs.push(spec);
     else added.push({ spec, source });
@@ -126,10 +139,10 @@ export type Review = Part & {
 };
 
 export function reviewOf(
-  part: Part, live: LiveNamespace, sealedHere: Iterable<string>, sources: StagedSources = {}, handed: ReadonlyArray<Patch> = [],
+  part: Part, live: LiveNamespace, sealedHere: Iterable<string>, sources: StagedSources = {}, earlier?: Earlier,
 ): Review {
   const { signs, turnsOn } = part;
-  const prepared = turnsOn === undefined ? prepare(signs, live, sealedHere, sources, handed) : turningOn(turnsOn);
+  const prepared = turnsOn === undefined ? prepare(signs, live, sealedHere, sources, earlier) : turningOn(turnsOn);
   const silent = live.unanswered.map(({ name }) => name);
   return {
     ...part, prepared, silent, running: new Set(live.installed.map((spec) => spec.name)),

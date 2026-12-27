@@ -16,7 +16,7 @@ import { type ConnectedRuntimeClient, OrganizationRuntime } from "#/modules/runt
 import { refusalWords, rpcErrorCode } from "#/modules/runtime/ployz.server";
 import { Database } from "#/server/database.server";
 import { Unavailable, Validation } from "#/server/public-error";
-import { dropShippedStaging, handOffStaging, listDrafts, noteUnshipped, parsePatch } from "#/modules/drafts/drafts.server";
+import { dropShippedStaging, endHandOff, handOffStaging, listDrafts, noteUnshipped, parsePatch } from "#/modules/drafts/drafts.server";
 import { stagedServices } from "#/modules/drafts/staged-source";
 import { askForHead, type BranchDrive, driveEnded, driveSkipped, driveStarted, dropAsk, endsOf, expectHead, NEVER_STARTED, servicesOf, shipClock, shipsReplaced } from "./branch-ship.server";
 import { type BranchToShip, branchLane, branchToShip, type DriveAsk, driveRequested, headKey, planKey } from "./driver.events";
@@ -189,6 +189,7 @@ export const closeLostPlan = Effect.fn("Driver.closePlan")(function* (organizati
   const dropped = yield* dropBuilds(organizationId, key, ask.ships ?? [], NEVER_STARTED);
   if (ask.shipped === undefined) return dropped;
   yield* noteUnshipped(organizationId, ask.namespace, ask.shipped, LOST);
+  yield* endHandOff(organizationId, ask.namespace, ask.shipped);
   return dropped + 1;
 });
 
@@ -315,6 +316,7 @@ export const runDrive = Effect.fn("Driver.run")(function* (organizationId: strin
   if (ask.kind === "signed" && ask.shipped !== undefined) {
     if (report.deploys.every(ranEverywhere)) yield* dropShippedStaging(organizationId, ask.namespace, ask.shipped);
     else yield* noteUnshipped(organizationId, ask.namespace, ask.shipped, within(unshipped(report)));
+    yield* endHandOff(organizationId, ask.namespace, ask.shipped);
   }
   return { report } satisfies DriveResult;
 }, Effect.scoped);

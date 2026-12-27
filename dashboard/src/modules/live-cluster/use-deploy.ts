@@ -45,7 +45,7 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
   const pending = useIsMutating({ mutationKey }) > 0;
   const count = stagedCount(patch);
 
-  const reviewOver = (of: Part, read: LiveNamespace) => reviewOf(of, read, sealed, sources, staging.data?.handed);
+  const reviewOver = (of: Part, read: LiveNamespace) => reviewOf(of, read, sealed, sources, staging.data);
   const review = (of: Part | null = part) => live === undefined ? null : reviewOver(of ?? { signs: patch, staged: patch }, live);
   const readNow = () => queryClient.fetchQuery({ ...liveNamespaceQuery(fleet, namespace), staleTime: 0 });
   const overWhatJustLanded = async (asked: Review) => asked.prepared.kind === "conflicts" ? reviewOver(asked, await readNow()) : asked;
