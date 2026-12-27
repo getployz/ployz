@@ -92,7 +92,7 @@ function ServiceHistory({ namespace, place, service, fleet }: { namespace: strin
                     <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{version.spec.container.image}</span>
                     <span className="text-muted-foreground">{when(versionAt(version))}</span>
                     {running !== null && isRunning(running, version) ? <Badge variant="secondary">Running</Badge>
-                      : version.buildGone ? <span className="text-muted-foreground">Its build is no longer kept.</span>
+                      : version.buildGone ? <span className="text-muted-foreground">No server that is on has its build.</span>
                       : <Button variant="outline" size="xs" disabled={stage.isPending || service.mixed || !fleet.settled} onClick={() => rollBack(version.spec)}>Roll back to this</Button>}
                   </li>
                 );
