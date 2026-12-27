@@ -31,9 +31,11 @@ agent or a link offers: **Stage** takes one into the draft. An agent never stage
 2. Click **Deploy** and approve with your passkey. If something needs a look, such as a conflict or
    a service that will be able to read another's secrets, **Deploy** opens **Details** first.
 
-Your servers then run it, even if you close the tab: Ployz Cloud does only what you signed. A
+Your servers then run it, even if you close the tab. Ployz Cloud does only what you signed. A
 change leaves the draft once every server that needs it runs it, whoever deployed it. If a deploy is
-refused or stops, its changes stay staged and the bottom bar says why.
+refused or stops, its changes stay staged and the bottom bar says why. If another deploy changed the
+service first, deploy again and both changes run. For the same setting, discard yours and set it
+again.
 
 ### What a deploy ships
 
@@ -50,8 +52,8 @@ their data.
 ## Discard changes
 
 **Discard changes to web**, in a service's panel, drops that service's staged changes. **Discard**
-in the bottom bar drops every staged change in the environment, including ones someone else
-staged. A service you never deployed goes with it.
+in the bottom bar drops every staged change in the environment, other people's included. A service
+you never deployed goes with it.
 
 In the CLI, `ployz discard` drops every staged change and `ployz discard web` drops web's.
 
@@ -80,8 +82,6 @@ run it. Answer no if you didn't expect a change, or the question names another e
   and a script or agent gets `Changes staged in Ployz Cloud deploy only after a person confirms them at a terminal; nothing was deployed.`
 - **Without Ployz Cloud,** the CLI keeps your staged changes in a file on this computer, and only
   this computer deploys them. A script deploys them without asking when there's no terminal.
-- **One deploy at a time.** If someone else is deploying the same environment, `ployz deploy` waits
-  for them, then deploys.
 
 To try one value without staging it, pass it to the deploy: `ployz deploy --image
 web=nginx:1.29-alpine`, `--var web.LOG_LEVEL=debug` or `--start-command 'web=npm start'`.

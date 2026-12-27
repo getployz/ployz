@@ -623,6 +623,15 @@ pub async fn read_live(client: &mut Client) -> Result<Observed, RpcError> {
 /// As [`read_live`].
 pub async fn read_live_within(client: &mut Client, budget: Duration) -> Result<Observed, RpcError> {
     let machines = client.machines().await.map_err(crate::connect::rpc_error)?;
+    read_live_on(client, machines, budget).await
+}
+
+/// [`read_live_within`], of the Servers already listed as `machines`.
+pub(crate) async fn read_live_on(
+    client: &Client,
+    machines: Vec<MachineObservation>,
+    budget: Duration,
+) -> Result<Observed, RpcError> {
     let live = client
         .live_services_until(&machines, EnvironmentValues::Included, budget, |_| false)
         .await

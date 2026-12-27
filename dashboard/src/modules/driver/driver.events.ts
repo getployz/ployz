@@ -17,6 +17,8 @@ const signedPlan = {
   firstCopies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   /** The staged Patch the plan ships, which leaves staging once every Server ran the plan under its lease. */
   shipped: Schema.optional(Schema.String),
+  /** What was deployed of the same staged fields before this plan was signed, the newest last. What they set isn't someone else's change. */
+  after: Schema.optional(Schema.Array(Schema.String)),
 };
 
 /**

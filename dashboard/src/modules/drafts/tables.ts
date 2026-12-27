@@ -30,6 +30,8 @@ export const draftPatch = pgTable("draft_patch", {
   sources: jsonb("sources").notNull().default({}).$type<StagedSources>(),
   /** What the last Deploy from this staging tried to ship and why it didn't. Gone once it is tried again. */
   unshipped: jsonb("unshipped").$type<{ readonly patch: Patch; readonly why: string }>(),
+  /** What was deployed from this staging while the same fields are still staged, the newest last. */
+  handed: jsonb("handed").notNull().default([]).$type<ReadonlyArray<Patch>>(),
   revision: integer("revision").notNull().default(1),
   /** What made this proposal, once: a second import of the same Config Store Environment finds it here. */
   sourceKey: text("source_key"),

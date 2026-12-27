@@ -36,7 +36,7 @@ const running = (name: string, runs = image("1")) => {
 const { service_id: _, ...api } = running("api").resolved_spec;
 const greeting = { namespace: NAMESPACE, services: { [serviceId("web")]: { edit: { name: "web", edits: [{ var: { key: "GREETING", from: null, to: "two" } }] } } } } as Patch;
 const staged = (...names: string[]) => ({
-  namespace: NAMESPACE, sources: {}, revision: names.length, updatedAt: null, author: null, problem: null,
+  namespace: NAMESPACE, sources: {}, revision: names.length, updatedAt: null, author: null, problem: null, handed: [],
   patch: { namespace: NAMESPACE, services: Object.fromEntries(names.map((name) =>
     [serviceId(name), { edit: { name, edits: [{ image: { from: image("1"), to: image("2") } }] } }])),
     new: [api] } as Patch,
@@ -163,6 +163,16 @@ it("signs only what Details showed, and shows it again when a branch's rule chan
   expect(prompted).not.toHaveBeenCalled();
 
   await deploy();
+  await waitFor(() => expect(prompted).toHaveBeenCalledOnce());
+});
+
+it("deploys a change this page's last read of the Servers doesn't fit, once a fresh one does", async () => {
+  const prompted = vi.fn(async () => null);
+  Object.defineProperty(navigator, "credentials", { configurable: true, value: { get: prompted } });
+  const { restage, pushLands } = await openPage(true, "", { rules: [] });
+  await restage("web");
+  await pushLands();
+  fireEvent.click(await screen.findByRole("button", { name: "Deploy" }));
   await waitFor(() => expect(prompted).toHaveBeenCalledOnce());
 });
 

@@ -29,7 +29,7 @@ function conflictWords(conflict: PatchConflict, unanswered: string): string {
       const named = isVarField(field) ? `variable ${field.var.key}`
         : isConfigField(field) ? `config file ${field.config.name}`
         : isVolumeField(field) ? `volume at ${field.volume.target}` : field.replaceAll("_", " ");
-      return `Its ${named} changed on the servers since this was staged.`;
+      return `Its ${named} changed on the servers since this was staged. Discard changes to ${conflict.service}, then set them again.`;
     }
     case "mixed": return `Its copies run ${conflict.kind.versions} different specs.`;
     case "gone": return "No server runs it any longer.";

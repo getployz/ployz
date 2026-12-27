@@ -7,10 +7,10 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { containerFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import { Fleet, readNamespace } from "./live-cluster";
-import { LiveClusterContext } from "./live-cluster-provider";
+import { LiveClusterContext, useLiveNamespace } from "./live-cluster-provider";
 import { liveNamespaceQuery } from "./live-cluster.queries";
 import { ranStagingQueryOptions, stagingQueryOptions } from "./staging.queries";
-import { useStaging } from "./use-staging";
+import { showSaved, useStaging } from "./use-staging";
 
 const NAMESPACE = "shop--prod";
 const WEB = "a".repeat(32) as ServiceId;
@@ -37,7 +37,7 @@ it("keeps the page up while Cloud still holds a change the Servers already run",
   const machine = { call: async (command: string) => command === "list_containers" ? { containers: [running] } : {} } as Machine;
   const fleet = new Fleet([{ id: "1".repeat(32), name: "one", region: null, machine, problem: null }], null);
   const patch: Patch = { namespace: NAMESPACE, services: { [WEB]: { edit: { name: "web", edits: [{ image: { from: "nginx:1", to: "nginx:2" } }] } } } };
-  const staging = { namespace: NAMESPACE, patch, sources: {}, revision: 3, updatedAt: null, author: null, problem: null };
+  const staging = { namespace: NAMESPACE, patch, sources: {}, revision: 3, updatedAt: null, author: null, problem: null, handed: [] };
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(liveNamespaceQuery(fleet, NAMESPACE).queryKey, await readNamespace(fleet, NAMESPACE));
   client.setQueryData(stagingQueryOptions("ada", NAMESPACE).queryKey, staging);
@@ -53,4 +53,30 @@ it("keeps the page up while Cloud still holds a change the Servers already run",
     </QueryClientProvider>,
   );
   expect(await screen.findByText("0 staged")).toBeTruthy();
+});
+
+it("reads the Servers again once a change is staged, so the next deploy is signed over the last one", async () => {
+  let image = "nginx:1";
+  const running = () => ({ ...containerFixture("1".repeat(32), "c".repeat(64)), namespace: NAMESPACE, runtime: { state: "running", health: "not_configured" }, resolved_spec: {
+    service_id: WEB, name: "web", mode: { mode: "replicated", replicas: 1 }, container: { image, pull_policy: "missing" },
+  } }) as ContainerObservation;
+  const machine = { call: async (command: string) => command === "list_containers" ? { containers: [running()] } : {} } as Machine;
+  const fleet = new Fleet([{ id: "1".repeat(32), name: "one", region: null, machine, problem: null }], null);
+  const staging = { namespace: NAMESPACE, patch: { namespace: NAMESPACE }, sources: {}, revision: 3, updatedAt: null, author: null, problem: null, handed: [] };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(liveNamespaceQuery(fleet, NAMESPACE).queryKey, await readNamespace(fleet, NAMESPACE));
+  function Running() {
+    return <p>{useLiveNamespace(NAMESPACE).data?.installed[0]?.container.image}</p>;
+  }
+  render(
+    <QueryClientProvider client={client}>
+      <LiveClusterContext.Provider value={{ organizationSlug: "ada", state: { kind: "open", fleet, until: 0 }, connect: () => {}, sealed: new Set() }}>
+        <Running />
+      </LiveClusterContext.Provider>
+    </QueryClientProvider>,
+  );
+  await screen.findByText("nginx:1");
+  image = "nginx:2";
+  showSaved(client, "ada", staging);
+  expect(await screen.findByText("nginx:2")).toBeTruthy();
 });
