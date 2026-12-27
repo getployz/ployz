@@ -9,7 +9,7 @@ use ployz_core::{
     DeviceKey, MachineId, Namespace, SealingPublicKey,
     authority::{
         CommitSha, RuleId, SignerKey,
-        rule::{Builder, GithubSource, RuleEvent, RuleSource, Runner},
+        rule::{Builder, GithubSource, RuleEvent, RuleSource},
     },
 };
 use ring::hmac;
@@ -228,7 +228,7 @@ fn fixture_rule() -> AutoDeployRule {
                 r#ref: text("job_workflow_ref"),
                 sha: CommitSha::parse(&text("job_workflow_sha")).unwrap(),
             },
-            runner: Runner::GithubHosted,
+            runner: None,
         }),
         services: Vec::new(),
         issued_at: Timestamp::from_millis(0).unwrap(),

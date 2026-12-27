@@ -58,7 +58,7 @@ fn rule() -> AutoDeployRule {
                 r#ref: BUILDER.to_owned(),
                 sha: CommitSha::parse(BUILDER_SHA).unwrap(),
             },
-            runner: Runner::GithubHosted,
+            runner: None,
         }),
         services: vec![RuleService {
             name: web(),
@@ -153,11 +153,24 @@ fn the_rule_admits_the_claims_it_names() {
     );
 }
 
+#[test]
+fn a_build_on_any_runner_is_admitted_under_a_rule_signed_for_githubs_own() {
+    let mut signed = serde_json::to_value(rule()).unwrap();
+    signed["source"]["runner"] = json!("github-hosted");
+    let body = canonical::to_canonical(&signed).unwrap();
+    let rule: AutoDeployRule = canonical::from_canonical(&body).unwrap();
+    let elsewhere = claims(|value| value["runner_environment"] = json!("self-hosted"));
+    assert_eq!(
+        rule.verify_claims(&elsewhere, &CommitAuthority::Head),
+        Ok(())
+    );
+}
+
 type Edit = fn(&mut Value);
 
 #[test]
 fn each_claim_the_rule_names_is_refused_by_name() {
-    let cases: [(MismatchField, Edit); 9] = [
+    let cases: [(MismatchField, Edit); 8] = [
         (MismatchField::ClaimRepositoryId, |value| {
             value["repository_id"] = json!("1450985829")
         }),
@@ -183,9 +196,6 @@ fn each_claim_the_rule_names_is_refused_by_name() {
         }),
         (MismatchField::ClaimJobWorkflowSha, |value| {
             value["job_workflow_sha"] = json!("1111111111111111111111111111111111111111");
-        }),
-        (MismatchField::ClaimRunnerEnvironment, |value| {
-            value["runner_environment"] = json!("self-hosted")
         }),
     ];
     for (field, edit) in cases {
@@ -214,7 +224,6 @@ fn a_tag_with_the_branchs_name_is_refused_as_a_tag() {
 #[test]
 fn the_first_failing_claim_in_table_order_is_named() {
     let many = claims(|value| {
-        value["runner_environment"] = json!("self-hosted");
         value["job_workflow_sha"] = json!("1111111111111111111111111111111111111111");
         value["ref"] = json!("refs/heads/attacker");
         value["repository_owner_id"] = json!("1");

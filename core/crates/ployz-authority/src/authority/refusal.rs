@@ -176,7 +176,6 @@ pub enum MismatchField {
     Rule,
     EndedRule,
     Machine,
-    ClaimRunnerEnvironment,
     ClaimJobWorkflowRef,
     ClaimJobWorkflowSha,
     ClaimWorkflowRef,
@@ -290,7 +289,6 @@ impl MismatchField {
             Self::Rule => "a rule",
             Self::EndedRule => "an ended rule",
             Self::Machine => "a Machine",
-            Self::ClaimRunnerEnvironment => "runner_environment",
             Self::ClaimJobWorkflowRef => "job_workflow_ref",
             Self::ClaimJobWorkflowSha => "job_workflow_sha",
             Self::ClaimWorkflowRef => "workflow_ref",
@@ -424,7 +422,6 @@ impl MismatchField {
             | Self::Policy
             | Self::Rule
             | Self::Machine
-            | Self::ClaimRunnerEnvironment
             | Self::ClaimJobWorkflowRef
             | Self::ClaimJobWorkflowSha
             | Self::ClaimWorkflowRef
@@ -556,7 +553,6 @@ impl MismatchField {
             | Self::Stage
             | Self::Policy
             | Self::Rule
-            | Self::ClaimRunnerEnvironment
             | Self::ClaimJobWorkflowRef
             | Self::ClaimJobWorkflowSha
             | Self::ClaimWorkflowRef
