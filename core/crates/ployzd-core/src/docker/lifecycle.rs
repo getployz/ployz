@@ -550,6 +550,7 @@ impl Lifecycle {
         if !creating.admitted.signed() {
             return Err(Error::Unsigned);
         }
+        self.images.name_build(&spec.container.image).await;
         if let ImagePull::Policy(credential) = creating.image
             && let Err(error) = crate::docker_image::prepare(
                 &self.docker.client,
@@ -1735,6 +1736,39 @@ mod tests {
             lost_network(&inspected("host", serde_json::json!({}))),
             None
         );
+    }
+
+    /// The client asks for no pull of an image a Container here already runs.
+    #[tokio::test]
+    async fn a_running_build_whose_name_the_next_build_took_is_created_again() {
+        let namespace = Namespace::parse("app").unwrap();
+        let mut spec = spec_with_sources(Vec::new());
+        spec.container.image = format!("ployz-build/web@sha256:{}", "4".repeat(64));
+        let (runtime, fake) = fake_runtime_with(FakeDocker {
+            named_containers: Some(std::sync::Arc::default()),
+            ..FakeDocker::default()
+        })
+        .await;
+        fake.images
+            .lock()
+            .unwrap()
+            .insert(spec.container.image.clone(), None);
+        runtime
+            .lifecycle()
+            .create_with_admission::<_, _, Error>(
+                &machine(),
+                ContainerRequest {
+                    image: ImagePull::Prepared,
+                    ..container_request(
+                        ContainerKind::ServiceContainer,
+                        &namespace,
+                        &spec,
+                        std::future::ready(None),
+                    )
+                },
+            )
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
