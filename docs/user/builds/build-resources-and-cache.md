@@ -1,11 +1,26 @@
 ---
 title: Build resources and cache
-description: Free up the disk space a server's build cache takes.
+description: How much memory a build can use, and how to free the disk space its cache takes.
 ---
 
 A server keeps a cache of the builds it ran, in Docker. Builds from GitHub aren't in this release
 (see [How builds work](overview.md)), so a server's cache holds only builds from an earlier
 release.
+
+## Memory a build can use
+
+A build can use up to three quarters of its server's memory, such as 6 GB of 8 GB. One that needs
+more fails and says it ran out of memory. If the whole server runs out, Linux stops the build
+before your services. To pick another limit, set it in bytes in `~/.ployz/build.yaml`, in the
+home of the user Ployz runs as. The next build uses it:
+
+```yaml
+memory_bytes: 4294967296
+```
+
+The limit is per build, so builds running at once on one server can use more together. If a build
+runs out, run fewer parallel jobs in it, such as `cargo build --jobs 2`, raise the limit, or use
+a bigger server.
 
 ## Free up disk space
 
@@ -49,18 +64,8 @@ Ployz versions before `PLOYZ_BUILD_OWNER` didn't set it. Ployz counts a containe
 Those are also the images Ployz runs today under each name, the worker from the
 `@sha256:` reference.
 
-When Ployz starts on the server, it always visits build slot 0, plus the slots it finds in two
-places: the slot records it keeps on disk, and the workers Docker lists that count as Ployz's. It
-removes the workers that count as Ployz's in each slot it visits. If a slot's record shows a Build
-was interrupted, Ployz also removes that slot's helpers that count as Ployz's, then or when a
-later Build takes the slot. Any later Build that uses a helper's name also removes a helper that
-counts as Ployz's under that name before it creates its own. Otherwise a helper in a slot Ployz
-has no record of stays until you remove it.
-
-Ployz reports itself started before this cleanup finishes, since stopping a worker can take up
-to 20 seconds. A build that arrives meanwhile shows as queued, then starts once the cleanup
-ends. A slot the cleanup couldn't clean stays out of use until a later build cleans it. A build
-that finds a slot being cleaned up also shows as queued, then starts once that slot is free.
+When Ployz starts, it removes build containers an earlier run left. A build that arrives
+meanwhile shows as queued, then starts once that's done.
 
 Ployz can't tell such a container from one you made the same way, so don't run those images
 under those names yourself.

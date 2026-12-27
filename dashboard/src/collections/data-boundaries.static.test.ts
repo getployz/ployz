@@ -47,6 +47,7 @@ const COMMAND_FILES = {
   "modules/key-removal/use-sign-key-removal.ts": "removing a former member's keys waits on the passkey and then on every Server, which each check the signature",
   "modules/live-cluster/live-cluster-provider.tsx": "connecting waits on the passkey prompt and on every Server trusting this visit's key; nothing reads a Server before both land",
   "modules/live-cluster/use-deploy.ts": "a Deploy waits on the passkey prompt and on Cloud taking the signed plan; it can't be shown as started before both land",
+  "modules/live-cluster/ui/deploy-on-push.tsx": "turning off deploy on push waits on the passkey prompt and then on every Server, whose own answer is the only thing that may say it's off",
   "routes/_protected/cloud/$organizationSlug/_org/-components/organization-danger.tsx": "deleting an organization is destructive and waits on its Servers letting go",
   "modules/machines/region-names.tsx": "the rename dialog stays open until Cloud saves every name, so a refused name shows in it",
 };

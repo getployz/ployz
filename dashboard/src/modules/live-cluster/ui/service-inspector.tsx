@@ -20,6 +20,7 @@ import { useStaging } from "../use-staging";
 import { serviceVersionsQuery } from "../live-cluster.queries";
 import type { StageAction } from "#/modules/drafts/drafts.server";
 import { ConfigFilesSection } from "./config-files-section";
+import { ServiceDeployOnPush } from "./deploy-on-push";
 import { DomainsSection } from "./domains-section";
 import { InspectorControls } from "./service-controls";
 import { DeployField, HealthcheckField, LimitsField, RegionField, StopsField } from "./service-settings";
@@ -95,6 +96,7 @@ export function ServiceInspector({ params, namespace, service, takenHosts }: {
             </ul>
           </section>
         )}
+        {service.isNew ? null : <ServiceDeployOnPush namespace={namespace} service={service.name} />}
         {service.source !== null ? <SourceSection source={service.source} /> : <ImageField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />}
         <CommandField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
         <ReplicasField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />

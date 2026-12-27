@@ -19,7 +19,7 @@ CEILINGS = {
     "account/permissions.md": 5118,
     "account/security.md": 6276,
     "account/try-without-an-account.md": 5408,
-    "builds/build-resources-and-cache.md": 4572,
+    "builds/build-resources-and-cache.md": 4367,
     "builds/overview.md": 709,
     "cli/overview.md": 39405,
     "cli/ployz-ts.md": 2130,
