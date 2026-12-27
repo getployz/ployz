@@ -278,7 +278,7 @@ fn a_deploy_never_turns_an_ended_rule_back_on() {
     let first = shop();
     // One Server missed the end and still lists the live generation.
     let off = ended(&first);
-    let mut asked = asked(vec![off.clone(), held(&first)]);
+    let mut asked = asked(vec![off, held(&first)]);
     assert!(sign(&asked, &[spec("web", "changed")]).is_empty());
 
     asked.added = vec![added("docs", "main")];
