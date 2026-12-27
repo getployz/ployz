@@ -29,7 +29,7 @@ async function open(first: ReactNode) {
 
 const copy = (state: string): Copy => ({ machine: "one", state, health: null, stopped: false, unrouted: false });
 const service = (key: string, name = key, state = "running"): CanvasService => ({
-  key, id: key, name, copies: [copy(state)], source: null, edits: [], removing: false, isNew: false, mixed: false,
+  key, id: key, name, copies: [copy(state)], source: null, build: null, edits: [], removing: false, isNew: false, mixed: false,
   spec: { name, container: { image: `${name}:1` } } as RequestedServiceSpec,
 });
 

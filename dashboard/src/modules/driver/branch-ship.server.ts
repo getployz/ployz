@@ -1,7 +1,7 @@
 import "@tanstack/react-start/server-only";
 import { randomUUID } from "node:crypto";
-import type { DriveReport, PushRule } from "@ployz/sdk";
-import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
+import type { DriveReport, LeftOut, PushRule } from "@ployz/sdk";
+import { and, desc, eq, gte, isNull, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { checkedNow } from "#/db/tables";
 import { within } from "#/modules/inngest/attempt-row.server";
@@ -53,6 +53,60 @@ export const askForHead = Effect.fn("BranchShip.ask")(function* (organizationId:
   }));
 });
 
+/** The time by the clock that every drive's start and end is kept in. */
+export const shipClock = Effect.fn("BranchShip.clock")(function* () {
+  const { drizzle } = yield* Database;
+  const [read] = yield* drizzle.execute<{ ms: number }>(sql`select (extract(epoch from ${checkedNow()}) * 1000)::float8 as ms`, "objects");
+  return yield* Effect.fromNullishOr(read?.ms);
+});
+
+/** What a plan for `namespace` took the place of: other images than its own for `services`, as the Servers ran them at `at`. */
+export type Replaced = { readonly at: number; readonly namespace: string; readonly services: readonly string[] };
+
+/**
+ * Those of `branches` whose last drive a plan took the place of, each with the Services it ships: one whose image the
+ * plan replaced, or that ended while the plan ran. One still building counts only when it also ships to another
+ * Environment than the plan's: it lands there last anyway.
+ */
+export const shipsReplaced = Effect.fn("BranchShip.replaced")(function* (
+  organizationId: string, branches: readonly BranchToShip[], { at, namespace, services: replaced }: Replaced,
+) {
+  const { drizzle } = yield* Database;
+  const rows = yield* drizzle.select({ row: branchShip, building: isBuilding, ended: sql<boolean>`coalesce(${gte(branchShip.endedAt, new Date(at))}, false)` })
+    .from(branchShip).where(eq(branchShip.organizationId, organizationId));
+  return rows.flatMap(({ row: { repositoryId, branch, services }, building, ended }) => {
+    if (!branches.some((one) => one.repositoryId === repositoryId && one.branch === branch)) return [];
+    const overtaken = building ? services.some((ship) => ship.namespace !== namespace)
+      : ended || services.some((ship) => ship.namespace === namespace && replaced.includes(ship.service));
+    return overtaken ? [{ repositoryId, branch, services }] : [];
+  });
+});
+
+/**
+ * Record that `drive` ships its branch's newest commit once the rule that covers `services` is held. A Service's first
+ * build waits from the moment a person signs, whatever has to land before it starts.
+ */
+export const expectHead = Effect.fn("BranchShip.expect")(function* (drive: BranchDrive, services: readonly ServiceRef[]) {
+  const { organizationId, repositoryId, branch, key } = drive;
+  const { drizzle } = yield* Database;
+  yield* drizzle.insert(branchShip).values({ organizationId, repositoryId, branch, services, askedKey: key, askedAt: sql`now()` }).onConflictDoUpdate({
+    target: [branchShip.organizationId, branchShip.repositoryId, branchShip.branch],
+    set: {
+      services: sql`(select jsonb_agg(distinct service) from jsonb_array_elements(${branchShip.services} || excluded.services) service)`,
+      askedKey: key, askedAt: sql`now()`,
+    },
+  });
+});
+
+/** End the ask `drive` recorded, for a drive that will never start. One that started, or was asked for since, stays. */
+export const dropAsk = Effect.fn("BranchShip.drop")(function* (drive: BranchDrive, reason: string) {
+  const { drizzle } = yield* Database;
+  const [row] = yield* drizzle.select({ services: branchShip.services }).from(branchShip).where(and(branchOf(drive), eq(branchShip.askedKey, drive.key)));
+  if (row === undefined) return 0;
+  yield* driveSkipped(drive, null, row.services, { state: "failed", reason: within(reason) });
+  return 1;
+});
+
 /** Record that `drive` builds `commit`. Its own ask waits no longer; one made since still does. */
 export const driveStarted = Effect.fn("BranchShip.started")(function* (drive: BranchDrive, commit: string, services: readonly ServiceRef[]) {
   const { organizationId, repositoryId, branch, key } = drive;
@@ -88,8 +142,8 @@ export const driveSkipped = Effect.fn("BranchShip.skipped")(function* (
   });
 });
 
-const NEVER_STARTED = "Nothing shipped: Ployz Cloud couldn't reach your servers or read the branch. Once a server is online, ask again.";
-const LOST = "Ployz Cloud lost this deploy before it ended, so the commit may or may not be live. Ask again to ship the newest one.";
+export const NEVER_STARTED = "Nothing shipped: Ployz Cloud couldn't reach your servers or read the branch. Once a server is online, try again.";
+const LOST = "Ployz Cloud lost this deploy before it ended, so the commit may or may not be live. Try again to ship the newest one.";
 
 /**
  * Close what a run that failed for good or was cancelled leaves behind, so nothing keeps waiting or building. A drive
@@ -99,20 +153,25 @@ export const closeLostDrive = Effect.fn("BranchShip.close")(function* (organizat
   if (ask.kind !== "head" && ask.kind !== "push") return 0;
   const drive = { organizationId, key, repositoryId: ask.repositoryId, branch: ask.branch };
   const { drizzle } = yield* Database;
-  const [row] = yield* drizzle.select().from(branchShip).where(and(
-    branchOf(drive), or(eq(branchShip.askedKey, key), and(eq(branchShip.driveKey, key), isNull(branchShip.endedAt))),
-  ));
-  if (row === undefined) return 0;
-  yield* Effect.logWarning("A branch's drive was lost.", { organizationId, repositoryId: ask.repositoryId, end, started: row.driveKey === key });
-  if (row.driveKey === key) yield* driveEnded(drive, row.services.map((service) => ({ ...service, state: "unknown", reason: LOST })));
-  else yield* driveSkipped(drive, null, row.services, { state: "failed", reason: NEVER_STARTED });
+  const [started] = yield* drizzle.select({ services: branchShip.services }).from(branchShip)
+    .where(and(branchOf(drive), eq(branchShip.driveKey, key), isNull(branchShip.endedAt)));
+  yield* Effect.logWarning("A branch's drive was lost.", { organizationId, repositoryId: ask.repositoryId, end, started: started !== undefined });
+  if (started === undefined) return yield* dropAsk(drive, NEVER_STARTED);
+  yield* driveEnded(drive, started.services.map((service) => ({ ...service, state: "unknown", reason: LOST })));
   return 1;
 });
 
 type Deploy = DriveReport["deploys"][number];
 
+const LEFT_OUT = {
+  stopped: "It's stopped, and a push doesn't start it. Start it, then push again.",
+  discarded: "It was discarded before it ever ran.",
+} as const satisfies Record<LeftOut, string>;
+
 const endOf = (deploy: Deploy | undefined, service: string): Pick<ServiceEnd, "state" | "reason"> => {
   if (deploy === undefined) return { state: "unknown", reason: "The servers didn't say how this deploy ended." };
+  const left = deploy.left_out?.[service];
+  if (left !== undefined) return { state: "failed", reason: LEFT_OUT[left] };
   const { ended } = deploy;
   if (ended.status === "unchanged") return { state: "unchanged", reason: null };
   if (ended.status === "refused") return { state: "failed", reason: within(ended.message) };

@@ -1,7 +1,7 @@
-/** @data-source remote: an Environment's staged changes in Cloud's draft_patch inbox, the ones `ployz diff` reads; streamed by the canvas loader, stale after 5 seconds and polled every 10 because the CLI and agents stage there too, and replaced by each edit's saved answer; and the digest each staged tag names now, read from its registry when a person reaches for Deploy and used for 10 seconds */
+/** @data-source remote: an Environment's staged changes in Cloud's draft_patch inbox, the ones `ployz diff` reads; streamed by the canvas loader, stale after 5 seconds and polled every 10 because the CLI and agents stage there too, and replaced by each edit's saved answer; and the digest each staged tag names now, read from its registry when a person reaches for Deploy and used for 10 seconds; and how the first build of each Service staged from GitHub goes, polled every 5 seconds while one is staged */
 import type { Patch } from "@ployz/sdk";
 import { queryOptions } from "@tanstack/react-query";
-import { dropRanStagingServerFn, environmentStagingServerFn, pinTagsServerFn } from "./live-cluster.functions";
+import { dropRanStagingServerFn, environmentStagingServerFn, firstBuildsServerFn, pinTagsServerFn } from "./live-cluster.functions";
 
 export function stagingQueryOptions(organizationSlug: string, namespace: string) {
   return queryOptions({
@@ -28,6 +28,17 @@ export function ranStagingQueryOptions(organizationSlug: string, namespace: stri
     staleTime: 0,
     retry: false,
     refetchInterval: 10_000,
+  });
+}
+
+/** How the first builds of the Environment's Services staged from GitHub go. `any` says whether there are any. */
+export function firstBuildsQueryOptions(organizationSlug: string, namespace: string, any: boolean) {
+  return queryOptions({
+    queryKey: ["first-builds", organizationSlug, namespace] as const,
+    queryFn: () => firstBuildsServerFn({ data: { organizationSlug, namespace } }),
+    enabled: any,
+    staleTime: 0,
+    refetchInterval: 5_000,
   });
 }
 

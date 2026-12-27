@@ -1,16 +1,19 @@
 // @vitest-environment jsdom
 
-import type { ContainerObservation, Patch, ServiceId } from "@ployz/sdk";
+import type { ContainerObservation, Patch, RequestedServiceSpec, RuleInstall, ServiceId } from "@ployz/sdk";
 import type { Machine } from "@ployz/sdk/browser";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { containerFixture } from "#/modules/runtime/runtime-rows.test-fixture";
+import { signDeploy } from "../deploy-plan";
 import { Fleet, readNamespace } from "../live-cluster";
+import * as functions from "../live-cluster.functions";
 import { LiveClusterContext } from "../live-cluster-provider";
-import { liveNamespaceQuery, serviceVersionsQuery } from "../live-cluster.queries";
-import { stagingQueryOptions } from "../staging.queries";
+import { heldRulesQuery, liveNamespaceQuery, repositoryNamesQuery, serviceVersionsQuery } from "../live-cluster.queries";
+import { readHeldRules, reviewPush } from "../push-rules";
+import { firstBuildsQueryOptions, stagingQueryOptions } from "../staging.queries";
 import { HistoryPage } from "./history-page";
 import { LiveEnvironment } from "./live-environment";
 import { ServicePage } from "./service-page";
@@ -28,6 +31,7 @@ const running = (name: string) => {
   } } as ContainerObservation;
 };
 const { service_id: _, ...api } = running("api").resolved_spec;
+const greeting = { namespace: NAMESPACE, services: { [serviceId("web")]: { edit: { name: "web", edits: [{ var: { key: "GREETING", from: null, to: "two" } }] } } } } as Patch;
 const staged = (...names: string[]) => ({
   namespace: NAMESPACE, sources: {}, revision: names.length, updatedAt: null, author: null, problem: null,
   patch: { namespace: NAMESPACE, services: Object.fromEntries(names.map((name) =>
@@ -38,17 +42,25 @@ const staged = (...names: string[]) => ({
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
-/** The Environment with `web` staged at `path`, its history beside it, on a Fleet that finished connecting or didn't yet. */
-async function openPage(settled: boolean, path = "?details=true") {
+/** The Environment with `web` staged at `path`, and `unshipped` whose first builds run, its history beside it, on a Fleet that finished connecting or didn't yet. */
+async function openPage(settled: boolean, path = "?details=true", held: { rules: RuleInstall[] } | null = null, unshipped: RequestedServiceSpec[] = []) {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
-  const machine = { call: async (command: string) => command === "list_containers" ? { containers: [running("web"), running("db")] } : {} } as Machine;
-  const fleet = new Fleet([{ id: "1".repeat(32), name: "one", region: null, machine, problem: null }], null, settled, "visit");
+  const machine = { call: async (command: string) => command === "list_containers" ? { containers: [running("web"), running("db")] } : command === "list_rules" && held !== null ? held : {} } as Machine;
+  const fleet = new Fleet([{ id: "1".repeat(32), name: "one", region: null, machine, problem: null }], held === null ? null : KEY, settled, "visit");
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const staging = stagingQueryOptions("ada", NAMESPACE).queryKey;
   client.setQueryData(liveNamespaceQuery(fleet, NAMESPACE).queryKey, await readNamespace(fleet, NAMESPACE));
-  client.setQueryData(staging, staged("web"));
+  client.setQueryData(repositoryNamesQuery("ada").queryKey, []);
+  const stage = (now: ReturnType<typeof staged>) => {
+    vi.spyOn(functions, "environmentStagingServerFn").mockResolvedValue(now);
+    client.setQueryData(staging, now);
+  };
+  stage(held === null ? staged("web") : { ...staged("web"), patch: { ...greeting, new: unshipped } });
+  client.setQueryData(firstBuildsQueryOptions("ada", NAMESPACE, true).queryKey, Object.fromEntries(unshipped.map(({ name }) =>
+    [name, { state: "building" as const, commit: "1".repeat(40), reason: null }])));
 
   const root = createRootRoute();
   const signedIn = createRoute({ getParentRoute: () => root, id: "_protected", context: () => ({ session: { session: { id: "session" }, user: { id: "ada" } } }) });
@@ -79,7 +91,21 @@ async function openPage(settled: boolean, path = "?details=true") {
     }
     rerender(page(settledFleet));
   };
-  return { settle, restage: (...names: string[]) => act(() => void client.setQueryData(staging, staged(...names))) };
+  /** `web` staged from GitHub alone, its first build in `state`. */
+  const firstBuild = (state: "building" | "failed") => act(() => {
+    const web = { ...api, name: "web-2", container: { ...api.container, image: "ployz-build/web-2:pending" } };
+    const source = { repository: "acme/shop", repositoryId: 42, ownerId: 7, installationId: 1, branch: "main", rootDir: "/", build: { buildMethod: "dockerfile" as const, dockerfilePath: null, command: null } };
+    client.setQueryData(firstBuildsQueryOptions("ada", NAMESPACE, true).queryKey, { "web-2": { state, commit: "1".repeat(40), reason: state === "failed" ? "The Dockerfile has no FROM." : null } });
+    client.setQueryData(staging, { ...staged(), patch: { namespace: NAMESPACE, new: [web] }, sources: { "web-2": source } });
+  });
+  /** What the Servers answer changes: `web` runs another image, or the rules they hold are read again. */
+  const pushLands = () => act(async () => {
+    const read = await readNamespace(fleet, NAMESPACE);
+    const newer = read.installed.map((spec) => spec.name === "web" ? { ...spec, container: { ...spec.container, image: image("3") } } : spec);
+    client.setQueryData(liveNamespaceQuery(fleet, NAMESPACE).queryKey, { ...read, installed: newer });
+  });
+  const rereadRules = () => act(() => client.invalidateQueries({ queryKey: heldRulesQuery(fleet).queryKey }));
+  return { settle, firstBuild, pushLands, rereadRules, restage: (...names: string[]) => act(() => stage(staged(...names))) };
 }
 
 it("leaves only the Deploy in Details within reach while Details is open, so an edit it doesn't show is never signed", async () => {
@@ -92,6 +118,59 @@ it("leaves only the Deploy in Details within reach while Details is open, so an 
   expect(within(changes).queryByText("db")).toBeNull();
   const reachable = screen.getAllByRole("button", { name: "Deploy" }).filter((button) => button.closest("[inert]") === null);
   expect(reachable).toEqual([within(details).getByRole("button", { name: "Deploy" })]);
+});
+
+/** The rule that ships `names` on every push to main, as a person signed it. */
+async function ruleFor(...names: string[]) {
+  const fleet = new Fleet([{ id: "1".repeat(32), name: "one", region: null, problem: null, machine: { call: async (command: string) => command === "list_containers" ? { containers: [] } : { rules: [] } } as Machine }], KEY);
+  const added = names.map((name) => ({
+    spec: { ...api, name, container: { ...api.container, image: `ployz-build/${name}:pending` } },
+    source: { repository: "acme/shop", repository_id: 42, owner_id: 7, branch: "main", root_dir: "/", build: { buildMethod: "dockerfile" as const, dockerfilePath: null, command: null } },
+  }));
+  const push = await reviewPush(await readNamespace(fleet, NAMESPACE), {
+    namespace: NAMESPACE, specs: [], removals: [], added, staging: {}, repositories: [],
+  }, await readHeldRules(fleet));
+  if (!push.ok) throw new Error(push.why);
+  return (await signDeploy({ cluster: KEY, namespace: NAMESPACE, specs: [], rules: push.asked }, async (body) => ({ body, signatures: [] }))).rules;
+}
+
+it("signs only what Details showed, and shows it again when a branch's rule changed or a push landed since", async () => {
+  const prompted = vi.fn(async () => null);
+  Object.defineProperty(navigator, "credentials", { configurable: true, value: { get: prompted } });
+  const held = { rules: await ruleFor("web") };
+  const { pushLands, rereadRules } = await openPage(true, "?details=true", held);
+  const details = await screen.findByRole("region", { name: "Resource inspector" });
+  const deploy = async () => {
+    await waitFor(() => expect(within(details).getByRole<HTMLButtonElement>("button", { name: "Deploy" }).disabled).toBe(false));
+    await act(async () => { fireEvent.click(within(details).getByRole("button", { name: "Deploy" })); });
+  };
+  await within(details).findByText("acme/shop main");
+
+  held.rules = await ruleFor("web", "db");
+  await rereadRules();
+  await deploy();
+  await within(details).findByText(/db, web/u);
+  expect(prompted).not.toHaveBeenCalled();
+
+  await pushLands();
+  await deploy();
+  await waitFor(() => expect(within(details).getByRole<HTMLButtonElement>("button", { name: "Deploy" }).disabled).toBe(false));
+  expect(prompted).not.toHaveBeenCalled();
+
+  await deploy();
+  await waitFor(() => expect(prompted).toHaveBeenCalledOnce());
+});
+
+it("keeps a Service whose first build runs on deploy on push when another's settings are signed, and names one that was discarded", async () => {
+  const held = { rules: await ruleFor("web", "slow") };
+  const slow = { ...api, name: "slow", container: { ...api.container, image: "ployz-build/slow:pending" } } as RequestedServiceSpec;
+  await openPage(true, "?details=true", held, [slow]);
+  const line = () => screen.findByText(/^Deploy on push:/u).then((found) => found.textContent);
+  expect(await line()).toBe("Deploy on push: acme/shop main → slow, web");
+
+  cleanup();
+  await openPage(true, "?details=true", held);
+  expect(await line()).toBe("Deploy on push: acme/shop main → web. It ends for slow, which was discarded.");
 });
 
 it("signs nothing while a Server is still being dialed, though Details is asked for", async () => {
@@ -113,4 +192,14 @@ it("seals, places, rolls back and signs nothing from rows a Fleet still connecti
   expect(every(/Roll back to this$/u)).toEqual([false]);
   expect(every(/Stage( and make its volume)?$/u)).toEqual([false]);
   expect(every(/Deploy$/u)).toEqual([false]);
+});
+
+it("offers no Deploy for a Service whose first build runs, and says why one that failed isn't live", async () => {
+  const { firstBuild } = await openPage(true, "");
+  await firstBuild("building");
+  await screen.findByText("Building 1111111");
+  expect(screen.queryByRole("button", { name: "Deploy" })).toBeNull();
+  await firstBuild("failed");
+  expect((await screen.findByRole("alert")).textContent).toBe("web-2 didn't go live. The Dockerfile has no FROM.");
+  expect(screen.getAllByRole("button", { name: "Deploy" })).toHaveLength(1);
 });

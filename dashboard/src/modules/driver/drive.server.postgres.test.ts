@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { inspect } from "node:util";
-import type { Drive, DriveReport, JsonValue, Patch, ServiceId } from "@ployz/sdk";
+import type { Drive, DriveReport, JsonValue, Patch, PushRule, ServiceId } from "@ployz/sdk";
 import { Effect, Schema } from "effect";
 import { Inngest } from "inngest";
 import { expect, it, vi } from "vitest";
@@ -11,13 +11,14 @@ import { GithubApi, GithubReadLimited } from "#/modules/github/github-observatio
 import { linkGithubInstallation, upsertCachedGithubRepositories } from "#/modules/github/github.repository";
 import { InngestClient } from "#/modules/inngest/client";
 import { type ConnectedRuntimeClient, OrganizationRuntime, type OrganizationRuntimeService } from "#/modules/runtime/organization-runtime.server";
-import { PloyzProviderError } from "#/modules/runtime/ployz.server";
+import { type InstalledSpecs, PloyzProviderError } from "#/modules/runtime/ployz.server";
 import { fakeGithubApiBy, fakeGithubAuthority } from "#/test/fake-github";
 import { machineId } from "#/test/ids";
 import { startPostgresTestHarness } from "#/test/postgres";
 import { executeDriveDeploy } from "./drive-deploy.inngest";
-import { closeLostPlan, handOffSignedPlan, HandOffInput, runDrive } from "./drive.server";
-import type { driveRequested } from "./driver.events";
+import { driveEnded, driveStarted, endsOf, readServiceShip } from "./branch-ship.server";
+import { closeLostPlan, type DriveResult, handOffSignedPlan, HandOffInput, runDrive } from "./drive.server";
+import { driveRequested } from "./driver.events";
 
 const REPOSITORY = 42;
 const HEAD = "b".repeat(40);
@@ -71,6 +72,8 @@ it("reads a pushed repository's code only for an Organization whose rule covers 
     expect(authority.calls).toEqual([{ operation: "readToken", input: 7 }]);
     expect(drives.map(({ organizationId, drive }) => ({ organizationId, reader: "reader" in drive ? drive.reader : null })))
       .toEqual([{ organizationId: shop, reader: "fake-read-token-7" }]);
+    // The Servers tell a Service that waits for its first build from one a person discarded by what is still staged.
+    expect(drives[0]?.drive).toMatchObject({ staged: { shop: [] } });
 
     // The newest commit goes only through an installation that lists the repository, read by its GitHub ID.
     expect(await run(shop, head)).toEqual({ skipped: "unlinked" });
@@ -221,7 +224,7 @@ it("keeps why a signed Deploy left its changes staged until one is tried again, 
     expect(await problem()).toContain("didn't answer");
     await drive(deployed("success", { partial: [machineId("a".repeat(32))] }));
     expect(await problem()).toContain("Another deploy ran at the same time");
-    await harness.runEffect(closeLostPlan(shop, ask));
+    await harness.runEffect(closeLostPlan(shop, "k", ask));
     expect(await problem()).toContain("may or may not be live");
 
     // The run ended without failing, so nothing calls it lost over the real reason.
@@ -261,4 +264,132 @@ it("keeps why a signed Deploy left its changes staged until one is tried again, 
     await drive(deployed("success"));
     expect(await harness.runEffect(readStaging(shop, "shop"))).toMatchObject({ patch: { namespace: "shop" }, problem: null });
   } finally { await harness.stop(); }
+});
+
+it("shows a first build waiting from the moment it is signed, and why one that never started didn't run", async () => {
+  const harness = await startPostgresTestHarness();
+  try {
+    const [shop, ada] = [randomUUID(), randomUUID()];
+    await harness.pool.query("insert into organization(id,name,slug) values($1,'Shop','shop')", [shop]);
+    await harness.pool.query("insert into \"user\"(id,name,email) values($1,'Ada','ada@example.com')", [ada]);
+    await harness.pool.query("insert into member(user_id,organization_id,role) values($1,$2,'owner')", [ada, shop]);
+    const inngest = new Inngest({ id: "driver-test" });
+    const send = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
+    type Requested = ReturnType<typeof driveRequested.create>;
+    const taps = { count: 0 };
+    const tap = async (services: string[], specs: unknown[] = []): Promise<Requested> => {
+      taps.count += 1;
+      await harness.runEffect(handOffSignedPlan({ userId: ada }, {
+        organizationId: shop, key: String(taps.count).repeat(16), namespace: "shop", specs, versions: [], rules: [{}],
+        builds: [{ repositoryId: REPOSITORY, branch: "main", services }],
+      }).pipe(Effect.provideService(InngestClient, inngest)));
+      return send.mock.lastCall?.[0] as Requested;
+    };
+    const ship = (service: string) => harness.runEffect(readServiceShip(shop, { namespace: "shop", service }));
+    const run = async (event: Requested, result: DriveResult) => {
+      const queued: Requested[] = [];
+      await executeDriveDeploy({ event, step: asTestDouble<Parameters<typeof executeDriveDeploy>[0]["step"]>()({
+        run: async <T,>(id: string, work: () => T) => id === "drive" || id === "hand-out-rules" ? result : work(),
+        sendEvent: async (_id: string, events: Requested | Requested[]) => { queued.push(...[events].flat()); },
+      }) }, (effect) => harness.runEffect(effect as Effect.Effect<never>));
+      return queued;
+    };
+    const m1 = machineId("a".repeat(32));
+    const rules = (held: boolean): DriveResult => ({ report: { deploys: [], rules: [{
+      rule: "r1", generation: 1, branch: { repository_id: REPOSITORY, branch: "main" }, held: held ? [m1] : [], missed: held ? [] : [{ machine: m1, message: "web-1 is full." }],
+    }] } });
+
+    await run(await tap(["web"]), rules(false));
+    expect(await ship("web")).toMatchObject({ state: "failed", reason: expect.stringContaining("web-1 is full.") });
+
+    // A second try waits again, and the drive it queues is the one that answers it.
+    const [head] = await run(await tap(["web"]), rules(true));
+    expect(await ship("web")).toMatchObject({ state: "waiting" });
+    await harness.runEffect(driveStarted({ organizationId: shop, key: head?.data.key ?? "", repositoryId: REPOSITORY, branch: "main" }, HEAD, [{ namespace: "shop", service: "web" }]));
+    expect(await ship("web")).toMatchObject({ state: "building", commit: HEAD });
+
+    // Another Service of the branch waits for the plan signed beside it, which stops.
+    const [plan] = await run(await tap(["api"], [{ name: "db" }]), rules(true));
+    expect([(await ship("api"))?.state, (await ship("web"))?.state]).toEqual(["waiting", "waiting"]);
+    await run(plan as Requested, { report: { rules: [], deploys: [{ namespace: "shop", ended: { status: "refused", message: "no" } }] } });
+    expect(await ship("api")).toMatchObject({ state: "failed", reason: expect.stringContaining("stopped first") });
+
+    for (const specs of [[], [{ name: "db" }]]) {
+      const lost = await tap(["web"], specs);
+      if (lost.data.ask.kind !== "signed_rules") throw new Error(lost.data.ask.kind);
+      await harness.runEffect(closeLostPlan(shop, lost.data.key, lost.data.ask));
+      expect(await ship("web")).toMatchObject({ state: "failed", reason: expect.stringContaining("Nothing shipped") });
+    }
+  } finally { await harness.stop(); }
+});
+
+it("ships a branch again when a push landed on it while a person signed settings with the image from before", async () => {
+  const harness = await startPostgresTestHarness();
+  try {
+    const shop = randomUUID();
+    await harness.pool.query("insert into organization(id,name,slug) values($1,'Shop','shop')", [shop]);
+    const inngest = new Inngest({ id: "driver-test" });
+    const send = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
+    const branch = (name: string) => ({ repositoryId: REPOSITORY, branch: name });
+    const landed = async (name: string, services = [{ namespace: "shop", service: name }], ends = true) => {
+      const drive = { organizationId: shop, key: `push:${randomUUID()}`, ...branch(name) };
+      await harness.runEffect(driveStarted(drive, HEAD, services));
+      if (ends) await harness.runEffect(driveEnded(drive, services.map((service) => ({ ...service, state: "live", reason: null }))));
+    };
+    const servers = (image: string) => asTestDouble<ConnectedRuntimeClient>()({
+      installedSpecs: () => Effect.succeed(asTestDouble<InstalledSpecs>()({ specs: [asTestDouble<InstalledSpecs["specs"][number]>()({ name: "main", container: asTestDouble<InstalledSpecs["specs"][number]["container"]>()({ image }) })], complete: true })),
+    });
+    type Requested = ReturnType<typeof driveRequested.create>;
+    /**
+     * The branches asked for once a plan that carries `a` for `main` is done, whose rules cover each of `branches`. The
+     * Servers ran `runs` before it. `picked` names a Service whose image the person picked in it.
+     */
+    const overtook = async (branches: string[], runs: string, { picked, meanwhile }: { picked?: string; meanwhile?: () => Promise<void> } = {}) => {
+      await harness.pool.query("update branch_ship set asked_key=null, asked_at=null");
+      send.mockClear();
+      const services = picked === undefined ? undefined : { ["a".repeat(32)]: { edit: { name: picked, edits: [{ image: { from: "nginx:1", to: "nginx:2" } }] } } };
+      const shipped = JSON.stringify({ namespace: "shop", services });
+      const queued: Requested[] = [];
+      const job = (event: Requested, result: DriveResult) => executeDriveDeploy({ event, step: asTestDouble<Parameters<typeof executeDriveDeploy>[0]["step"]>()({
+        run: async <T,>(id: string, work: () => T) => {
+          if (id !== "drive" && id !== "hand-out-rules") return work();
+          if (id === "drive") await meanwhile?.();
+          return result;
+        },
+        sendEvent: async (_id: string, events: Requested | Requested[]) => { queued.push(...[events].flat()); },
+      }) }, (effect) => harness.runEffect((effect as Effect.Effect<never, unknown, InngestClient | OrganizationRuntime>).pipe(
+        Effect.provideService(InngestClient, inngest),
+        Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()({ open: () => Effect.succeed({ status: "connected" as const, connected: servers(runs) }) })),
+      )));
+      const signed = driveRequested.create({ organizationId: shop, key: `signed:${randomUUID()}`, lane: "one", ask: {
+        kind: "signed_rules", builds: [], plan: { namespace: "shop", specs: [{ name: "main", container: { image: "a" } }], versions: [{}], shipped }, rules: [{}],
+      } });
+      await job(signed, { report: { deploys: [], rules: branches.map((name, index) =>
+        ({ rule: `r${index}`, generation: 2, branch: { repository_id: REPOSITORY, branch: name }, held: [machineId("a".repeat(32))], missed: [] })) } });
+      await job(queued[0] as Requested, { report: { rules: [], deploys: [{ namespace: "shop", ended: { status: "unchanged", left_behind: [] } }] } });
+      const { rows } = await harness.pool.query<{ branch: string }>("select branch from branch_ship where asked_key is not null order by branch");
+      return rows.map((row) => row.branch);
+    };
+
+    await landed("main");
+    await landed("other");
+    expect(await overtook(["main"], "b")).toEqual(["main"]);
+    expect(await overtook(["main"], "b", { picked: "main" })).toEqual([]);
+    // A setting signed after a rollback, however soon and by whatever clock, leaves the image the person went back to.
+    expect(await overtook(["main"], "a")).toEqual([]);
+    expect(await overtook(["main"], "a", { meanwhile: () => landed("main") })).toEqual(["main"]);
+
+    // A push still building lands after the plan by itself, unless it is past this Environment and at the next one.
+    await landed("main", undefined, false);
+    expect(await overtook(["main"], "b")).toEqual([]);
+    await landed("main", [{ namespace: "shop", service: "web" }, { namespace: "lab", service: "web" }], false);
+    expect(await overtook(["main"], "b")).toEqual(["main"]);
+  } finally { await harness.stop(); }
+});
+
+it("says why a push left a Service of its branch as it was", () => {
+  const ends = endsOf([asTestDouble<PushRule>()({ rule: "r1", namespace: "shop", services: ["web", "api"] })], { rules: [], deploys: [{
+    namespace: "shop", rule: "r1", ended: { status: "unchanged", left_behind: [] }, left_out: { api: "stopped" },
+  }] });
+  expect(ends).toMatchObject([{ service: "web", state: "unchanged" }, { service: "api", state: "failed", reason: expect.stringContaining("stopped") }]);
 });

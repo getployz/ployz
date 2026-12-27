@@ -5,17 +5,21 @@ import { useMemo } from "react";
 import { stageDraftEditServerFn, stageGithubServiceServerFn } from "#/modules/drafts/drafts.functions";
 import type { StageAction } from "#/modules/drafts/drafts.server";
 import { ranOf } from "./deploy-plan";
+import { type FirstBuilds, lessBuilding } from "./environment-model";
 import { useLiveCluster, useLiveNamespace } from "./live-cluster-provider";
-import { ranStagingQueryOptions, stagingQueryOptions } from "./staging.queries";
+import { firstBuildsQueryOptions, ranStagingQueryOptions, stagingQueryOptions } from "./staging.queries";
 
 /** A new Service as a person picks it from GitHub. */
 export type GithubPick = Omit<Parameters<typeof stageGithubServiceServerFn>[0]["data"], "organizationSlug" | "namespace">;
+
+const NO_BUILDS: FirstBuilds = {};
 
 export const stagingKey = (namespace: string) => ["stage", namespace] as const;
 
 /**
  * What is staged in Cloud's inbox and doesn't run yet, and a way to stage another edit. A staged change every Server
- * already runs, whoever deployed it, is left out here and dropped from the inbox.
+ * already runs, whoever deployed it, is left out here and dropped from the inbox. `toDeploy` also leaves out a Service
+ * whose first build a person already signed for, while it runs.
  */
 export function useStaging(namespace: string) {
   const { organizationSlug } = useLiveCluster();
@@ -29,6 +33,9 @@ export function useStaging(namespace: string) {
     return { patch: ran === null ? staged : dropShipped(staged, ran, ran), ran };
   }, [staging.data, live, namespace]);
   useQuery(ranStagingQueryOptions(organizationSlug, namespace, staging.data?.revision ?? 0, ran));
+  const sources = staging.data?.sources;
+  const builds = useQuery(firstBuildsQueryOptions(organizationSlug, namespace, Object.keys(sources ?? {}).length > 0)).data ?? NO_BUILDS;
+  const toDeploy = useMemo(() => lessBuilding(patch, builds), [patch, builds]);
   const { queryKey } = options;
   const stage = useMutation({
     mutationKey: stagingKey(namespace),
@@ -44,5 +51,5 @@ export function useStaging(namespace: string) {
     mutationFn: (pick: GithubPick) => stageGithubServiceServerFn({ data: { organizationSlug, namespace, ...pick } }),
     onSuccess: (saved) => queryClient.setQueryData(queryKey, saved),
   });
-  return { staging, patch, sources: staging.data?.sources, problem: staging.data?.problem ?? null, stage, stageFromGithub };
+  return { staging, patch, toDeploy, sources, builds, problem: staging.data?.problem ?? null, stage, stageFromGithub };
 }
