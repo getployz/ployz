@@ -68,6 +68,9 @@ const FAN_MACHINE = "machine-fan";
 const FAN_SERVICE = "fan";
 const LOOP_SERVICE = "loop";
 const LOOP_EVENTS = 590;
+const PLACED_SERVICE = "placed";
+/** A range that starts and ends inside a second, with a crash on its first and last millisecond and one just outside each. */
+const PLACED = { from: (NOW - 200) * 1000 + 250, to: (NOW - 100) * 1000 + 750 } as const;
 /** Two buckets of ten seconds that the read window below covers. */
 const TIMES = [NOW - 120, NOW - 60] as const;
 
@@ -212,6 +215,25 @@ async function seed() {
       "ployz.exit.reason": "out_of_memory", "ployz.event.id": `${org}-event`,
     },
   })));
+  const placed = (event: string, at: number, reasons: { readonly log?: string; readonly resource?: string }) => ({
+    Timestamp: new Date(at).toISOString(), Body: "container exited",
+    ResourceAttributes: {
+      "ployz.org": "org-a", "ployz.machine": MACHINE, "ployz.namespace": NAMESPACE, "ployz.service.name": PLACED_SERVICE, "ployz.event.id": event, "container.id": event,
+      ...(reasons.resource !== undefined && { "ployz.exit.reason": reasons.resource }),
+    },
+    LogAttributes: reasons.log === undefined ? {} : { "ployz.exit.reason": reasons.log },
+  });
+  await insert("otel_logs", [
+    placed("before", PLACED.from - 1, { log: "exit_nonzero" }),
+    placed("first", PLACED.from, { log: "exit_nonzero" }),
+    placed("resource-only", PLACED.from + 1000, { resource: "exit_nonzero" }),
+    placed("both", PLACED.from + 2000, { log: "out_of_memory", resource: "exit_nonzero" }),
+    placed("emptied", PLACED.from + 3000, { log: "", resource: "exit_nonzero" }),
+    placed("twice", PLACED.from + 4000, { log: "exit_nonzero" }),
+    placed("twice", PLACED.from + 4000, { log: "exit_nonzero" }),
+    placed("last", PLACED.to, { resource: "exit_nonzero" }),
+    placed("after", PLACED.to + 1, { resource: "exit_nonzero" }),
+  ]);
 }
 
 const range = { window: { from: (NOW - 300) * 1000, to: NOW * 1000 }, stepMs: 60_000 };
@@ -274,6 +296,20 @@ it("keeps the newest crash events and counts every one when a replica crashes mo
   expect(await asOrganization(countCrashEvents("org-a", hour, { ...filter, namespaces: [] }))).toEqual({ oomKills: 0, exits: 0 });
   expect(await asOrganization(countCrashEvents("org-a", hour, { machine: "another-machine" }))).toEqual({ oomKills: 0, exits: 0 });
   expect(await asOrganization(countCrashEvents("org-b", hour, filter))).toEqual({ oomKills: 0, exits: 0 });
+}, 60_000);
+
+it("finds a crash whichever attributes hold its reason, once, to the millisecond at both ends of the range", async () => {
+  const placed = { window: PLACED, stepMs: 60_000 };
+  const filter = { namespace: NAMESPACE, service: PLACED_SERVICE };
+  expect((await asOrganization(readCrashEvents("org-a", placed, filter))).map((crash) => [crash.container, crash.at - PLACED.from, crash.reason])).toEqual([
+    ["first", 0, "exit_nonzero"],
+    ["resource-only", 1000, "exit_nonzero"],
+    ["both", 2000, "out_of_memory"],
+    ["twice", 4000, "exit_nonzero"],
+    ["last", PLACED.to - PLACED.from, "exit_nonzero"],
+  ]);
+  expect(await asOrganization(countCrashEvents("org-a", placed, filter))).toEqual({ oomKills: 1, exits: 4 });
+  expect(await asOrganization(readCrashEvents("org-b", placed, filter))).toEqual([]);
 }, 60_000);
 
 it("reads a managed Volume's writes for the session's Organization alone, once, into the Service's disk", async () => {
