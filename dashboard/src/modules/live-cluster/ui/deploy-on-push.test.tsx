@@ -14,7 +14,7 @@ import { ServiceDeployOnPush } from "./deploy-on-push";
 
 const NAMESPACE = "shop--production";
 const generation = (number: number, ended: boolean) => ({ templates: {}, rule: { signatures: [], body: JSON.stringify({
-  rule: "r1", generation: number, namespace: NAMESPACE, machines: ["a"], ended, services: [{ name: "web" }, { name: "worker" }],
+  rule: "r1", generation: number, issued_at: number, namespace: NAMESPACE, machines: ["a"], ended, services: [{ name: "web" }, { name: "worker" }],
   source: { repository_id: 42, repository: "acme/web", branch: "main", events: ["push"] },
 }) } });
 
@@ -59,10 +59,11 @@ async function turnOff(after: { readonly holder: Held | null; readonly other: He
   return success;
 }
 
-it("says off, and drops the branch, once the Server that deployed it holds the end", async () => {
+it("says off, drops the branch and offers it again once the Server that deployed it holds the end", async () => {
   const success = await turnOff({ holder: [generation(2, true)], other: [] });
   await waitFor(() => expect(success).toHaveBeenCalledWith("Pushes to acme/web main no longer deploy."));
-  await waitFor(() => expect(screen.queryByText("Deploy on push")).toBeNull());
+  await screen.findByRole("button", { name: "Turn on deploy on push from acme/web main" });
+  expect(screen.queryByText(/acme\/web/u)).toBeNull();
 });
 
 it.each([
@@ -73,5 +74,6 @@ it.each([
   const success = await turnOff(after);
   expect((await screen.findByRole("alert")).textContent).toBe(said);
   expect(screen.getByText(/^Each push to/u)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Turn on/u })).toBeNull();
   expect(success).not.toHaveBeenCalled();
 });

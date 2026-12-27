@@ -22,6 +22,9 @@ const built = (image: string) => image.startsWith("ployz-build/");
 /** Whether `pin` is `tag` pinned to a digest, as `ployz_core::authority::deploy::pins_tag` reads it. */
 export const pinsTag = (tag: string, pin: string) => pin.startsWith(`${tag}@`) && byDigest(pin) && pin.length === tag.length + 72;
 
+/** A running Service that deploys on push again, under the rule a person ended for its branch. */
+export type TurnsOn = { readonly service: string; readonly rule: string; readonly repositoryId: number; readonly branch: string };
+
 export type Prepared =
   | { readonly kind: "nothing" }
   | { readonly kind: "conflicts"; readonly conflicts: ReadonlyArray<PatchConflict> }
@@ -34,6 +37,7 @@ export type Prepared =
     readonly specs: ReadonlyArray<RequestedServiceSpec>;
     /** Each new Service that builds from GitHub: a rule covers it, and its first build starts it. */
     readonly added: ReadonlyArray<AddedFromGithub>;
+    readonly turnsOn: TurnsOn | null;
     readonly removals: ReadonlyArray<string>;
     /** The tags to pin before signing. */
     readonly tags: ReadonlyArray<string>;
@@ -72,8 +76,11 @@ export function prepare(staged: Patch, live: LiveNamespace, sealedHere: Iterable
   const tags = [...new Set(specs.map((spec) => spec.container.image).filter((image) => !byDigest(image) && !built(image)))];
   return {
     kind: "ready", lines: signedLines(staged, live.installed, live.complete, sealedHere, live.stopped, live.replaced),
-    files: stagedFiles(staged, live.installed, live.complete), specs, added, removals: landed.removals, tags };
+    files: stagedFiles(staged, live.installed, live.complete), specs, added, turnsOn: null, removals: landed.removals, tags };
 }
+
+/** Deploy on push turned on again, alone: nothing staged is signed beside it. */
+const turningOn = (turnsOn: TurnsOn): Prepared => ({ kind: "ready", lines: [], files: [], specs: [], added: [], turnsOn, removals: [], tags: [] });
 
 export type Pinned = { readonly ok: true; readonly specs: RequestedServiceSpec[]; readonly pins: ReadonlyArray<{ readonly tag: string; readonly image: string }> }
   | { readonly ok: false; readonly why: string };
@@ -100,12 +107,17 @@ export function pinSpecs(specs: ReadonlyArray<RequestedServiceSpec>, pins: Reado
   return { ok: true, specs: pinned, pins: [...byTag].map(([tag, image]) => ({ tag, image })) };
 }
 
-/** Staging as it stood when a person asked to deploy it or opened Details. Later edits wait for the next Deploy. */
-export type Review = {
+/** What to sign alone: a part of staging, or deploy on push turned on again. */
+export type Part = {
   /** What is signed: every staged change, or only a part such as the new Services that make a template's Volumes. */
   readonly signs: Patch;
   /** Staging's own copy of `signs`, which leaves staging once it runs. */
   readonly staged: Patch;
+  readonly turnsOn?: TurnsOn;
+};
+
+/** Staging as it stood when a person asked to deploy it or opened Details. Later edits wait for the next Deploy. */
+export type Review = Part & {
   readonly prepared: Prepared;
   /** Each secret handed over or address hidden, in a sentence. */
   readonly warnings: ReturnType<typeof secretWarnings>;
@@ -114,12 +126,13 @@ export type Review = {
 };
 
 export function reviewOf(
-  { signs, staged }: Pick<Review, "signs" | "staged">, live: LiveNamespace, sealedHere: Iterable<string>, sources: StagedSources = {},
+  part: Part, live: LiveNamespace, sealedHere: Iterable<string>, sources: StagedSources = {},
 ): Review {
-  const prepared = prepare(signs, live, sealedHere, sources);
+  const { signs, turnsOn } = part;
+  const prepared = turnsOn === undefined ? prepare(signs, live, sealedHere, sources) : turningOn(turnsOn);
   const silent = live.unanswered.map(({ name }) => name);
   return {
-    signs, staged, prepared, silent, running: new Set(live.installed.map((spec) => spec.name)),
+    ...part, prepared, silent, running: new Set(live.installed.map((spec) => spec.name)),
     warnings: prepared.kind === "ready" ? secretWarnings(signs, prepared.lines, silent) : [],
   };
 }
@@ -154,8 +167,9 @@ export function shippedNow(staged: Patch, added: ReadonlyArray<AddedFromGithub>)
   return now.length === 0 ? rest : { ...rest, new: now };
 }
 
-/** The branches `added` first builds from, each with the Services it starts. */
-export function firstBuildsOf(added: ReadonlyArray<AddedFromGithub>) {
+/** The branches a Deploy builds at once, each with the Services it starts or turns on. */
+export function firstBuildsOf({ added, turnsOn }: Pick<Extract<Prepared, { kind: "ready" }>, "added" | "turnsOn">) {
+  if (turnsOn !== null) return [{ repositoryId: turnsOn.repositoryId, branch: turnsOn.branch, services: [turnsOn.service] }];
   const builds = new Map<string, { repositoryId: number; branch: string; services: string[] }>();
   for (const { spec, source: { repository_id: repositoryId, branch } } of added) {
     const key = `${repositoryId} ${branch}`;

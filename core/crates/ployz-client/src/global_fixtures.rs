@@ -212,6 +212,7 @@ pub fn covering(namespace: &str) -> ployz_core::RuleInstall {
                 build: serde_json::from_value(build).unwrap(),
             },
         }],
+        turned_on: Vec::new(),
         present: None,
         repositories: Vec::new(),
         seed: ployz_core::RuleId::from_bytes([5; 16]),

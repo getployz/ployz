@@ -68,6 +68,7 @@ fn asked(held: Vec<RuleInstall>) -> RulesAsked {
         running: Vec::new(),
         removed: BTreeSet::new(),
         added: Vec::new(),
+        turned_on: Vec::new(),
         present: None,
         repositories: Vec::new(),
         seed: RuleId::from_bytes([3; 16]),
@@ -284,6 +285,60 @@ fn a_deploy_never_turns_an_ended_rule_back_on() {
     assert_eq!(next.rule.rule, first.rule.rule);
     assert!(next.rule.generation > off.rule.open().unwrap().generation);
     assert_eq!((covers(&next), next.rule.ended), (vec!["docs"], false));
+}
+
+fn turned_on(service: &str, rule: &RuleToSign) -> TurnedOn {
+    TurnedOn {
+        service: name(service),
+        rule: rule.rule.rule,
+    }
+}
+
+#[test]
+fn turning_a_service_on_again_covers_it_alone_with_the_settings_it_runs() {
+    let first = shop();
+    let off = ended(&first);
+    let mut asked = asked(vec![held(&first), off.clone()]);
+    asked.running = vec![
+        runs(&spec("web", "changed while off")),
+        runs(&spec("web", "older copy")),
+        runs(&spec("api", "new")),
+    ];
+    asked.turned_on = vec![turned_on("web", &first)];
+    let [next] = sign(&asked, &[]).try_into().unwrap();
+    assert_eq!(next.rule.rule, first.rule.rule);
+    assert!(next.rule.generation > off.rule.open().unwrap().generation);
+    assert_eq!((covers(&next), next.rule.ended), (vec!["web"], false));
+    assert_eq!(greets(&next, "web"), "changed while off");
+    let context = |sign: &RuleToSign| {
+        let web = sign.rule.service(&name("web")).unwrap();
+        web.policy.clone().unwrap().context
+    };
+    assert_eq!(context(&next), context(&first));
+    // Api deployed nothing on push before, so nothing ends for it.
+    assert_eq!(next.summary.withdrawn, Vec::<ServiceName>::new());
+}
+
+#[test]
+fn a_service_no_ended_rule_names_or_a_live_one_covers_cannot_be_turned_on() {
+    let first = shop();
+    let namespace = namespace();
+    let refused = |held, service| {
+        let mut asked = asked(held);
+        asked.running = vec![runs(&spec(service, "new"))];
+        asked.turned_on = vec![turned_on(service, &first)];
+        (asked.draft((CLUSTER, &namespace), &[], (at(5_000), PASSKEY))).unwrap_err()
+    };
+    assert!(matches!(
+        refused(vec![held(&first)], "web"),
+        RuleDraftError::AlreadyOn(service) if service == name("web")
+    ));
+    for held in [vec![ended(&first)], Vec::new()] {
+        assert!(matches!(
+            refused(held, "docs"),
+            RuleDraftError::NoBranch(service) if service == name("docs")
+        ));
+    }
 }
 
 /// A Patch lands on specs that name each Volume as the Server does, which the wire can't say.

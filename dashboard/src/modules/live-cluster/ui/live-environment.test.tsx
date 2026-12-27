@@ -6,7 +6,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { asTestDouble } from "#/lib/test-double";
 import { containerFixture } from "#/modules/runtime/runtime-rows.test-fixture";
+import { organizationStateQueryOptions } from "#/modules/organization/organization-state.queries";
+import * as approval from "#/modules/passkeys/passkey-approval";
 import { signDeploy } from "../deploy-plan";
 import { Fleet, readNamespace } from "../live-cluster";
 import * as functions from "../live-cluster.functions";
@@ -54,6 +57,7 @@ async function openPage(settled: boolean, path = "?details=true", held: { rules:
   const staging = stagingQueryOptions("ada", NAMESPACE).queryKey;
   client.setQueryData(liveNamespaceQuery(fleet, NAMESPACE).queryKey, await readNamespace(fleet, NAMESPACE));
   client.setQueryData(repositoryNamesQuery("ada").queryKey, []);
+  client.setQueryData(organizationStateQueryOptions("ada").queryKey, asTestDouble<never>()({ addFromGithub: true }));
   const stage = (now: ReturnType<typeof staged>) => {
     vi.spyOn(functions, "environmentStagingServerFn").mockResolvedValue(now);
     client.setQueryData(staging, now);
@@ -69,7 +73,7 @@ async function openPage(settled: boolean, path = "?details=true", held: { rules:
   const environment = createRoute({ getParentRoute: () => project, path: "$projectSlug/$environmentSlug" });
   const canvas = createRoute({ getParentRoute: () => environment, id: "_canvas", component: () => <><LiveEnvironment namespace={NAMESPACE}><Outlet /></LiveEnvironment><HistoryPage place={PLACE} namespace={NAMESPACE} /></> });
   const index = createRoute({ getParentRoute: () => canvas, path: "/" });
-  const service = createRoute({ getParentRoute: () => canvas, path: "services/$serviceId", component: () => <ServicePage params={{ ...PLACE, serviceId: "new:api" }} namespace={NAMESPACE} /> });
+  const service = createRoute({ getParentRoute: () => canvas, path: "services/$serviceId", component: () => <ServicePage params={{ ...PLACE, ...service.useParams() }} namespace={NAMESPACE} /> });
   const router = createRouter({
     routeTree: root.addChildren([signedIn.addChildren([organization.addChildren([project.addChildren([environment.addChildren([canvas.addChildren([index, service])])])])])]),
     history: createMemoryHistory({ initialEntries: [`/cloud/ada/shop/prod${path}`] }),
@@ -128,7 +132,7 @@ async function ruleFor(...names: string[]) {
     source: { repository: "acme/shop", repository_id: 42, owner_id: 7, branch: "main", root_dir: "/", build: { buildMethod: "dockerfile" as const, dockerfilePath: null, command: null } },
   }));
   const push = await reviewPush(await readNamespace(fleet, NAMESPACE), {
-    namespace: NAMESPACE, specs: [], removals: [], added, staging: {}, repositories: [],
+    namespace: NAMESPACE, specs: [], removals: [], added, turnsOn: null, staging: {}, repositories: [],
   }, await readHeldRules(fleet));
   if (!push.ok) throw new Error(push.why);
   return (await signDeploy({ cluster: KEY, namespace: NAMESPACE, specs: [], rules: push.asked }, async (body) => ({ body, signatures: [] }))).rules;
@@ -159,6 +163,30 @@ it("signs only what Details showed, and shows it again when a branch's rule chan
 
   await deploy();
   await waitFor(() => expect(prompted).toHaveBeenCalledOnce());
+});
+
+it("turns a Service's ended branch on again for it alone, beside nothing staged, and builds the branch at once", async () => {
+  vi.spyOn(approval, "approve").mockImplementation(async ({ answer }) => answer(async (body) => ({ body, signatures: [] })));
+  const handOff = vi.spyOn(functions, "handOffDeployServerFn").mockResolvedValue({ handedOff: true });
+  const { autoDeployRuleEndBody } = await import("@ployz/sdk/authority");
+  const [on] = await ruleFor("web", "db");
+  if (on === undefined) throw new Error("no rule");
+  const { rule } = JSON.parse(on.rule.body);
+  const end = autoDeployRuleEndBody({ namespace: NAMESPACE, rules: [on.rule], sources: [], target: [] }, { rule, issued_at: Date.now(), signer: "passkey" });
+  await openPage(true, `/services/${serviceId("web")}`, { rules: [{ ...on, rule: { body: end.body, signatures: [] } }] });
+
+  fireEvent.click(await screen.findByRole("button", { name: "Turn on deploy on push from acme/shop main" }));
+  const details = await screen.findByRole("region", { name: "Resource inspector" });
+  expect((await within(details).findByText(/^Deploy on push:/u)).textContent).toBe("Deploy on push: acme/shop main → web. Anyone who can push to main can ship to it.");
+  expect(within(details).getByText(/^Deploys the newest commit on/u).textContent).toContain("Dockerfile");
+  await act(async () => { fireEvent.click(within(details).getByRole("button", { name: "Deploy" })); });
+
+  await waitFor(() => expect(handOff).toHaveBeenCalledOnce());
+  const sent = handOff.mock.calls[0]?.[0].data;
+  expect(sent).toMatchObject({ builds: [{ repositoryId: 42, branch: "main", services: ["web"] }], shipped: JSON.stringify({ namespace: NAMESPACE }), removals: [] });
+  const plan = JSON.parse(sent?.plan ?? "");
+  expect([plan.specs, plan.versions]).toEqual([[], []]);
+  expect(plan.rules.map((signed: RuleInstall) => JSON.parse(signed.rule.body))).toMatchObject([{ rule, ended: false, services: [{ name: "web" }] }]);
 });
 
 it("keeps a Service whose first build runs on deploy on push when another's settings are signed, and names one that was discarded", async () => {

@@ -66,6 +66,14 @@ pub struct AddedFromGithub {
     pub source: ServiceSource,
 }
 
+/// A running Service that deploys on push again, by the rule a person ended for its branch.
+#[derive(Clone, Debug, PartialEq, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct TurnedOn {
+    pub service: ServiceName,
+    pub rule: RuleId,
+}
+
 /// What the rules a Deploy signs are drafted from.
 #[derive(Clone, Debug, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -85,6 +93,9 @@ pub struct RulesAsked {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<AddedFromGithub>>")]
     pub added: Vec<AddedFromGithub>,
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<TurnedOn>>")]
+    pub turned_on: Vec<TurnedOn>,
     /// Every Service that a Server runs or last ran, or that is still staged. The rest of a
     /// rule's Services were discarded before a build shipped them. `None` when that can't be
     /// told.
@@ -117,11 +128,13 @@ impl RulesAsked {
     /// - the rule each of `added` ships under: the live one of its branch, now covering it
     ///   too, else a rule of its own. Adding to a branch whose rule a person ended covers the
     ///   added Services alone.
+    /// - the next generation of each ended rule that `turned_on` names, covering the Services
+    ///   named alone, each with the settings it runs with now.
     ///
-    /// A new image alone signs no rule, since a push replaces it anyway. An ended rule stays
-    /// ended. A Service the Deploy leaves alone keeps the settings it runs with. A rule signed
-    /// again takes its repository's present name and lets go of discarded Services; neither
-    /// alone signs one, since a CI key may deploy a new image and can't sign a rule.
+    /// A new image alone signs no rule, since a push replaces it anyway. Any other ended rule
+    /// stays ended. A Service the Deploy leaves alone keeps the settings it runs with. A rule
+    /// signed again takes its repository's present name and lets go of discarded Services;
+    /// neither alone signs one, since a CI key may deploy a new image and can't sign a rule.
     ///
     /// # Errors
     /// Returns a [`RuleDraftError`] naming what keeps a Service from its rule.
@@ -152,17 +165,25 @@ impl RulesAsked {
             signer,
         };
         let mut rules = Vec::new();
-        for (held, kept) in self.newest(cluster, namespace) {
+        let newest = self.newest(cluster, namespace);
+        self.can_turn_on(&newest)?;
+        for (held, kept) in newest {
             let adding = (kept.source.github())
                 .and_then(|github| added.remove(&(github.repository_id, github.branch.clone())));
             let renewed = match kept.ended {
-                true => Renewed::default(),
+                true => self.turned_on(&kept, landing)?,
                 false => self.renewed((&kept, &held.templates), landing)?,
             };
             if adding.is_none() && !renewed.changed {
                 continue;
             }
             let mut basis = basis(namespace, vec![held.rule.clone()], adding.as_deref());
+            let mut source = self.named_now(&kept.source);
+            if kept.ended
+                && let RuleSource::Github(github) = &mut source
+            {
+                github.builder = Builder::pinned();
+            }
             let mut rule = match adding.as_deref() {
                 Some(adding @ [first, ..]) => {
                     let terms = terms(&first.source, Some(&kept), kept.rule);
@@ -170,7 +191,7 @@ impl RulesAsked {
                 }
                 _ => AutoDeployRule {
                     generation: kept.next(issued_at),
-                    source: self.named_now(&kept.source),
+                    source,
                     machines: machines.clone(),
                     services: Vec::new(),
                     issued_at,
@@ -241,6 +262,50 @@ impl RulesAsked {
         let mut newest: Vec<_> = newest.into_values().collect();
         newest.sort_by_key(|(_, rule)| rule.ended);
         newest
+    }
+
+    /// Refuse a Service in `turned_on` that a live rule of `newest` covers, or whose ended rule
+    /// says nothing of how it builds.
+    fn can_turn_on(&self, newest: &[(&RuleInstall, AutoDeployRule)]) -> Result<(), RuleDraftError> {
+        for TurnedOn { service, rule } in &self.turned_on {
+            let mut covering = (newest.iter())
+                .filter_map(|(_, kept)| Some((kept, kept.service(service)?)))
+                .peekable();
+            if covering.peek().is_some_and(|(kept, _)| !kept.ended) {
+                return Err(RuleDraftError::AlreadyOn(service.clone()));
+            }
+            if !covering.any(|(kept, held)| kept.rule == *rule && held.image_from.is_none()) {
+                return Err(RuleDraftError::NoBranch(service.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    /// What the ended rule `kept` approves of its Services in `turned_on`. Its own specs may
+    /// be older than what runs: nothing signed them again while it was off.
+    fn turned_on(
+        &self,
+        kept: &AutoDeployRule,
+        landing: &[RequestedServiceSpec],
+    ) -> Result<Renewed, RuleDraftError> {
+        let mut renewed = Renewed::default();
+        for service in &kept.services {
+            let name = &service.name;
+            if !(self.turned_on.iter()).any(|on| on.rule == kept.rule && on.service == *name) {
+                continue;
+            }
+            let lands = landing.iter().find(|spec| spec.name == *name).cloned();
+            let runs = self.running.iter().find(|spec| spec.name == *name);
+            let spec = (lands.or_else(|| runs.map(ResolvedServiceSpec::to_requested)))
+                .ok_or_else(|| RuleDraftError::NotSaved(name.clone()))?;
+            let spec = templated(spec);
+            renewed
+                .services
+                .push(approved(service, &spec, &kept.namespace)?);
+            renewed.specs.push(spec);
+            renewed.changed = true;
+        }
+        Ok(renewed)
     }
 
     /// What the next generation of the live rule `kept` approves for the Services it already

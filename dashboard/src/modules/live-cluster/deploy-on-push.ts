@@ -15,6 +15,7 @@ const Rule = Schema.fromJsonString(Schema.Struct({
   source: Schema.Struct({ repository_id: Schema.Number, repository: Schema.String, branch: Schema.String, events: Schema.Array(Schema.String) }),
   services: Schema.Array(Schema.Struct({ name: Schema.String })),
   ended: Schema.Boolean,
+  issued_at: Schema.Number,
   preview: Schema.optional(Schema.Unknown),
 }));
 
@@ -38,6 +39,8 @@ export type BranchRule = {
   readonly repository: string;
   readonly branch: string;
   readonly services: ReadonlyArray<string>;
+  /** When a person signed this generation, in Unix milliseconds. */
+  readonly issuedAt: number;
   readonly install: RuleInstall;
   readonly state: BranchState;
   readonly known: ReadonlyArray<Generation>;
@@ -63,6 +66,7 @@ function told(known: ReadonlyArray<Generation>, names: ReadonlyMap<string, strin
     repository: body.source.repository,
     branch: body.source.branch,
     services: body.services.map(({ name }) => name),
+    issuedAt: body.issued_at,
     install,
     state: body.ended && on.length === 0 && unconfirmed.length === 0
       ? { kind: "off" }
