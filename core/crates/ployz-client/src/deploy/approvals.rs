@@ -198,6 +198,7 @@ impl KeptVersions {
 /// creation whose unchecked statements hold a forget, so forgets go first and the rest
 /// stop at that many. `None` when no row holds a signature.
 fn join(mut rows: Vec<KeptServiceVersion>) -> Option<KeptServiceVersion> {
+    rows.retain(|kept| !kept.signed.is_empty());
     rows.sort_by_key(|kept| std::cmp::Reverse(kept.kept_at));
     let mut rows = rows.into_iter();
     let mut joined = rows.next()?;

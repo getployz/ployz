@@ -425,6 +425,34 @@ async fn a_finished_build_ships_only_while_its_commit_is_the_newest() {
     server.present("web").await.unwrap();
 }
 
+#[tokio::test]
+async fn a_push_is_kept_by_the_commit_it_runs_and_still_counts_as_its_build() {
+    let server = Rebuilt::start().await;
+    let admitted = server.present("web").await.unwrap();
+    let kept = admitted.kept.unwrap();
+    assert_eq!((kept.commit, kept.signed.len()), (Some(commit()), 0));
+
+    let ContainerWant::Running {
+        container: RunTarget::New(new),
+        ..
+    } = want_named("web")
+    else {
+        unreachable!("a new container");
+    };
+    let (namespace, spec) = (new.slot.namespace, new.resolved_spec);
+    let specs = server.machine.docker().unwrap().specs();
+    (specs.test_made_by(1, (&namespace, &spec), Some(&kept), &admitted.by)).await;
+    let serving = ployz_core::RecallVersionsRequest {
+        namespace,
+        service: spec.name,
+        service_id: spec.service_id,
+        versions: admitted.by.rule_build().into_iter().collect(),
+        rule: None,
+    };
+    let memories = specs.recall_versions(serving).await.unwrap();
+    assert!(matches!(memories.as_slice(), [memory] if memory.last_run.is_some()));
+}
+
 /// The same commit ships again after its copy failed, and not after a later copy took over,
 /// as a person's rollback does, until the branch comes back to it.
 #[tokio::test]

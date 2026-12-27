@@ -1,5 +1,5 @@
 //! What one Server keeps of each Service it ran: the signed versions that admitted its
-//! creations, and how its recent creations ended. Each list holds at most
+//! creations, what pushes ran, and how its recent creations ended. Each holds at most
 //! [`KEPT_PER_SERVICE`] rows per [`ServiceId`], newest first, and outlives the Service's
 //! last copy on the Server.
 //!
@@ -17,7 +17,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// How many versions, and how many deploy outcomes, a Server keeps per Service.
+/// How many signed versions, pushes and deploy outcomes each a Server keeps per Service.
 pub const KEPT_PER_SERVICE: u32 = 10;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -31,7 +31,8 @@ pub struct ServiceVersions {
     pub versions: Vec<KeptServiceVersion>,
 }
 
-/// One spec this Server created a copy of under signed versions, with those versions.
+/// One spec this Server created a copy of under signed versions, with those versions, or for
+/// a push to a branch, with none.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct KeptServiceVersion {
     /// The digest the versions sign.
@@ -51,6 +52,10 @@ pub struct KeptServiceVersion {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub source_tag: Option<String>,
+    /// The commit a push built `spec`'s image from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub commit: Option<CommitSha>,
     /// When this Server last created a copy under it, on its own clock.
     pub kept_at: Timestamp,
 }
