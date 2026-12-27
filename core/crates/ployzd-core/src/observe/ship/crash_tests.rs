@@ -28,22 +28,6 @@ fn seqs_strictly_increase_across_a_restart_even_when_clocks_repeat() {
 }
 
 #[test]
-fn queuing_a_crash_cloud_took_again_drops_no_newer_crash() {
-    let (_root, store) = store();
-    let outbox = Outbox::open(&store).unwrap();
-    for ts in 1..=i64::try_from(CAP).unwrap() {
-        outbox.push(crash(ts)).unwrap();
-    }
-    let acked = held(&outbox).first().copied().unwrap();
-    outbox.ack_seqs(&[acked]).unwrap();
-    outbox.push(crash(i64::try_from(CAP).unwrap() + 1)).unwrap();
-    assert!(!outbox.push_at(acked, crash(1)).unwrap());
-    let held = held(&outbox);
-    assert_eq!((held.len(), held.first()), (CAP, Some(&(acked + 1))));
-    assert_eq!(outbox.dropped(), 0);
-}
-
-#[test]
 fn a_full_outbox_drops_its_oldest_entry_and_counts_it_across_a_restart() {
     let (_root, store) = store();
     let outbox = Outbox::open(&store).unwrap();

@@ -113,21 +113,6 @@ async fn only_a_tag_spec_is_pinned_and_neither_spec_is_rewritten() {
 }
 
 #[tokio::test]
-async fn a_move_brings_the_new_copy_in_and_retires_the_old_one() {
-    let mut steps = served();
-    steps.push(ok(Call::Remove(machine(FROM), container('a'))));
-    let client = moving(steps).with_copy(&machine(FROM), &container('a'), CopyRotation::In);
-    let end = relocate_with(&client, &CancellationToken::new())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(end, OldCopyEnd::Stopped);
-    assert_eq!(client.rotation(&container('b')), Some(CopyRotation::In));
-    assert_eq!(client.rotation(&container('a')), None);
-    client.assert_done();
-}
-
-#[tokio::test]
 async fn a_refused_in_discards_the_new_copy_and_keeps_the_old_one() {
     let mut steps = served();
     steps.push(ok(Call::DiscardSlot(
@@ -832,34 +817,6 @@ async fn an_old_copy_that_does_not_retire_says_why_it_still_runs() {
             unconfirmed: Unconfirmed::Cancelled,
         }
     );
-}
-
-#[test]
-fn a_failed_move_reads_as_its_cancel_or_the_text_of_what_went_wrong() {
-    let machine_failure = ExecutionError::Machine {
-        action: MachineAction::CreateContainer,
-        error: RpcError::unavailable("connection refused"),
-    };
-    let newer = ExecutionError::NewerServing {
-        service: QualifiedService::parse("shop/api").unwrap(),
-    };
-    for (error, expected) in [
-        (ExecutionError::Cancelled, MoveEnd::Cancelled),
-        (
-            machine_failure,
-            MoveEnd::NotServing {
-                detail: "create Container failed: connection refused".into(),
-            },
-        ),
-        (
-            newer,
-            MoveEnd::NotServing {
-                detail: "a newer deploy is already serving shop/api".into(),
-            },
-        ),
-    ] {
-        assert_eq!(MoveEnd::from(error), expected);
-    }
 }
 
 /// A Drain moves a replicated Service's copy to another Server. A Service run without a

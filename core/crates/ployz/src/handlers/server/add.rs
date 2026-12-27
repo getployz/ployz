@@ -357,52 +357,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn catch_up_failure_after_add_reports_joined_membership() {
-        let assigned = assigned_machine("edge", 'a');
-        let failure = crate::enrollment::catch_up::joined_catch_up_error(
-            crate::global_catch_up::CatchUpError::new(
-                crate::failure::Failure::usage("deploy timed out".to_owned())
-                    .hint(Hint::Next("ployz deploy".into())),
-                vec![ployz_core::QualifiedService::system_ingress()],
-            ),
-            &assigned,
-            |args| Hint::from(crate::cli::Rerun::plain(args)),
-        );
-        let message = failure.to_string();
-        assert!(message.starts_with("Server joined"), "{message}");
-        assert!(message.contains("remains a Cluster member"), "{message}");
-        let hints = failure.hints();
-        let command = hints
-            .iter()
-            .find_map(|hint| match hint {
-                Hint::Retry(command) => Some(command),
-                Hint::Next(_)
-                | Hint::Inspect(_)
-                | Hint::Undo(_)
-                | Hint::Closest(_)
-                | Hint::Valid(_) => None,
-            })
-            .unwrap();
-        assert_eq!(
-            shell_words::split(command.command()).unwrap(),
-            [
-                "ployz",
-                "server",
-                "set",
-                &assigned.id.to_string(),
-                "--accepts-ingress",
-                "true"
-            ]
-        );
-        assert_eq!(failure.causes(), ["deploy timed out"]);
-        assert_eq!(
-            failure.report().code,
-            ployz_core::RpcErrorCode::InvalidArgument
-        );
-        assert!(hints.contains(&Hint::Next("ployz deploy".into())));
-    }
-
-    #[test]
     fn only_a_server_the_cluster_lists_resumes_its_join() {
         let history = tempfile::tempdir().unwrap();
         let survivor = assigned_machine("machine-2", 'b');

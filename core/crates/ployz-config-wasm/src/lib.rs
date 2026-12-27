@@ -625,6 +625,19 @@ pub fn seal_platform(input: &str) -> Result<String, JsError> {
         .map_err(|error| JsError::new(&error.to_string()))
 }
 
+/// `{ host, hosted }`: the host a login for the registry a person typed is kept under, and
+/// whether that registry is known not to run on Ployz.
+///
+/// # Errors
+/// Rejects what names no registry, and a host of Ployz's own.
+#[wasm_bindgen]
+pub fn registry_host(typed: &str) -> Result<String, JsError> {
+    let host =
+        ployz_core::registry_host(typed).map_err(|error| JsError::new(&error.to_string()))?;
+    let hosted = ployz_core::is_hosted_registry(&host);
+    Ok(serde_json::json!({ "host": host, "hosted": hosted }).to_string())
+}
+
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SealLoginInput {

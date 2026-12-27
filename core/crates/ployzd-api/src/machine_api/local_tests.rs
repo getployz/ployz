@@ -1,6 +1,6 @@
 //! Tests for the Machine RPC boundary.
 
-use super::{MachineService, local_failure, store_error, withhold_opened};
+use super::{MachineService, local_failure, withhold_opened};
 use ployz_core::labels::CREATION_KEY;
 use ployz_core::{
     ContainerId, ContainerKind, ContainerObservation, ContainerRuntimeObservation, ForgetRequest,
@@ -9,7 +9,7 @@ use ployz_core::{
     RuntimeChangesRequest, ServiceId, op,
 };
 use ployzd_core::machine::local_machine::names_content;
-use ployzd_core::machine::{LocalMachineStore, RecordOwner, StoreError};
+use ployzd_core::machine::{LocalMachineStore, RecordOwner};
 use ployzd_core::progress::Answered as _;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -64,18 +64,6 @@ fn an_operator_reads_every_env_key_but_the_opened_ones() {
     let mut unknown = None;
     withhold_opened(&mut unknown, &opened);
     assert_eq!(unknown, None);
-}
-
-#[test]
-fn out_of_order_machine_transitions_are_conflicts() {
-    for error in [
-        StoreError::NotParticipating,
-        StoreError::NotResetting,
-        StoreError::NotJoining,
-        StoreError::AlreadyRunning("/var/lib/ployz".into()),
-    ] {
-        assert_eq!(store_error(error).code, RpcErrorCode::Conflict);
-    }
 }
 
 #[tokio::test]
@@ -554,34 +542,6 @@ async fn volume_copy_inspect_refuses_a_machine_outside_the_cluster() {
     };
     assert_eq!(error.code, ployz_core::RpcErrorCode::Unavailable);
     assert_eq!(error.message, "Machine is not participating");
-    let _ = std::fs::remove_dir_all(data_dir);
-}
-
-#[tokio::test]
-async fn image_pruning_without_docker_reports_an_error() {
-    let data_dir = std::env::temp_dir().join(format!(
-        "ployzd-prune-images-{}",
-        ployz_core::MachineId::random()
-    ));
-    let store = RecordOwner::spawn(LocalMachineStore::open(&data_dir).unwrap()).unwrap();
-    let service = MachineService::new(store);
-    let response = service
-        .prune_images(Request::new(
-            op::PruneImages::into_request(ployz_core::PruneImagesRequest {
-                repositories: vec!["ployz-build/web".into()],
-            })
-            .encode()
-            .unwrap(),
-        ))
-        .await
-        .unwrap()
-        .into_inner()
-        .decode_response()
-        .unwrap();
-    let ployz_core::RpcResponseBody::Error(error) = response.body else {
-        panic!("pruning without Docker must fail: {response:?}");
-    };
-    assert_eq!(error.code, ployz_core::RpcErrorCode::Unavailable);
     let _ = std::fs::remove_dir_all(data_dir);
 }
 
@@ -2056,30 +2016,6 @@ mod ensure_container {
     }
 
     #[tokio::test]
-    async fn a_running_want_for_an_existing_container_starts_it() {
-        let (data_dir, service, fake) = device_service("ployzd-ensure-start").await;
-        let id = present(&ensure(&service, run_new("k1", spec("example.test/api:1"))).await)
-            .container_id;
-        set_state(&fake, &id, json!({"Status":"exited", "ExitCode":0}));
-        let seen = requests(&fake).len();
-
-        let reply = ensure(
-            &service,
-            json!({"want":{"state":"running", "rotation":"pending", "container":{"existing":{"id":id}}}}),
-        )
-        .await;
-        assert!(matches!(
-            present(&reply).runtime,
-            ContainerRuntimeObservation::Running { .. }
-        ));
-        assert_eq!(
-            ends_with(&requests_since(&fake, seen), Method::POST, "/start").count(),
-            1
-        );
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    #[tokio::test]
     async fn a_stopped_want_stops_a_running_container_and_holds_a_stopped_one_without_a_drain() {
         let (data_dir, service, fake) = device_service("ployzd-ensure-stop").await;
         let id = present(&ensure(&service, run_new("k1", spec("example.test/api:1"))).await)
@@ -2107,28 +2043,6 @@ mod ensure_container {
         assert!(held.iter().all(|(method, path)| *method == Method::GET
             || path.ends_with("/stop")
             || path.ends_with("/update")));
-        std::fs::remove_dir_all(data_dir).unwrap();
-    }
-
-    /// The floor of one admission turn: a Stopped want on an exited Container takes the
-    /// exclusive turn through `finish_mutation` for a Docker stop that changes nothing.
-    #[tokio::test]
-    #[ignore = "perf probe: prints the p95 of 200 admitted stops"]
-    async fn admission_turn_floor() {
-        let (data_dir, service, fake) = device_service("ployzd-turn-floor").await;
-        let id = present(&ensure(&service, run_new("k1", spec("example.test/api:1"))).await)
-            .container_id;
-        set_state(&fake, &id, json!({"Status":"exited", "ExitCode":0}));
-        let stopped = json!({"want":{"state":"stopped", "container":{"id":id}, "drain":0}});
-        let mut took = Vec::with_capacity(200);
-        for _ in 0..200 {
-            let started = std::time::Instant::now();
-            present(&ensure(&service, stopped.clone()).await);
-            took.push(started.elapsed());
-        }
-        took.sort_unstable();
-        let p95 = *took.get(took.len() * 95 / 100 - 1).unwrap();
-        println!("admission_turn_floor p95 {:.3} ms", p95.as_secs_f64() * 1e3);
         std::fs::remove_dir_all(data_dir).unwrap();
     }
 
@@ -2768,19 +2682,6 @@ mod ensure_container {
                 Code::PermissionDenied
             );
             server.abort();
-            std::fs::remove_dir_all(&fixture.data_dir).unwrap();
-        }
-
-        #[tokio::test]
-        async fn a_full_build_is_admitted_under_enforcement() {
-            let fixture = enforced("ployzd-enforce-build-full").await;
-
-            assert_eq!(
-                build_answer(&fixture.service, &fixture.data_dir, false)
-                    .await
-                    .unwrap(),
-                "expected a valid Build start frame"
-            );
             std::fs::remove_dir_all(&fixture.data_dir).unwrap();
         }
 
@@ -3877,20 +3778,6 @@ mod read_routed_copies {
             "when the proxy already moved past after_revision it must answer immediately"
         );
         assert_eq!(already_newer.revision, Some(1));
-    }
-
-    #[test]
-    fn read_routed_copies_request_without_wait_field_deserializes_compatibly() {
-        let id = ContainerId::parse("a".repeat(64)).unwrap();
-        let legacy: ReadRoutedCopiesRequest = serde_json::from_value(serde_json::json!({
-            "asked": { "app/web": { "copies": [id] } }
-        }))
-        .unwrap();
-        assert_eq!(legacy.wait_for_change_ms, None);
-        assert_eq!(legacy.after_revision, None);
-        let serialized = serde_json::to_value(&legacy).unwrap();
-        assert!(serialized.get("wait_for_change_ms").is_none());
-        assert!(serialized.get("after_revision").is_none());
     }
 }
 

@@ -1,12 +1,11 @@
 import type { AuthSession } from "./auth";
 import { createAuthClient } from "better-auth/react";
 import { deviceAuthorizationClient, inferAdditionalFields } from "better-auth/client/plugins";
-import { polarClient } from "@polar-sh/better-auth";
 
 import { sessionAdditionalFields, userAdditionalFields } from "./session-fields";
 
 export const authClient = createAuthClient({
-  plugins: [deviceAuthorizationClient(), polarClient(), inferAdditionalFields({ session: sessionAdditionalFields, user: userAdditionalFields })],
+  plugins: [deviceAuthorizationClient(), inferAdditionalFields({ session: sessionAdditionalFields, user: userAdditionalFields })],
 });
 
 /** Called by Router hydration before it renders consumers or runs client guards. */

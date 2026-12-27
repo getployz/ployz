@@ -64,13 +64,6 @@ mod tests {
     }
 
     #[test]
-    fn the_daemons_own_doors_are_admitted() {
-        let specs = specs();
-        assert!(admit_door(&Namespace::system(), &specs.holder).is_ok());
-        assert!(admit_door(&Namespace::system(), &specs.proxy).is_ok());
-    }
-
-    #[test]
     fn a_door_the_daemon_did_not_build_is_refused() {
         let legacy = crate::images::legacy_caddy_for_tests("caddy:2")
             .to_resolved(

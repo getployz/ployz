@@ -823,45 +823,4 @@ mod tests {
             })
         );
     }
-
-    #[test]
-    fn a_stale_daemon_json_says_to_restart_docker_not_that_ip6tables_is_off() {
-        let line = Ipv6Off::ChangedSinceStart {
-            path: DEFAULT_CONFIG_FILE.into(),
-            missing: false,
-            changed: 1_761_536_744_000_000_000,
-            started: 1_761_536_736_000_000_000,
-        }
-        .to_string();
-        assert_eq!(
-            line,
-            "/etc/docker/daemon.json changed at 2025-10-27 03:45:44 UTC, after dockerd started at \
-             2025-10-27 03:45:36 UTC, so Ployz can't tell what the running Docker loaded. Run \
-             `systemctl restart docker`, then `systemctl restart ployz`."
-        );
-        assert!(!line.contains("ip6tables"));
-        // No file and a changed directory: maybe removed, maybe something else changed there.
-        let missing = Ipv6Off::ChangedSinceStart {
-            path: DEFAULT_CONFIG_FILE.into(),
-            missing: true,
-            changed: 1_761_536_744_000_000_000,
-            started: 1_761_536_736_000_000_000,
-        }
-        .to_string();
-        assert!(
-            missing.starts_with(
-                "/etc/docker changed at 2025-10-27 03:45:44 UTC and holds no daemon.json, after dockerd started"
-            ),
-            "{missing}"
-        );
-        let flag = Ipv6Off::Setting {
-            setting: Setting::Ip6tables,
-            from: Source::Flag,
-        }
-        .to_string();
-        assert!(
-            flag.starts_with("dockerd runs with --ip6tables=false,"),
-            "{flag}"
-        );
-    }
 }

@@ -15,7 +15,7 @@ const put = (row: Row): RowOp => ({ op: "put", ...row });
 type Slot = { readonly kind: RowKind; readonly key: string; row: Row | null; incomplete: boolean };
 
 /**
- * A stand-in for the SDK's native `RuntimeRows` while tests can't load it: the same three methods, enough of its rules
+ * A stand-in for the SDK's native `RuntimeRows` while tests can't load it: the same methods, enough of its rules
  * for a reader under test (a snapshot stages until ready, ready returns what differs, a live op that changes nothing
  * returns nothing, an incomplete mark keeps the last good row), and Services grouped by `namespace/name`.
  */
@@ -40,7 +40,7 @@ export function fakeRuntimeRows(): RuntimeRowsFold {
     slots.set(id, { kind: op.kind, key: op.key, row: held?.row ?? null, incomplete: true });
     return true;
   };
-  return {
+  const fold: RuntimeRowsFold = {
     apply(change: RuntimeChange) {
       if (change.t === "snapshot") {
         entry = change.entry;
@@ -92,7 +92,12 @@ export function fakeRuntimeRows(): RuntimeRowsFold {
         joined_at: {},
       };
     },
+    machines() {
+      const { machines, incomplete, effective_build_concurrency, joined_at } = fold.view();
+      return { machines, incomplete: incomplete.filter((row) => row.kind === "machine"), effective_build_concurrency, joined_at };
+    },
   };
+  return fold;
 }
 
 function servicesOf(containers: readonly ContainerObservation[]): ServiceObservation[] {

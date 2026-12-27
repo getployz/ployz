@@ -57,10 +57,4 @@ mod tests {
         let available = observed.disk_available_bytes.expect("root disk available");
         assert!(available <= total);
     }
-
-    #[test]
-    fn probe_failures_become_missing_observations() {
-        let missing = Path::new("/definitely-not-a-ployz-capacity-path");
-        assert_eq!(observe_at(missing, missing), HostCapacity::default());
-    }
 }

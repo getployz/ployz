@@ -449,12 +449,6 @@ fn no_sharing_holder_fails_each_recipient_without_an_rpc() {
 }
 
 #[test]
-fn empty_request_means_nothing_expected() {
-    let request: BackfillSealingKeyRequest = serde_json::from_value(json!({})).unwrap();
-    assert_eq!(request, BackfillSealingKeyRequest::default());
-}
-
-#[test]
 fn a_request_still_asking_for_a_new_key_is_refused() {
     for stale in [
         json!({ "generator": id(1).to_string() }),

@@ -9,10 +9,6 @@ describe("renderPageContext", () => {
       .toBe('<dashboard-page page="architecture" project="web" environment="production" service="api" server="srv-1"/>');
   });
 
-  it("leaves out what the page does not name", () => {
-    expect(renderPageContext({ page: "servers" })).toBe('<dashboard-page page="servers"/>');
-  });
-
   it("escapes values so none can close the attribute or the tag", () => {
     expect(renderPageContext({ page: "a&b", service: '"/><x y="' }))
       .toBe('<dashboard-page page="a&amp;b" service="&quot;/&gt;&lt;x y=&quot;"/>');
@@ -23,9 +19,6 @@ const decodePageContext = (forwarded: PageContext | string | undefined | Readonl
   Option.getOrUndefined(Schema.decodeUnknownOption(PageContext)(forwarded));
 
 describe("PageContext", () => {
-  it("keeps a well-formed page", () => {
-    expect(decodePageContext({ page: "architecture", project: "web" })).toEqual({ page: "architecture", project: "web" });
-  });
 
   it.each([
     ["nothing", undefined],

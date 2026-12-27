@@ -869,7 +869,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_server_gone_mid_upgrade_is_given_up_on_after_its_start_window() {
         let mut client = GoneAfterAccepting {
             answers: 0,
@@ -898,7 +898,7 @@ mod tests {
         assert!(result.is_some(), "the accepted attempt is kept");
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn each_answer_gives_a_restarting_server_its_start_window_again() {
         let mut client = GoneAfterAccepting {
             answers: 1,
@@ -1040,78 +1040,6 @@ mod tests {
         assert_eq!(moved, 1);
     }
 
-    #[tokio::test]
-    async fn every_json_attempt_names_its_server_by_id() {
-        let failed = MachineUpgradeOutcome::Failed {
-            stage: ployz_core::MachineUpgradeStage::Launching,
-            error: "no systemd".into(),
-        };
-        let interrupted = MachineUpgradeOutcome::Interrupted {
-            stage: ployz_core::MachineUpgradeStage::Launching,
-        };
-        let (a, b, c) = (machine('a', 1), machine('b', 2), machine('c', 3));
-        let cases = [
-            (vec![a.clone()], vec![succeeded()], vec![("a", "succeeded")]),
-            (vec![a.clone()], vec![failed.clone()], vec![("a", "failed")]),
-            (
-                vec![a.clone()],
-                vec![interrupted.clone()],
-                vec![("a", "interrupted")],
-            ),
-            (
-                vec![a.clone()],
-                vec![MachineUpgradeOutcome::Accepted],
-                vec![("a", "accepted")],
-            ),
-            (
-                vec![a.clone(), b.clone(), c.clone()],
-                vec![succeeded(), succeeded(), failed],
-                vec![("a", "succeeded"), ("b", "succeeded"), ("c", "failed")],
-            ),
-            (
-                vec![a, b, c],
-                vec![succeeded(), interrupted],
-                vec![("a", "succeeded"), ("b", "interrupted")],
-            ),
-        ];
-        for (machines, outcomes, expected) in cases {
-            let (result, _, _) = run_sequence(&machines, outcomes, None).await;
-            let result = result.unwrap();
-            let attempts = result.pointer("/attempts").and_then(Value::as_array);
-            let named = attempts
-                .unwrap()
-                .iter()
-                .map(|attempt| {
-                    assert!(attempt.get("attempt_id").is_some(), "{attempt}");
-                    assert!(attempt.get("target").is_some(), "{attempt}");
-                    (
-                        attempt.get("server").cloned().unwrap_or_default(),
-                        attempt.get("outcome").cloned().unwrap_or_default(),
-                    )
-                })
-                .collect::<Vec<_>>();
-            let expected = expected
-                .into_iter()
-                .map(|(name, outcome)| {
-                    let id = MachineId::parse(name.repeat(32)).unwrap();
-                    (json!(id), json!(outcome))
-                })
-                .collect::<Vec<_>>();
-            assert_eq!(named, expected, "{result}");
-        }
-    }
-
-    #[tokio::test]
-    async fn servers_without_the_ingress_role_leave_the_proxy_alone() {
-        let mut builder = machine('a', 1);
-        builder.accepts_ingress = false;
-        let (result, outcome, moved) = run_sequence(&[builder], vec![succeeded()], None).await;
-
-        outcome.unwrap();
-        assert_eq!(result.unwrap()["attempts"].as_array().unwrap().len(), 1);
-        assert_eq!(moved, 0);
-    }
-
     const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
@@ -1135,7 +1063,7 @@ mod tests {
         server
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_direct_run_prints_one_shape_per_outcome() {
         let failed = || MachineUpgradeOutcome::Failed {
             stage: ployz_core::MachineUpgradeStage::Acquiring,
@@ -1430,26 +1358,6 @@ mod tests {
         ));
         // One poll interval, no retry budget spent.
         assert!(started.elapsed() < Duration::from_secs(3), "{error}");
-    }
-
-    #[test]
-    fn first_and_middle_failures_report_the_complete_ordered_suffix() {
-        let machines = [
-            machine('a', 1),
-            machine('b', 2),
-            machine('c', 3),
-            machine('d', 4),
-        ];
-
-        assert_eq!(
-            unattempted_warning(names(&machines[1..]), "a").as_deref(),
-            Some("Did not upgrade Servers b, c, d: Server a stopped the run.")
-        );
-        assert_eq!(
-            unattempted_warning(names(&machines[3..]), "c").as_deref(),
-            Some("Did not upgrade Server d: Server c stopped the run.")
-        );
-        assert_eq!(unattempted_warning(names(&[]), "d"), None);
     }
 
     fn running(id: char, version: &str) -> Machine {

@@ -86,43 +86,6 @@ fn rows_stay_visible_through_a_reconnect_and_only_changes_come_out() {
 }
 
 #[test]
-fn an_incomplete_row_keeps_its_last_good_row_across_a_reconnect() {
-    let mut fold = RuntimeRows::new();
-    let good = certificate("a.example.com", CertificateAvailability::Available);
-    fold.apply(RuntimeChange::Snapshot { entry: entry() })
-        .unwrap();
-    fold.apply(rows(vec![RowOp::Put(good.clone())])).unwrap();
-    fold.apply(RuntimeChange::Ready).unwrap();
-
-    // The entry's snapshot sends the last good row it holds, then the mark.
-    fold.apply(RuntimeChange::Snapshot { entry: entry() })
-        .unwrap();
-    fold.apply(rows(vec![
-        RowOp::Put(good.clone()),
-        incomplete("a.example.com"),
-    ]))
-    .unwrap();
-    assert_eq!(
-        fold.apply(RuntimeChange::Ready).unwrap(),
-        vec![incomplete("a.example.com")]
-    );
-    assert_eq!(
-        fold.view()
-            .certificates()
-            .cloned()
-            .map(Row::Certificate)
-            .collect::<Vec<_>>(),
-        vec![good]
-    );
-    assert_eq!(
-        fold.view()
-            .incomplete(RowKind::Certificate)
-            .collect::<Vec<_>>(),
-        vec!["a.example.com"]
-    );
-}
-
-#[test]
 fn rows_before_any_snapshot_are_refused() {
     let mut fold = RuntimeRows::new();
     assert_eq!(

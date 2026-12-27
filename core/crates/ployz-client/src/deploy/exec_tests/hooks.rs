@@ -126,3 +126,29 @@ async fn executing_the_same_plan_twice_runs_a_fresh_hook_each_time() {
     ));
     client.assert_done();
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_old_hook_on_a_server_that_is_off_neither_fails_nor_holds_up_the_deploy() {
+    let (here, off) = (machine('1'), machine('2'));
+    let old = container('a');
+    let new = container('b');
+    for silence in [Reply::Pending, Reply::Error(error("off"))] {
+        let plan = vec![DeployOperation::RunHook {
+            machine_id: here,
+            spec: spec(None, None, Some(5_000)),
+            old_hook_containers: vec![(off, old)],
+        }];
+        let client = Scripted::new(vec![
+            Step(Call::Discard(off, old), silence),
+            created(Call::Run(here, ContainerKind::PreDeployHook), &new),
+            observed(Call::Inspect(here, new), exited(0)),
+        ]);
+        let outcome = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            execute_with(&plan, &client, &CancellationToken::new()),
+        )
+        .await;
+        assert!(matches!(outcome, Ok(DeployOutcome::Success { .. })));
+        client.assert_done();
+    }
+}

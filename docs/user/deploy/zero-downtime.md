@@ -38,10 +38,8 @@ replicas.
 
 If a new replica fails, Ployz starts the old replicas it stopped again, whichever order applies.
 
-A server keeps each old replica's address until the deploy's traffic switch, so it needs a free
-address for every new replica too. A server has 253 addresses for all its containers, so it can
-replace about 125 in one deploy. Before it starts anything, a deploy that wouldn't fit is refused.
-Add a server to make room.
+A server has 253 addresses for all its containers, so it can replace about 125 in one deploy. One
+that won't fit is refused. Add a server to make room.
 
 ## When a deploy stops partway
 
@@ -87,6 +85,9 @@ For a service with a domain, Ployz takes the last serving replica out of traffic
 has loaded the new routes. While one is cut off, visitors to your other servers get the new
 version. The old replicas keep running, since the cut-off server may still use them. Once it's
 back, run `ployz deploy`.
+
+A service with a volume can't be replaced until your other servers have lost the server for about
+5 minutes. A deploy before then fails and the old version serves again.
 
 Ployz waits up to five minutes, then keeps the new replicas, exits 3 and names each old one it
 left. When web-2 was already down:

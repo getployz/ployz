@@ -44,6 +44,7 @@ pub const PREVIEW_CLOSE_ROUTE: &str = "Ployz.Preview.Close";
 pub const SNAPSHOT_TAKE_ROUTE: &str = "Ployz.Snapshot.Take";
 pub const SNAPSHOT_LIST_ROUTE: &str = "Ployz.Snapshot.List";
 pub const ADOPT_ROUTE: &str = "Ployz.Volume.Adopt";
+pub const BIRTH_ROUTE: &str = "Ployz.Volume.Birth";
 pub const SNAPSHOT_TICK_ROUTE: &str = "Ployz.Snapshot.Tick";
 pub const SEND_POINT_ROUTE: &str = "Volume.SendPoint";
 pub const BACKUP_SNAP_ROUTE: &str = "Ployz.Backup.Snap";
@@ -141,6 +142,13 @@ pub struct RestoreTrashIntoPluginRequest {
 pub struct AdoptRequest {
     pub name: DockerVolumeName,
     pub origin: ployz_core::VolumeOrigin,
+}
+
+/// Keep `birth` with the data of `name`, whose origin must be its digest.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct BirthRequest {
+    pub name: DockerVolumeName,
+    pub birth: ployz_core::VolumeBirth,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

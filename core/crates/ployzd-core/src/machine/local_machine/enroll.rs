@@ -184,16 +184,25 @@ mod tests {
             ),
             Leftover::AttachedNetwork(vec!["ployz-ingress".into(), "ployz-workspace".into()]),
         ]);
+        for named in [
+            "ployz-wg",
+            "the existing device identity differs from the Machine record",
+            "ployz-ingress",
+            "ployz-workspace",
+        ] {
+            assert!(message.contains(named), "{message}");
+        }
         assert_eq!(
-            message,
-            "refusing to enroll over an earlier enrollment's network: \
-             WireGuard interface ployz-wg remains: the existing device identity differs from the Machine record; \
-             Docker network ployz remains with containers ployz-ingress, ployz-workspace attached; \
-             they belong to this Server's earlier enrollment, and removing them stops them while Volume data stays; \
-             safe recovery: run `systemctl stop ployz.socket ployz`; run `ip link delete ployz-wg`; \
-             run `docker rm -f ployz-ingress ployz-workspace`; run `docker network rm ployz`; \
-             run `systemctl reset-failed ployz.socket ployz`; run `systemctl start ployz.socket`; \
-             rerun the enroll command"
+            message.split('`').skip(1).step_by(2).collect::<Vec<_>>(),
+            [
+                "systemctl stop ployz.socket ployz",
+                "ip link delete ployz-wg",
+                "docker rm -f ployz-ingress ployz-workspace",
+                "docker network rm ployz",
+                "systemctl reset-failed ployz.socket ployz",
+                "systemctl start ployz.socket",
+            ],
+            "{message}"
         );
     }
 

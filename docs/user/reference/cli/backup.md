@@ -52,7 +52,7 @@ See [servers/recovery-code.md](../../servers/recovery-code.md).
 
 ## ployz backup list
 
-Lists every backup the bucket holds, including those of deleted Volumes, until Ployz prunes them. Restore one with ployz volume restore --backup DIGEST --into NAME.
+Lists every backup the bucket holds, including those of deleted Volumes, until Ployz prunes them. Restore one with ployz volume restore VOLUME --from BACKUP.
 
 ```sh
 ployz backup list [OPTIONS]

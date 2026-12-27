@@ -5,7 +5,7 @@ import { requiredEventData } from "#/modules/inngest/define-event";
 import { attemptRunLifecycle } from "#/modules/inngest/attempt-lifecycle";
 import { type EffectRunner, runInngestEffect } from "#/modules/inngest/run.server";
 import { closeLostDrive } from "./branch-ship.server";
-import { allLanded, heldBranches, listFollowedOrganizationIds, runDrive } from "./drive.server";
+import { allLanded, closeLostPlan, heldBranches, listFollowedOrganizationIds, runDrive } from "./drive.server";
 import { type BranchToShip, branchLane, type DriveAsk, DRIVE_LIMIT_HOURS, driveRequested } from "./driver.events";
 
 /** How often a registry rule's tags are read again. */
@@ -75,7 +75,7 @@ export const { createRun: createDriveDeploy, createCancel: createCancelDriveDepl
   triggeringOnFailure: true,
   closeRun: (_runId, end, triggering) => Option.match(triggering, {
     onNone: () => Effect.succeed(0),
-    onSome: ({ data }) => closeLostDrive(data.organizationId, data.key, data.ask, end),
+    onSome: ({ data }) => data.ask.kind === "signed" ? closeLostPlan(data.organizationId, data.ask) : closeLostDrive(data.organizationId, data.key, data.ask, end),
   }),
 });
 

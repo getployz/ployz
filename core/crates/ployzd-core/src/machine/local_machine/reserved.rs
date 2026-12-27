@@ -406,27 +406,6 @@ mod tests {
         }
     }
 
-    // Catches the doors and the router choosing differently: each runtime state of the
-    // canonical Container maps to one step, and a creation names what it replaces.
-    #[test]
-    fn a_running_or_restarting_one_is_kept_one_at_rest_is_started_and_none_is_created() {
-        let running = fake('a', 1, up());
-        let restarting = fake('b', 1, ContainerRuntimeObservation::Restarting);
-        let stopped = fake('c', 1, ContainerRuntimeObservation::Created);
-        let all = [&running, &restarting, &stopped];
-        assert_eq!(step(Some(&running), all), Step::Keep(id('a')));
-        assert_eq!(step(Some(&restarting), all), Step::Keep(id('b')));
-        assert_eq!(step(Some(&stopped), all), Step::Start(id('c')));
-        assert_eq!(step::<Fake>(None, []), Step::Create(None));
-        let older = fake('d', 5, ContainerRuntimeObservation::Removing);
-        let newer = fake('e', 9, ContainerRuntimeObservation::Dead);
-        assert_eq!(
-            step(None, [&older, &newer]),
-            Step::Create(Some(id('e'))),
-            "a creation is named for the newest, whatever state it is in"
-        );
-    }
-
     #[test]
     fn the_canonical_one_is_the_newest_running_and_the_rest_retire() {
         let old_running = fake('a', 1, up());

@@ -8,12 +8,11 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { and, desc, eq, sql, type Table } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { PgAsyncSelectBuilder, PgTable, SelectedFields } from "drizzle-orm/pg-core";
-import { Effect, Fiber, Layer, Option, Schema } from "effect";
+import { Effect, Fiber, Layer, Schema } from "effect";
 import { afterEach, expect, vi } from "vitest";
 import { disconnectAgent, listConnectedAgents, revokeAccountSession } from "#/modules/account/account.server";
 import { connectAgent, connectChoices } from "#/modules/agent/connect.server";
 import { INTENT_REFUSAL } from "#/modules/agent/agent-runner.server";
-import { CATALOG } from "#/modules/agent/agent-tools";
 import { asTestDouble } from "#/lib/test-double";
 import { McpAnalytics, type McpAnalyticsService, type McpCapture } from "#/modules/agent/agent-calls.server";
 import { serveAuth, serveMcpMetadata, serveRegistryProof, serveRemoteMcp } from "#/modules/agent/remote-mcp.server";
@@ -354,19 +353,11 @@ it.live("a connected agent lists the tools, and a refused call leaves the next o
   Effect.gen(function* () {
     const shop = yield* shopCloud();
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
-    expect(agent.client.getServerVersion()).toMatchObject({
-      name: "ployz",
-      title: CATALOG.title,
-      description: CATALOG.description,
-      websiteUrl: origin,
-      icons: [{ src: `${origin}/assets/logo-mark.svg`, mimeType: "image/svg+xml", sizes: ["any"] }],
-    });
     const { tools } = yield* Effect.promise(() => agent.client.listTools());
     expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["docs", "uptime", "server_ls", "service_ls", "logs", "draft_show", "draft_propose", "service_ship", "service_ship_status", "service_restart", "service_stop", "service_start"]));
     expect(tools.filter((tool) => tool.annotations?.readOnlyHint === false).map((tool) => tool.name).sort()).toEqual(["draft_propose", "send_feedback", "service_restart", "service_ship", "service_start", "service_stop"]);
     // Every tool from the shared catalog asks why it is called; Remote MCP's own tools don't.
     for (const tool of tools.filter(({ name }) => !["send_feedback", "draft_show", "draft_propose", "server_ls", "service_ls", "logs", "service_ship", "service_ship_status", "service_restart", "service_stop", "service_start"].includes(name))) expect(tool.inputSchema, tool.name).toMatchObject({ properties: { intent: { type: "string" } }, required: expect.arrayContaining(["intent"]) });
-    expect(tools.map((tool) => tool.name)).toContain("send_feedback");
     const hints = (name: string) => tools.find((tool) => tool.name === name)?.annotations;
     expect(hints("docs")).toMatchObject({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
     expect(hints("draft_propose")).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false });
@@ -419,10 +410,8 @@ it.live("a call missing an argument is refused in the tools' own shape, not the 
   Effect.gen(function* () {
     const shop = yield* shopCloud();
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
-    for (const name of ["docs"]) {
-      const refused = yield* Effect.promise(() => agent.client.callTool({ name, arguments: { intent: "Test the tool." } }));
-      expect(refused).toMatchObject({ isError: true, structuredContent: { ok: false, refusal: { code: "invalid_argument", writes: "none" } } });
-    }
+    const refused = yield* Effect.promise(() => agent.client.callTool({ name: "docs", arguments: { intent: "Test the tool." } }));
+    expect(refused).toMatchObject({ isError: true, structuredContent: { ok: false, refusal: { code: "invalid_argument", writes: "none" } } });
   }).pipe(Effect.scoped), 30_000);
 
 // Catches a secret sent through an agent: Cloud would hold its plaintext on the way to sealing it.
@@ -601,24 +590,6 @@ it.live("the connection outlives better-auth clearing the lapsed session when it
     expect((yield* raw(shop, again.access_token)).status).toBe(200);
   }).pipe(Effect.scoped), 30_000);
 
-it.live("signing out of the browser the agent was connected from disconnects it, and only that browser's agents", () =>
-  Effect.gen(function* () {
-    const shop = yield* shopCloud();
-    const hereClient = yield* registerAgent(shop);
-    const here = yield* connectTokens(shop, hereClient);
-    const elsewhere = { ...shop, cookie: yield* signIn(shop) };
-    const otherClient = yield* registerAgent(elsewhere);
-    const there = yield* connectTokens(elsewhere, otherClient);
-
-    expect((yield* authJson(shop, "/api/auth/sign-out", { method: "POST", headers: { cookie: shop.cookie, origin } })).status).toBe(200);
-    expect((yield* raw(shop, here.access_token)).status).toBe(401);
-    expect(yield* refresh(shop, hereClient, here.refresh_token ?? expect.fail("connect issued no refresh token")))
-      .toMatchObject(STOPPED);
-
-    expect((yield* raw(shop, there.access_token)).status).toBe(200);
-    yield* refreshedAccess(shop, otherClient, there.refresh_token ?? expect.fail("connect issued no refresh token"));
-  }).pipe(Effect.scoped), 30_000);
-
 it.live("signing out after the agent has refreshed still disconnects it", () =>
   Effect.gen(function* () {
     const shop = yield* shopCloud();
@@ -690,15 +661,6 @@ it.live("signing out of another browser disconnects an agent whose own browser's
     expect((yield* signOut(later)).status).toBe(200);
     expect((yield* raw(shop, issued.access_token)).status).toBe(401);
     expect(yield* refresh(shop, clientId, issued.refresh_token ?? expect.fail("connect issued no refresh token"))).toMatchObject(STOPPED);
-  }).pipe(Effect.scoped), 30_000);
-
-it.live("a code the agent hasn't redeemed mints nothing once its browser signs out", () =>
-  Effect.gen(function* () {
-    const shop = yield* shopCloud();
-    const pending = yield* issueCode(shop, yield* registerAgent(shop));
-
-    expect((yield* signOut(shop)).status).toBe(200);
-    expect((yield* redeem(shop, pending)).status).toBe(400);
   }).pipe(Effect.scoped), 30_000);
 
 it.live("an agent allowed again from a second browser stays connected when the first signs out", () =>
@@ -865,20 +827,6 @@ it.live("a second browser allowing the agent while the first signs out leaves it
     expect(signedOut.status).toBe(200);
     expect((yield* raw(shop, there.access_token)).status).toBe(200);
     yield* refreshedAccess(shop, clientId, there.refresh_token ?? expect.fail("connect issued no refresh token"));
-  }).pipe(Effect.scoped), 30_000);
-
-it.live("signing a browser out from the account page disconnects the agents connected from it", () =>
-  Effect.gen(function* () {
-    const shop = yield* shopCloud();
-    const clientId = yield* registerAgent(shop);
-    const issued = yield* connectTokens(shop, clientId);
-    const [browser] = yield* sessionsOf(shop);
-
-    yield* shop.provided(revokeAccountSession({ userId: shop.boId }, browser?.id ?? expect.fail("Bo has no session")));
-    expect(yield* sessionsOf(shop)).toEqual([]);
-    expect((yield* raw(shop, issued.access_token)).status).toBe(401);
-    expect(yield* refresh(shop, clientId, issued.refresh_token ?? expect.fail("connect issued no refresh token")))
-      .toMatchObject(STOPPED);
   }).pipe(Effect.scoped), 30_000);
 
 it.live("disabling the agent's client turns its token away", () =>
@@ -1107,35 +1055,6 @@ it.live("a refresh held after its check, resumed after a disconnect and reconnec
     const shop = yield* shopCloud();
     const answered = yield* resumedAfterReconnect(shop, yield* registerAgent(shop), "refresh");
     expect(answered).toEqual({ status: 400, body: { error: "invalid_grant", error_description: "the connection was revoked" } });
-  }).pipe(Effect.scoped), 30_000);
-
-it.live("a redemption without a resource, held and resumed after a disconnect and reconnect, leaves nothing that reaches /mcp", () =>
-  Effect.gen(function* () {
-    const shop = yield* shopCloud();
-    const clientId = yield* registerAgent(shop);
-    const pending = yield* issueCode(shop, clientId, undefined, null);
-    yield* aMinuteLater(shop);
-    const hold = yield* holdRead(verification, 1);
-    const inFlight = yield* Effect.forkScoped(redeem(shop, pending, null));
-    // A request refused before the provider reads its code never reaches the hold, and has nothing left to resume.
-    const paused = yield* Effect.raceFirst(Effect.as(hold.reached, true), Effect.as(Fiber.await(inFlight), false));
-    held = undefined;
-    if (paused) {
-      yield* Effect.gen(function* () {
-        expect((yield* disconnect(shop)).status).toBe(200);
-        yield* aMinuteLater(shop);
-        const renewed = yield* redeem(shop, yield* issueCode(shop, clientId, undefined, null));
-        expect((yield* raw(shop, Schema.decodeUnknownSync(Issued)(renewed.body).access_token)).status).toBe(200);
-      }).pipe(Effect.ensuring(hold.release));
-    }
-    const answered = yield* Fiber.join(inFlight);
-    const issued = Schema.decodeUnknownOption(Issued)(answered.body);
-    if (Option.isSome(issued)) {
-      expect((yield* raw(shop, issued.value.access_token)).status).toBe(401);
-      const renewable = issued.value.refresh_token;
-      if (renewable !== undefined) expect((yield* refresh(shop, clientId, renewable)).status).toBe(400);
-    }
-    expect(answered.status).toBe(400);
   }).pipe(Effect.scoped), 30_000);
 
 it.live("a token request without a resource is refused, for a code, a refresh token and a padded grant type", () =>

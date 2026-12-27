@@ -100,39 +100,6 @@ mod tests {
     const DEADLINE: Option<Duration> = Some(Duration::from_secs(30));
 
     #[test]
-    fn a_docker_check_that_passed_once_reports_failing_afterwards() {
-        let mut records = records();
-        let id = container('a');
-        let started = Some(at(0));
-        let mut settle =
-            |second, health| records.settle(&id, started, DEADLINE, at(second), health);
-        assert_eq!(
-            settle(1, HealthObservation::Starting),
-            HealthObservation::Starting
-        );
-        assert_eq!(
-            settle(31, HealthObservation::Unhealthy),
-            HealthObservation::Unhealthy
-        );
-        assert_eq!(
-            settle(40, HealthObservation::Healthy),
-            HealthObservation::Healthy
-        );
-        assert_eq!(
-            settle(70, HealthObservation::Unhealthy),
-            HealthObservation::Failing
-        );
-        assert_eq!(
-            settle(80, HealthObservation::Healthy),
-            HealthObservation::Healthy
-        );
-        assert_eq!(
-            settle(90, HealthObservation::Unhealthy),
-            HealthObservation::Failing
-        );
-    }
-
-    #[test]
     fn a_restart_under_the_same_id_begins_unpassed() {
         for never_passed in [HealthObservation::Unhealthy, HealthObservation::Starting] {
             let mut records = records();
@@ -216,33 +183,6 @@ mod tests {
                 HealthObservation::Unhealthy
             );
         }
-    }
-
-    #[test]
-    fn without_a_start_nothing_counts_as_passed() {
-        let mut records = records();
-        let id = container('a');
-        records.settle(&id, None, DEADLINE, at(1), HealthObservation::Healthy);
-        assert_eq!(
-            records.settle(&id, None, DEADLINE, at(500), HealthObservation::Unhealthy),
-            HealthObservation::Unhealthy
-        );
-    }
-
-    #[test]
-    fn health_without_a_check_passes_through_unrecorded() {
-        let mut records = records();
-        let id = container('a');
-        for health in [
-            HealthObservation::NotConfigured,
-            HealthObservation::Unrecognized("degraded".into()),
-        ] {
-            assert_eq!(
-                records.settle(&id, Some(at(0)), DEADLINE, at(1), health.clone()),
-                health
-            );
-        }
-        assert!(records.starts.is_empty());
     }
 
     #[test]

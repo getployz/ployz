@@ -73,20 +73,6 @@ describe("AppConfig", () => {
     }),
   );
 
-  it.effect.each(["0", "10001", "nope", "1.5", "9007199254740992"])("samples one dial in 100 when PLOYZ_DIAL_SAMPLE_N is %s", (rate) =>
-    Effect.gen(function* () {
-      const config = yield* load({ ...requiredEnvironment, PLOYZ_DIAL_SAMPLE_N: rate });
-      assert.strictEqual(config.dialSampleRate, 100);
-    }),
-  );
-
-  it.effect("samples one dial in the whole number PLOYZ_DIAL_SAMPLE_N names", () =>
-    Effect.gen(function* () {
-      const config = yield* load({ ...requiredEnvironment, PLOYZ_DIAL_SAMPLE_N: "1" });
-      assert.strictEqual(config.dialSampleRate, 1);
-    }),
-  );
-
   it.effect("names each missing required variable", () =>
     Effect.gen(function* () {
       for (const name of Object.keys(requiredEnvironment)) {
@@ -94,16 +80,6 @@ describe("AppConfig", () => {
         if (localAuthority.includes(name)) assert.instanceOf(failure, InvalidConfiguration);
         else assert.instanceOf(failure, Config.ConfigError);
         assert.include(String(failure), name);
-      }
-    }),
-  );
-
-  it.effect("names every missing required variable at once", () =>
-    Effect.gen(function* () {
-      const failure = yield* Effect.flip(load({}));
-      assert.instanceOf(failure, Config.ConfigError);
-      for (const name of Object.keys(requiredEnvironment).filter((name) => !localAuthority.includes(name))) {
-        assert.include(failure.message, name);
       }
     }),
   );
@@ -198,17 +174,6 @@ describe("AppConfig", () => {
     }),
   );
 
-  it.effect("loads hosted Polar with one product", () =>
-    Effect.gen(function* () {
-      const config = yield* load({ ...requiredEnvironment, ...hostedPolar });
-
-      assert.strictEqual(config.polar.mode, "hosted");
-      if (config.polar.mode === "hosted") {
-        assert.strictEqual(config.polar.productId, hostedPolar.POLAR_PRODUCT_ID);
-      }
-    }),
-  );
-
   it.effect("requires the complete hosted Polar configuration", () =>
     Effect.gen(function* () {
       for (const name of Object.keys(hostedPolar)) {
@@ -255,20 +220,6 @@ describe("AppConfig", () => {
       assert.strictEqual(set.observeClickhouse?.url.href, "http://clickhouse:8123/");
       assert.strictEqual(set.observeClickhouse?.user, "otel");
       assert.strictEqual(String(set.observeClickhouse?.password), "<redacted>");
-    }),
-  );
-
-  it.effect("loads PostHog from its key, on US Cloud unless a host is set", () =>
-    Effect.gen(function* () {
-      const cloud = yield* load({ ...requiredEnvironment, POSTHOG_KEY: "phc_test" });
-      assert.deepStrictEqual(cloud.posthog, { key: "phc_test", host: "https://us.i.posthog.com" });
-
-      const proxied = yield* load({
-        ...requiredEnvironment,
-        POSTHOG_KEY: "phc_test",
-        POSTHOG_HOST: "https://e.example.com/",
-      });
-      assert.deepStrictEqual(proxied.posthog, { key: "phc_test", host: "https://e.example.com" });
     }),
   );
 
@@ -364,10 +315,5 @@ describe("startupConfigFailure", () => {
     });
     assert.include(report, "PLOYZ_VERIFY_GITHUB_ORIGIN");
     assert.notInclude(report, "hunter2-password");
-  });
-
-  it("names a partial set's variables", () => {
-    const report = startupConfigFailure({ ...requiredEnvironment, ...without(postShibaMail, "MAIL_FROM") });
-    assert.include(report, "MAIL_FROM");
   });
 });

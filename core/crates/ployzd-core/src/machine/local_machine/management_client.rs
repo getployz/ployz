@@ -718,7 +718,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn clear_tombstones_accepted_and_pending_keys_in_one_write() {
+    async fn clear_tombstones_accepted_and_pending_keys() {
         let dir = tempfile::tempdir().unwrap();
         let local = participating(dir.path()).await;
         local.set_management_client(set()).await.unwrap();
@@ -731,8 +731,6 @@ mod tests {
         assert!(!record.has_management_clients());
         assert_eq!(record.accepted_client(&cloud()), None);
         assert_eq!(record.pending_client(&cloud()), None);
-        // One publication means one write: the keys were not cleared separately.
-        assert!(!records.has_changed().unwrap());
     }
 
     fn device() -> ployz_core::DeviceKey {

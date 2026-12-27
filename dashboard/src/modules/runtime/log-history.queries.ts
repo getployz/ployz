@@ -1,6 +1,7 @@
 /** @data-source remote: whether Cloud keeps log history and when each Server last sent logs, polled every 30s; the Services of an Environment with stored lines, fresh for 30s */
 import { queryOptions } from "@tanstack/react-query";
 import { Schema } from "effect";
+import { LOG_ROUTES } from "./log-routes";
 import type { RuntimeContainerRecord } from "./runtime.collection";
 
 export const NOT_REPORTING_MS = 5 * 60_000;
@@ -17,7 +18,7 @@ export function logHistoryStatusQueryOptions(organizationSlug: string) {
   return queryOptions({
     queryKey: ["log-history-status", organizationSlug] as const,
     queryFn: async ({ signal }) => {
-      const response = await fetch(`/api/runtime/log-history-status?${new URLSearchParams({ organizationSlug })}`, { signal });
+      const response = await fetch(`${LOG_ROUTES.historyStatus}?${new URLSearchParams({ organizationSlug })}`, { signal });
       if (!response.ok) throw new Error("Could not read the log history status.");
       return Schema.decodeUnknownSync(logHistoryStatusSchema)(await response.json());
     },
@@ -36,7 +37,7 @@ export function logHistoryServicesQueryOptions(selection: { organizationSlug: st
     queryKey: ["log-history-services", query.toString()] as const,
     enabled,
     queryFn: async ({ signal }) => {
-      const response = await fetch(`/api/runtime/log-history-services?${query}`, { signal });
+      const response = await fetch(`${LOG_ROUTES.historyServices}?${query}`, { signal });
       if (!response.ok) throw new Error("Could not read the services with logs.");
       return Schema.decodeUnknownSync(logHistoryServicesSchema)(await response.json()).services;
     },

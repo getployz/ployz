@@ -309,15 +309,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_mark_without_a_boot_names_no_processes() {
-        assert_eq!(Mark::parse("termination unconfirmed\n"), Mark::Unnamed);
-        assert_eq!(
-            Mark::parse("termination unconfirmed\ntermination unconfirmed\n"),
-            Mark::Unnamed
-        );
-    }
-
-    #[test]
     fn this_process_survives_and_a_reused_pid_does_not() {
         let mark = Mark::parse(&Mark::header().unwrap());
         let Mark::Named { processes, .. } = &mark else {

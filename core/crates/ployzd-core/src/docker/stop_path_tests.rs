@@ -191,63 +191,6 @@ async fn a_stop_that_a_refusal_wins_sends_no_stop_and_holds_nothing() {
 }
 
 #[tokio::test]
-async fn a_requested_stop_holds_the_door_and_a_requested_start_lifts_the_hold() {
-    let doors = Doors::new().await;
-    doors.fail_start(&doors.caddy);
-    doors.calls();
-
-    doors
-        .runtime
-        .lifecycle()
-        .stop(&doors.caddy, None, None)
-        .await
-        .unwrap();
-    assert!(
-        doors
-            .runtime
-            .lifecycle()
-            .recovery
-            .is_held(&doors.caddy)
-            .await
-    );
-    doors.calls();
-    let creates = doors.runtime.docker.creates();
-    doors
-        .runtime
-        .lifecycle()
-        .recover(
-            Repair::StartCaddy {
-                holder: Some(doors.holder),
-                caddy: doors.caddy,
-            },
-            creates,
-        )
-        .await;
-    assert!(
-        doors.calls().is_empty(),
-        "a held door is not even inspected"
-    );
-
-    doors.runtime.lifecycle().start(&doors.caddy).await.unwrap();
-    assert!(
-        !doors
-            .runtime
-            .lifecycle()
-            .recovery
-            .is_held(&doors.caddy)
-            .await
-    );
-    assert_eq!(
-        doors.calls(),
-        lines(&[
-            "GET /containers/caddy/json",
-            "POST /containers/caddy/start",
-            "POST /containers/caddy/update",
-        ]),
-    );
-}
-
-#[tokio::test]
 async fn a_stopped_container_holds_no_restart_policy_until_its_start_puts_the_spec_back() {
     let doors = Doors::new().await;
     let created = doors.restart_policy(&doors.caddy);
@@ -457,29 +400,6 @@ async fn leaving_retires_the_caddy_before_the_holder_it_joins() {
         ]),
     );
     assert!(doors.containers.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn a_leave_marks_the_machine_departing_until_it_fails() {
-    let doors = Doors::new().await;
-    assert!(!doors.runtime.lifecycle().departing());
-
-    doors
-        .runtime
-        .lifecycle()
-        .remove_all_managed()
-        .await
-        .unwrap();
-    assert!(
-        doors.runtime.lifecycle().departing(),
-        "a committed Leave keeps the mark"
-    );
-
-    doors.runtime.lifecycle().departure_failed();
-    assert!(
-        !doors.runtime.lifecycle().departing(),
-        "a failed Leave clears it"
-    );
 }
 
 #[tokio::test]

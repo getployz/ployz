@@ -6,8 +6,10 @@ import { instantEdge } from "#/lib/time-range";
 import { environmentOf } from "#/modules/places/places";
 import { emitNotification, resolveNotification } from "#/modules/notifications/notifications.server";
 import { queueOrganizationMail } from "#/modules/notifications/recipients.server";
+import { withClusterBudget } from "#/modules/runtime/organization-runtime.server";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
+import { reconcileUptimeChecks } from "./reconcile-checks.server";
 import { failedWith, uptimeAlertMail, type UptimeAlert } from "./alert-mail";
 import { IncidentEvidence } from "./uptime-status";
 
@@ -17,6 +19,8 @@ const MAX_AGE = "1 hour";
 const LEASE = "5 minutes";
 const MAX_ATTEMPTS = 5;
 const CLAIM_BATCH = 100;
+/** The Cluster time spent finding out whether the Services to mail about were removed. Past it, their mail goes out. */
+const REMOVED_CHECK_MS = 15_000;
 
 type Claimed = { id: string; organizationId: string; incidentId: string; kind: "opened" | "resolved"; createdAt: string };
 
@@ -34,6 +38,7 @@ const settle = (id: string, state: "sent" | "expired" | "failed" | "pending", no
     where id = ${id} and state = 'sending'`);
 });
 
+/** The alert `row` tells, or none once its check is retired. It holds the check, so a retirement waits for the caller's transaction. */
 const loadAlert = Effect.fn("Uptime.loadAlert")(function* (row: Claimed) {
   const { drizzle } = yield* Database;
   const [incident] = yield* drizzle.execute<IncidentRow>(sql`
@@ -43,7 +48,8 @@ const loadAlert = Effect.fn("Uptime.loadAlert")(function* (row: Claimed) {
     from uptime_incident i
       join uptime_check c on c.id = i.check_id
       join organization o on o.id = i.organization_id
-    where i.id = ${row.incidentId}`, "objects");
+    where i.id = ${row.incidentId} and c.retired_at is null
+    for share of c`, "objects");
   if (incident === undefined) return Option.none<UptimeAlert>();
   const place = environmentOf(incident.namespace);
   if (place === null) return Option.none<UptimeAlert>();
@@ -85,31 +91,35 @@ const sendOne = Effect.fn("Uptime.sendAlert")(function* (row: Claimed, now: Date
     yield* resolveNotification(row.organizationId, `uptime:${row.incidentId}`, now);
     if (opened !== "sent") return yield* settle(row.id, "expired", now);
   }
-  const alert = yield* loadAlert(row);
+  const database = yield* Database;
+  const alert = yield* database.transaction(Effect.gen(function* () {
+    const alert = yield* loadAlert(row);
+    if (Option.isSome(alert) && alert.value.kind === "opened") {
+      yield* emitNotification({
+        organizationId: row.organizationId,
+        kind: "uptime",
+        dedupeKey: `uptime:${row.incidentId}`,
+        severity: "destructive",
+        title: `${alert.value.service.name} is down`,
+        body: `${alert.value.project} / ${alert.value.environment} · ${failedWith(alert.value.observations)}`,
+        target: {
+          kind: "service",
+          organizationSlug: alert.value.organization.slug,
+          project: alert.value.project,
+          environment: alert.value.environment,
+          serviceId: alert.value.service.id,
+          tab: "monitoring",
+          from: instantEdge(alert.value.openedAt.getTime() - 3_600_000),
+        },
+        resourceKind: "service",
+        resourceId: alert.value.service.id,
+        countMode: "keep",
+        now,
+      });
+    }
+    return alert;
+  }));
   if (Option.isNone(alert)) return yield* settle(row.id, "failed", now);
-  if (alert.value.kind === "opened") {
-    yield* emitNotification({
-      organizationId: row.organizationId,
-      kind: "uptime",
-      dedupeKey: `uptime:${row.incidentId}`,
-      severity: "destructive",
-      title: `${alert.value.service.name} is down`,
-      body: `${alert.value.project} / ${alert.value.environment} · ${failedWith(alert.value.observations)}`,
-      target: {
-        kind: "service",
-        organizationSlug: alert.value.organization.slug,
-        project: alert.value.project,
-        environment: alert.value.environment,
-        serviceId: alert.value.service.id,
-        tab: "monitoring",
-        from: instantEdge(alert.value.openedAt.getTime() - 3_600_000),
-      },
-      resourceKind: "service",
-      resourceId: alert.value.service.id,
-      countMode: "keep",
-      now,
-    });
-  }
   const config = yield* AppConfig;
   yield* queueOrganizationMail({
     organizationId: row.organizationId,
@@ -120,9 +130,17 @@ const sendOne = Effect.fn("Uptime.sendAlert")(function* (row: Claimed, now: Date
   yield* settle(row.id, "sent", now);
 });
 
+/** Retire what was removed before mailing about it: a Service someone just removed fails its probes before the sweep runs. */
+const retireRemoved = (organizationIds: ReadonlySet<string>, now: Date) =>
+  Effect.forEach(organizationIds, (organizationId) => reconcileUptimeChecks(organizationId, now).pipe(
+    withClusterBudget(REMOVED_CHECK_MS),
+    Effect.catchCause((cause) => Effect.logWarning("Uptime checks weren't reconciled before their mail.", { organizationId, cause })),
+  ), { concurrency: 10, discard: true });
+
 /**
  * `send-uptime-alerts`: expire alerts older than an hour, claim the rest, and queue each one's email to every member who
- * wants uptime email. A claim moves a row to `sending`, so two runs never mail one alert twice.
+ * wants uptime email, unless its Service or
+ * domain was removed. A claim moves a row to `sending`, so two runs never mail one alert twice.
  */
 export const sendUptimeAlerts = Effect.fn("Uptime.sendAlerts")(function* (now: Date) {
   const database = yield* Database;
@@ -152,6 +170,7 @@ export const sendUptimeAlerts = Effect.fn("Uptime.sendAlerts")(function* (now: D
     returning id, organization_id as "organizationId", incident_id as "incidentId", kind, created_at::text as "createdAt"`, "objects");
   const ordered = [...claimed].sort((a, b) =>
     a.createdAt.localeCompare(b.createdAt) || (a.kind === b.kind ? 0 : a.kind === "opened" ? -1 : 1));
+  yield* retireRemoved(new Set(ordered.map((row) => row.organizationId)), now);
   yield* Effect.forEach(ordered, (row) => sendOne(row, now).pipe(
     Effect.catchCause((cause) => Effect.logWarning("An uptime alert didn't queue; a later run retries it.", { id: row.id, cause })),
   ));

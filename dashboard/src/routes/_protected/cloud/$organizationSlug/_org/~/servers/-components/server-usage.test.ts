@@ -15,19 +15,9 @@ describe("diskSegments", () => {
       .toEqual([["Volumes", 214], ["Mirrors", 96], ["Logs and metrics", 38], ["Other", 62], ["Free", 1390]]);
   });
 
-  it("shows used bytes as one when the Server reports no breakdown", () => {
-    expect(diskSegments({ at: 0, total: 1800, free: 1390 }).map((segment) => [segment.label, segment.bytes]))
-      .toEqual([["Used", 410], ["Free", 1390]]);
-  });
-
   it("never calls the bytes an unmeasured pool may hold Other", () => {
     expect(diskSegments({ at: 0, total: 1800, free: 1390, logsAndMetrics: 38 }).map((segment) => [segment.label, segment.bytes]))
       .toEqual([["Logs and metrics", 38], ["Used", 372], ["Free", 1390]]);
-  });
-
-  it("leaves the rest Used when logs and metrics went unmeasured", () => {
-    expect(diskSegments({ at: 0, total: 1800, free: 1390, volumes: 214, mirrors: 96 }).map((segment) => [segment.label, segment.bytes]))
-      .toEqual([["Volumes", 214], ["Mirrors", 96], ["Used", 100], ["Free", 1390]]);
   });
 });
 

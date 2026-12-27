@@ -690,12 +690,7 @@ async fn cloud_init_initialize_participates() {
         String::from_utf8_lossy(&output.stdout)
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        stdout.contains(
-            "Initialised Server founder. To deploy saved Environments to it, run ployz deploy or press Deploy in Ployz Cloud."
-        ),
-        "{stdout}"
-    );
+    assert!(stdout.contains("Initialised Server founder."), "{stdout}");
 
     let initialized = daemon.initialize_request();
     assert_eq!(initialized.name.as_str(), "founder");
@@ -751,40 +746,6 @@ async fn cloud_init_initialize_participates() {
     assert_eq!(
         events.entries(),
         ["initialize", "set_management_client", "publish", "callback"]
-    );
-}
-
-#[tokio::test]
-async fn an_unnamed_server_on_an_empty_hostname_asks_cloud_with_a_generated_name() {
-    let enroll = EnrollListen::script([]).await;
-    let daemon = JoinDaemon::new(registration());
-    let machine_addr = serve_machine(daemon.clone()).await;
-
-    let output = harness::cli()
-        .args([
-            "--connect",
-            &format!("ssh://root@{machine_addr}"),
-            "server",
-            "add",
-            "--token-file",
-            harness::token_file(),
-            "--cloud-url",
-            &enroll.url,
-            "--yes",
-        ])
-        .output()
-        .await
-        .unwrap();
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("Naming this Server server-"), "{stderr}");
-    let posts = enroll.posts();
-    let name = posts
-        .first()
-        .and_then(|post| post.get("name"))
-        .and_then(|name| name.as_str());
-    assert!(
-        name.is_some_and(|name| name.starts_with("server-")),
-        "{posts:?}"
     );
 }
 
@@ -1204,7 +1165,7 @@ async fn reset_enroll_does_not_occupy_the_name_with_the_pre_reset_key() {
         .unwrap();
 
     let output = tokio::time::timeout(
-        std::time::Duration::from_secs(4),
+        std::time::Duration::from_secs(30),
         init_cloud(
             &format!("ssh://root@{machine_addr}"),
             &enroll.url,

@@ -35,23 +35,18 @@ bucket outside R2.
 The credentials are sealed to your servers before they leave your browser or terminal. Ployz Cloud
 never sees them.
 
-Use a bucket only Ployz writes to, and don't add lifecycle rules to it: Ployz deletes old backups
-itself, and a rule that deletes earlier can break the backups that build on them.
+Use a bucket only Ployz writes to, with no lifecycle rules: Ployz deletes old backups itself, and
+a rule that deletes earlier can break the backups that build on them.
 
-In the private 0.5 preview, a server keeps using the bucket it has already
-verified if you remove the device that approved it. A new server, or one
-that missed a bucket change, needs approval from a device it still trusts.
-Approve the current bucket again on a trusted device. A server that learns
-of a newer destination stops sending backups to the old one.
+If you remove the device that approved the bucket, servers that already use it keep using it. A new
+server, or one that missed a bucket change, needs you to approve the bucket again on a trusted
+device.
 
-Use a separate, empty bucket and separate credentials for the private 0.5
-preview. The preview leaves another installation's backup record and recovery
-key untouched. It can't adopt a 0.4 bucket or restore its backups. Keep the
-0.4 bucket and its recovery code for use with 0.4.
+Use a separate, empty bucket with its own credentials for the private 0.5 preview. It can't adopt a
+0.4 bucket or restore its backups, so keep that bucket and its recovery code for 0.4.
 
 Never give a 0.4 cluster access to the preview's bucket. An older server can
-replace its backup record and recovery key, leaving you unable to recover
-the backups even if the data files are still there.
+replace its backup record and recovery key, and then nothing opens the backups.
 
 ## What gets backed up
 
@@ -65,23 +60,19 @@ service:
 | Weekly | Every week | 4 weeks |
 | Monthly | In place of a weekly, once the last monthly is 30 days old | 90 days |
 
-An hourly or daily backup holds only what changed since an earlier backup it can build on, and is
-skipped when nothing was written since. With none to build on, it holds everything. Weekly and monthly backups are
-always full, so a volume nobody writes to still has a backup you can restore.
+An hourly or daily backup holds what changed since an earlier one, and is skipped when nothing
+did. Weekly and monthly ones are always full.
 A backup that others build on is kept until they're gone too, and its **kept until** date shows
 that.
 
-These volumes aren't backed up: one that allows shared writes, from an earlier release, one a
-global service mounts, and one no service mounts. Their
-backups stay until their **kept until** date, then go. So do a deleted volume's: you can restore
-them until then.
+A volume that a global service, or no service, mounts isn't backed up, nor is one from an earlier
+release that allows shared writes. You can restore any backup until its **kept until** date.
 
-To back up a volume right away, such as before a risky change, run `ployz backup now data`. It
-starts the upload on the volume's server; `ployz backup list` shows the backup once it's done.
+To back up a volume right away, run `ployz backup now data`. `ployz backup list` shows it once it's
+done.
 
-A volume with no backup yet isn't listed in the dashboard. A backup still uploading after 14 days
-may be dropped, and the volume can stay unprotected. Use a faster link or a bucket closer to the
-server.
+The dashboard hides a volume with no backup. A backup still uploading after 14 days may be
+dropped: use a faster link or a closer bucket.
 
 ## See your backups
 
@@ -89,15 +80,31 @@ server.
 ployz backup list
 ```
 
-It lists every backup in the bucket by volume, newest first, with when it was taken, until when
-it's kept, and its digest. **Organization → Backups** in the dashboard lists each backed-up volume;
-click one to see its backups.
+It lists each volume's backups, newest first, with the services that mount it, when each was taken,
+until when it's kept, and its digest. A volume your servers no longer know shows an ID for a name.
+**Organization → Backups** in the dashboard lists each backed-up volume; click one to see its backups.
 
 **Checked at upload** means every part of the backup arrived intact when it was written. Anyone
-with your bucket's keys can still delete it later, so keep those keys to yourself.
+with your bucket's keys can still delete it, so keep them safe.
 
 ## Restore a backup
 
-Restoring a backup into a volume isn't available in this release. Your backups stay in the bucket
-until their **kept until** date, and `ployz backup list` shows each one by its digest, so you can
-restore it once a later release brings restores back.
+```sh
+ployz volume restore data --from <digest>
+```
+
+It copies the backup into a new volume, then switches your service to it with a brief stop. Only a
+person at a terminal can confirm it. If it stops, run it again. The server needs room for both.
+
+The old volume keeps everything written since the backup, but isn't backed up any more. Go back
+with the command the restore prints, such as `ployz volume mount data --service db`.
+
+### When the server is gone
+
+About 5 minutes after a server goes off, the same command starts its service on another one, with
+its secrets and settings. Pick the server with `--server web-2`. All the service's data must be in
+one volume.
+
+> [!WARNING]
+> Anything written since the backup is only on the old server. If it comes back, it runs the service
+> too, and apps may write to either one. Run `ployz deploy` then to stop the old one.

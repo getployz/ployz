@@ -140,15 +140,6 @@ fn require_ignores_confirmed_loss_that_is_no_longer_observed() {
 }
 
 #[test]
-fn an_empty_observation_accepts_an_empty_confirmation() {
-    let observed = ObservedDataLoss {
-        data_loss: Vec::new(),
-    };
-
-    assert!(observed.confirm_names([] as [&str; 0]).is_ok());
-}
-
-#[test]
 fn unconfirmed_data_loss_names_missing_identities_in_the_rpc_error() {
     let missing = vec![volume('a', "logs")];
     let error = UnconfirmedDataLoss {

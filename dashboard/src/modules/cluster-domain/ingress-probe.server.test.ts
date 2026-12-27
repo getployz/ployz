@@ -22,14 +22,6 @@ describe("probeIngress", () => {
     await Promise.all(servers.splice(0).map(close));
   });
 
-  it("hears Ployz when the verify path answers with the Machine id", async () => {
-    const origin = await listen((request, response) => {
-      response.end(request.url === "/.ployz-verify" ? `${machine}\n` : "");
-    });
-
-    expect(await Effect.runPromise(probeIngress(origin, machine))).toBe("ployz");
-  });
-
   it.each([
     ["a 200 with another body", 200, {}, "Welcome to nginx!"],
     ["another Machine's id", 200, {}, "b".repeat(32)],

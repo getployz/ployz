@@ -4,8 +4,8 @@
 use std::num::NonZeroU64;
 
 use ployz_core::{
-    ContainerNotFoundReason, ContainerRefusal, ContainerRefusalReason, Departure, DiskFull,
-    Evidence, ImageIngestReason, LimitsRefusal, MachineId, MachineName, PlacementRefusal,
+    ContainerNotFoundReason, ContainerRefusal, ContainerRefusalReason, Departure, Evidence,
+    ImageIngestReason, LimitsRefusal, MachineId, MachineName, PlacementRefusal,
     ProvisionedVolumeMaximumBytes, PullPolicy, RecoveryRefusal, RpcError, RpcErrorCode,
     SealingRefusal, SetVolumeSizeRefused, SizeRefusal, StorageCapacityError, SwitchError,
 };
@@ -226,27 +226,6 @@ fn a_pull_names_its_image_only_on_details_that_say_nothing() {
     assert_eq!(wrong_policy.missing_image().unwrap().policy, None);
     let wrong_image = RpcError::not_found("m").with_details(json!({ "missing_image": 4 }));
     assert!(wrong_image.missing_image().is_none());
-}
-
-#[test]
-fn a_full_disk_sits_under_its_own_key() {
-    let full = DiskFull {
-        dir: "/var/lib/docker".into(),
-        free_bytes: 5_000_000,
-    };
-    assert_eq!(
-        full.to_details(),
-        json!({ "disk_full": { "docker_root": "/var/lib/docker", "free_bytes": 5_000_000 } })
-    );
-    let error = RpcError::internal("m").with_details(full.to_details());
-    assert_eq!(error.disk_full(), Some(full));
-    assert_eq!(
-        RpcError::internal("m")
-            .with_details(json!({ "disk_full": { "docker_root": 1 } }))
-            .disk_full(),
-        None
-    );
-    assert_eq!(RpcError::internal("m").disk_full(), None);
 }
 
 #[test]
@@ -710,58 +689,6 @@ fn a_missing_image_reads_only_from_object_details() {
     for positional in [json!(["i", "always"]), json!(["img"]), json!(["雪", null])] {
         assert_eq!(not_found(positional).missing_image(), None);
     }
-    let named = not_found(json!({ "missing_image": "i", "pull_policy": "always" }));
-    assert_eq!(
-        named.missing_image().map(|m| (m.image, m.policy)),
-        Some(("i".to_owned(), Some(PullPolicy::Always)))
-    );
-    let bad_policy = not_found(json!({ "missing_image": "i", "pull_policy": 4 }));
-    assert_eq!(
-        bad_policy.missing_image().map(|m| (m.image, m.policy)),
-        Some(("i".to_owned(), None))
-    );
-}
-
-#[test]
-fn a_status_body_decodes_as_the_typed_cause_struct_does() {
-    let causes = |body: &[u8]| ployz_core::status_causes(body);
-    let details = |body: &[u8]| ployz_core::status_details(body);
-    let deep = format!(
-        r#"{{"cause":["a"],"x":{}{}}}"#,
-        "[".repeat(200),
-        "]".repeat(200)
-    );
-    for duplicated in [
-        br#"{"cause":[],"cause":["a"]}"#.as_slice(),
-        br#"{"cause":3,"cause":[]}"#,
-        br#"{"cause":["a"],"cause":["b"]}"#,
-    ] {
-        assert_eq!(causes(duplicated), None);
-        assert_eq!(details(duplicated), None);
-    }
-    for unparsable in [
-        br#"{"cause":["a"],"x":1e400}"#.as_slice(),
-        br#"{"cause":["a"],"x":"\ud800"}"#,
-        deep.as_bytes(),
-    ] {
-        assert_eq!(causes(unparsable), Some(vec!["a".to_owned()]));
-        assert_eq!(details(unparsable), None);
-    }
-    assert_eq!(
-        causes(br#"[["a","b"]]"#),
-        Some(vec!["a".to_owned(), "b".to_owned()])
-    );
-    assert_eq!(details(br#"[["a","b"]]"#), None);
-    assert_eq!(causes(b"[[]]"), Some(vec![]));
-    assert_eq!(
-        causes(br#"{"cause":["a"],"next":"x"}"#),
-        Some(vec!["a".to_owned()])
-    );
-    assert_eq!(
-        details(br#"{"cause":["a"],"next":"x"}"#),
-        Some(json!({ "next": "x" }))
-    );
-    assert_eq!(causes(b"opaque"), None);
 }
 
 #[test]

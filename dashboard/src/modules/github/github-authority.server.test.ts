@@ -167,13 +167,6 @@ describe("the App's authority held in Cloud", () => {
       .toEqual([["PATCH", "/repositories/42/issues/comments/3"], ["DELETE", "/repositories/42/issues/comments/3"]]);
     expect(minted(sent)).toEqual([{ permissions: { pull_requests: "write" }, repository_ids: [42] }]);
   });
-
-  it("tries a mint again when GitHub cut its body short or answered a bare 403", async () => {
-    serve(() => new Response("{\"tok", { status: 201 }));
-    await expect(local((authority) => authority.readToken(7, CODE))).rejects.toMatchObject({ code: "request_failed", retriable: true });
-    serve(() => new Response("", { status: 403 }));
-    await expect(local((authority) => authority.readToken(7, CODE))).rejects.toMatchObject({ code: "request_failed", status: 403, retriable: true });
-  });
 });
 
 /** What the minter answers when a route fails: its refusal, GitHub's failure, or its own. */

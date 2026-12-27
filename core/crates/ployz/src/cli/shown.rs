@@ -155,6 +155,8 @@ public!(
     crate::context::SshDestination,
     TrashId,
     ployz_core::VolumeName,
+    ployz_core::ContainerPath,
+    ployz_core::backup::ManifestDigest,
     SealingPublicKey,
     ployz_core::first_key::LineKey,
 );

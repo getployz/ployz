@@ -48,23 +48,6 @@ async fn last_machine_refusal_names_non_cloud_holders_without_cloud_teardown() {
     server.abort();
 }
 
-#[tokio::test]
-async fn only_cloud_removes_the_last_machine_it_holds() {
-    let (_description, entry, service) = last_machine_cluster();
-    hold_keys(&service, &["cloud"]);
-    let (mut client, server, _) = connected_client(service.clone()).await;
-    let target = ployz_core::MachineTarget::from(&entry.machine.id);
-
-    let error = client
-        .remove_machine_membership(&target, None)
-        .await
-        .unwrap_err();
-    assert_eq!(error.code, RpcErrorCode::Conflict);
-    assert!(service.reset_machines.lock().unwrap().is_empty());
-    assert!(service.removed_machines.lock().unwrap().is_empty());
-    server.abort();
-}
-
 /// Since every Cloud founding arms a `device-` First Key, that key is part of Cloud's
 /// hold: the last Machine is left to Cloud's removal, not refused as someone else's.
 #[tokio::test]

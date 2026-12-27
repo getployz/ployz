@@ -10,6 +10,7 @@ import type {
   WrapRecoveryCopyResponse,
   AccessChanged,
   MachineId,
+  MachinesView,
   KeyTrustAnswer,
   MirrorAdded,
   MirrorRemoved,
@@ -206,6 +207,11 @@ export interface PloyzSession {
   readonly observeNamespace: (namespace: string) => Effect.Effect<NamespaceContainers, PloyzSdkError>;
   /** The specs `namespace`'s copies run, Sealed values as ciphertext, and whether every Server answered. */
   readonly installedSpecs: (namespace: string) => Effect.Effect<InstalledSpecs, PloyzSdkError>;
+  /** The hosts of the registries the Cluster keeps a login for. */
+  readonly registryLogins: () => Effect.Effect<readonly string[], PloyzSdkError>;
+  readonly removeRegistryLogin: (host: string) => Effect.Effect<void, PloyzSdkError>;
+  /** The digest a private tag names now, read by the entry with the login the Cluster keeps. */
+  readonly resolveImage: (tag: string) => Effect.Effect<Awaited<ReturnType<Client["resolveImage"]>>, PloyzSdkError>;
   /** The part of `staged` the Servers already run, whoever deployed it: none while a Deploy runs there or a Server is silent. */
   readonly alreadyRuns: (staged: Patch) => Effect.Effect<Patch, PloyzSdkError>;
   /** Every copy of every Volume the Cluster's Servers hold, read over this session. */
@@ -243,7 +249,7 @@ export interface PloyzSession {
   ) => Effect.Effect<AsyncIterable<RuntimeChange>, RuntimeConnectionFailure>;
   /**
    * The Cluster's runtime rows, folded to ready, or with `settle`, on until `settle` holds (see `foldRuntimeRows`).
-   * `observe` sees the ops of each message that changed the rows, with the fold they changed.
+   * `observe` sees the ops of each message that changed the rows, and can read the Machine rows they left.
    */
   readonly runtimeRows: (
     timeoutMs: number,
@@ -256,10 +262,13 @@ export interface PloyzSession {
 export type Settle = { readonly settled: (view: RuntimeView) => boolean; readonly patienceMs: number };
 
 /** The fold of one stream of runtime changes, as the SDK's `RuntimeRows` folds it. */
-export type RuntimeRowsFold = Pick<RuntimeRows, "apply" | "ready" | "view">;
+export type RuntimeRowsFold = Pick<RuntimeRows, "apply" | "ready" | "view" | "machines">;
 
-/** `live`, from a fold that stays open, says whether its rows are still the Cluster's now. */
-export type ObserveRows = (ops: readonly RowOp[], rows: RuntimeRowsFold, live?: () => boolean) => void;
+/**
+ * `machines` reads the fold's Machine rows after `ops`. `live`, from a fold that stays open, says whether they are still
+ * the Cluster's now.
+ */
+export type ObserveRows = (ops: readonly RowOp[], machines: () => MachinesView, live?: () => boolean) => void;
 
 export type ServiceCopies = Awaited<ReturnType<Client["observeService"]>>;
 export type NamespaceContainers = Awaited<ReturnType<Client["observeNamespace"]>>;
@@ -498,6 +507,9 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     observeNamespace: (namespace) => sdkPromise("observe namespace", () => client.observeNamespace(namespace)),
     installedSpecs: (namespace) => sdkPromise("read installed specs", () => client.installedSpecs(namespace)),
     alreadyRuns: (staged) => sdkPromise("read what already runs", () => client.alreadyRuns(staged)),
+    registryLogins: () => sdkPromise("list registry logins", () => client.registryLogins()),
+    removeRegistryLogin: (host) => sdkPromise("remove registry login", () => client.removeRegistryLogin(host)),
+    resolveImage: (tag) => sdkPromise("resolve image", () => client.resolveImage(tag)),
     observeCopies: () => sdkPromise("observe copies", () => client.observeCopies()),
     stopContainer: (machine, container) => sdkPromise("stop container", () => client.stopContainer(machine, container)),
     startContainer: (machine, container) => sdkPromise("start container", () => client.startContainer(machine, container)),
@@ -556,7 +568,7 @@ export function foldRuntimeRows(
     try: async (signal) => {
       for await (const change of changes({ signal })) {
         const ops = rows.apply(change);
-        if (ops.length > 0) observe?.(ops, rows);
+        if (ops.length > 0) observe?.(ops, () => rows.machines());
         if (!rows.ready()) continue;
         // The view is read only when the rows changed, so a stream of no-op changes costs no copy.
         if (latest !== undefined && ops.length === 0) continue;

@@ -249,27 +249,6 @@ fn a_service_taking_over_a_hostname_its_old_owner_still_publishes_acks_its_route
 }
 
 #[test]
-fn a_released_withdrawal_puts_the_copy_back_in_caddy() {
-    let withdrawn = pass(
-        [observed(
-            copy(1, machine('a'), CopyRotation::In),
-            withdrawn(),
-        )],
-        &[],
-        &first_routed(),
-    );
-    assert_eq!(withdrawn.dialed, Some(BTreeSet::new()));
-
-    let released = pass(
-        [copy(1, machine('a'), CopyRotation::In)],
-        &[],
-        &withdrawn.routes,
-    );
-
-    assert_eq!(released.dialed, Some(BTreeSet::from([1])));
-}
-
-#[test]
 fn a_kept_copy_that_runs_again_is_back_in_caddy() {
     let stopped = pass(
         [

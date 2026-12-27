@@ -39,7 +39,7 @@ async fn snapshot_of(
 
 /// What a CLI that runs a joiner's catch-up claims in its Register: it follows the
 /// Cluster's declared Doors, and the joiner opens the floors sealed beside the Sealing Key
-/// when `joiner`, its daemon's own runtime, says so. A Machine sealing floors to an older
+/// and reads the Cluster's registry logins when `joiner`, its daemon's own runtime, says so. A Machine sealing floors to an older
 /// daemon would break its join.
 #[must_use]
 pub fn claims(joiner: &ployz_core::MachineRuntime) -> Vec<&'static str> {
@@ -47,6 +47,7 @@ pub fn claims(joiner: &ployz_core::MachineRuntime) -> Vec<&'static str> {
     for capability in [
         ployz_core::FORGET_VERSIONS_CAPABILITY,
         ployz_core::JOIN_TRUST_CAPABILITY,
+        ployz_core::SET_REGISTRY_LOGIN_CAPABILITY,
     ] {
         if joiner.claim(capability) == ployz_core::Claim::Advertises {
             claimed.push(capability);
@@ -348,10 +349,10 @@ mod tests {
     }
 
     /// A Server added through Cloud registers with no runtime, so only this claim tells
-    /// the admitting Machine to seal floors to it, and only a daemon that opens them may
-    /// claim it.
+    /// the admitting Machine to seal floors to it, or that it reads registry logins, and
+    /// only a daemon that does may claim it.
     #[test]
-    fn a_joiner_claims_the_floors_only_when_its_daemon_opens_them() {
+    fn a_joiner_claims_only_what_its_daemon_does() {
         let mut older = ployz_core::MachineRuntime::default();
         older
             .capabilities
@@ -361,11 +362,15 @@ mod tests {
         current
             .capabilities
             .insert(ployz_core::FORGET_VERSIONS_CAPABILITY.to_owned());
+        current
+            .capabilities
+            .insert(ployz_core::SET_REGISTRY_LOGIN_CAPABILITY.to_owned());
         assert_eq!(
             super::claims(&current),
             [
                 SET_CLUSTER_DOORS_CAPABILITY,
-                ployz_core::FORGET_VERSIONS_CAPABILITY
+                ployz_core::FORGET_VERSIONS_CAPABILITY,
+                ployz_core::SET_REGISTRY_LOGIN_CAPABILITY,
             ]
         );
     }

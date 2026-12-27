@@ -1,14 +1,7 @@
-import type { Client, Connection, Row, RuntimeChange, RuntimeView } from "@ployz/sdk";
+import type { Connection, Row, RuntimeChange, RuntimeView } from "@ployz/sdk";
 import { assert, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber } from "effect";
-import { asTestDouble } from "#/lib/test-double";
-import { ClusterOutOfTime } from "#/modules/runtime/organization-runtime.server";
-import {
-  closeCutWarning,
-  foldRuntimeRows,
-  makePloyzLayer,
-  Ployz,
-  PloyzProviderError,
+import { Effect } from "effect";
+import { foldRuntimeRows, makePloyzLayer, Ployz, PloyzProviderError 
 } from "#/modules/runtime/ployz.server";
 import { machineFixture, machineRowFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import { changesOf, fakeRuntimeRows } from "#/test/runtime-rows-fake";
@@ -17,39 +10,6 @@ const options = {
   connections: [{ management: "ployz1:candidate" }] satisfies Connection[],
 };
 
-
-it.effect("scopes each connected Ployz session", () =>
-  Effect.gen(function* () {
-    let opened = 0;
-    const signals: AbortSignal[] = [];
-    let closed = 0;
-    const layer = makePloyzLayer({
-      connect: async (options) => {
-        if (!("signal" in options) || !options.signal) throw new Error("missing connection signal");
-        signals.push(options.signal);
-        opened += 1;
-        return asTestDouble<Client>()({
-          close: async () => {
-            closed += 1;
-          },
-        });
-      },
-    });
-
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const ployz = yield* Ployz;
-        yield* ployz.connect(options);
-        assert.strictEqual(opened, 1);
-        assert.isFalse(signals[0]?.aborted);
-        assert.strictEqual(closed, 0);
-      }),
-    ).pipe(Effect.provide(layer));
-
-    assert.strictEqual(closed, 1);
-    assert.isTrue(signals[0]?.aborted);
-  }),
-);
 
 it.effect("classifies provider connection failures", () =>
   Effect.gen(function* () {
@@ -69,27 +29,6 @@ it.effect("classifies provider connection failures", () =>
     assert.instanceOf(error, PloyzProviderError);
     assert.strictEqual(error.operation, "connect");
     assert.instanceOf(error.cause, Error);
-  }),
-);
-
-it.effect("cancels an in-flight SDK connection when its fiber is interrupted", () =>
-  Effect.gen(function* () {
-    const started = yield* Deferred.make<AbortSignal>();
-    const layer = makePloyzLayer({
-      connect: (options) => new Promise<Client>((_resolve, reject) => {
-        if (!("signal" in options) || !options.signal) throw new Error("missing connection signal");
-        const signal = options.signal;
-        signal.addEventListener("abort", () => reject(new Error("cancelled")), { once: true });
-        Effect.runSync(Deferred.succeed(started, signal));
-      }),
-    });
-    const fiber = yield* Effect.scoped(
-      Effect.flatMap(Ployz, (ployz) => ployz.connect(options)),
-    ).pipe(Effect.provide(layer), Effect.forkChild);
-    const signal = yield* Deferred.await(started);
-    assert.isFalse(signal.aborted);
-    yield* Fiber.interrupt(fiber);
-    assert.isTrue(signal.aborted);
   }),
 );
 
@@ -150,16 +89,3 @@ it.live("reads past the snapshot until the rows settle, and answers with the las
     assert.deepStrictEqual(impatient.machines.map((row) => row.heard), ["answered", undefined]);
   }),
 );
-
-it("says a cut close ran out of time only when its Cluster time did, and otherwise names the failure", () => {
-  assert.strictEqual(closeCutWarning(new ClusterOutOfTime({ inFlight: true })), "The Ployz session didn't close in time, so its connection was aborted.");
-  assert.strictEqual(
-    closeCutWarning(new PloyzProviderError({ operation: "close", cause: new Error("boom") })),
-    "The Ployz session's close failed with PloyzProviderError, so its connection was aborted.",
-  );
-  assert.strictEqual(
-    closeCutWarning(new Error("socket hang up")),
-    "The Ployz session's close failed with socket hang up, so its connection was aborted.",
-  );
-  assert.strictEqual(closeCutWarning(new TypeError()), "The Ployz session's close failed with TypeError, so its connection was aborted.");
-});

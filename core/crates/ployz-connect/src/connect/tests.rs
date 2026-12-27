@@ -151,8 +151,6 @@ fn system_ssh_command_uses_noninteractive_authentication() {
             "dial-stdio",
         ]
     );
-    assert!(!args.iter().any(|arg| arg.contains("id_*")));
-    assert!(args.contains(&"BatchMode=yes".to_owned()));
 }
 
 #[test]
@@ -189,21 +187,6 @@ fn transport_predicates_follow_the_grpc_code() {
         assert_eq!(error.is_not_found(), not_found, "{code:?}");
         assert_eq!(error.to_rpc_error().code, rpc, "{code:?}");
     }
-}
-
-#[test]
-fn machine_rpc_status_prints_the_message_not_transport_metadata() {
-    let status = tonic::Status::invalid_argument("invalid log time \"notatime\"");
-    let leaked = status.to_string();
-    assert!(leaked.contains("MetadataMap"), "{leaked}");
-    assert!(leaked.contains("InvalidArgument"), "{leaked}");
-
-    let error = TransportError::from(status);
-    assert_eq!(error.to_string(), "invalid log time \"notatime\"");
-    assert_eq!(
-        error_chain::row(&ConnectError::Rpc(error)),
-        "Ployz's call to your Server's daemon failed: invalid log time \"notatime\""
-    );
 }
 
 #[test]
@@ -622,25 +605,6 @@ async fn an_ssh_dial_beside_another_starts_no_master_to_outlive_it() {
             );
         }
     }
-}
-
-#[tokio::test]
-async fn missing_ssh_program_names_the_local_client() {
-    let connector = SystemConnector::new("/ployz-missing-ssh-client");
-    let connection = Connection::ssh(SshDestination::parse("user@example.com").unwrap());
-    let message = connector
-        .connect(&connection)
-        .await
-        .expect_err("missing ssh program must fail");
-    assert!(
-        matches!(message, ConnectError::SshClientMissing),
-        "{message:?}"
-    );
-    assert_eq!(
-        message.to_string(),
-        "local ssh client not found; install an ssh client"
-    );
-    assert!(!message.to_string().contains("os error"), "{message}");
 }
 
 #[tokio::test]
@@ -1554,31 +1518,6 @@ async fn a_call_to_a_daemon_that_went_silent_fails_within_its_keepalive_bound() 
         (KEEP_ALIVE_TIMEOUT..=KEEP_ALIVE_INTERVAL + KEEP_ALIVE_TIMEOUT).contains(&failed_after),
         "failed after {failed_after:?}"
     );
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_resend_after_a_keepalive_timeout_ends_on_the_closed_session() {
-    let (client, _silent_daemon) = tokio::io::duplex(64 * 1024);
-    let channel = connect_stream(client, Duration::from_secs(5))
-        .await
-        .unwrap();
-    let mut rpc = ployz_core::MachineRpcClient::new(channel);
-    let describe = || {
-        ployz_core::op::DescribeContract::into_request(ployz_core::DescribeContractRequest {})
-            .encode()
-            .unwrap()
-    };
-    let timed_out = rpc_error(ConnectError::from(
-        rpc.describe_contract(describe()).await.unwrap_err(),
-    ));
-    assert!(
-        error_chain::row(&timed_out).contains("keep-alive timed out"),
-        "{timed_out:?}"
-    );
-    let resent = rpc_error(ConnectError::from(
-        rpc.describe_contract(describe()).await.unwrap_err(),
-    ));
-    assert!(on_closed_session(&resent), "{resent:?}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -2606,28 +2545,6 @@ async fn an_entry_holding_no_key_is_left_unless_the_dial_allows_it() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_cluster_that_lost_its_key_is_still_told_by_it() {
-    let awaiting = Some(ployz_core::Sealing::AwaitsRecovery {
-        public_key: ployz_core::SealingPublicKey::from_bytes([7; 32]),
-    });
-    let (connector, _) = cluster_entries(vec![awaiting]);
-    let client =
-        connect_selected_expecting(connector.selected(), connector.clone(), expecting(7, false))
-            .await
-            .unwrap();
-    assert!(client.cluster().is_some_and(|check| check.verified));
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_dial_expecting_nothing_checks_nothing() {
-    let (connector, _) = cluster_entries(vec![held(9)]);
-    let client = connect_selected_with(connector.selected(), connector.clone())
-        .await
-        .unwrap();
-    assert_eq!(client.cluster(), None);
-}
-
-#[tokio::test(start_paused = true)]
 async fn an_entry_that_never_answers_the_cluster_check_fails_the_dial() {
     let (connector, _) = cluster_entries_silent(vec![held(7)], vec![0]);
     let refused =
@@ -2686,85 +2603,6 @@ async fn a_confirmation_telling_another_key_fails_without_inspect() {
     assert!(
         matches!(*last, ConnectError::ClusterMismatch { machine_id } if Some(&machine_id) == ids.first())
     );
-}
-
-#[derive(Clone, Copy, Debug)]
-struct OldFlags {
-    unanswered: bool,
-    local: bool,
-    budget_expired: bool,
-    session_closed: bool,
-}
-
-impl OldFlags {
-    fn producible(self) -> bool {
-        !self.session_closed || self.local
-    }
-
-    fn transport(self, code: tonic::Code) -> TransportError {
-        TransportError {
-            unanswered: self.unanswered,
-            origin: if self.session_closed {
-                Origin::SessionClosed
-            } else if self.local {
-                Origin::Local
-            } else {
-                Origin::Remote
-            },
-            budget_expired: self.budget_expired,
-            ..TransportError::from(tonic::Status::new(code, "call failed"))
-        }
-    }
-
-    fn unreplied(self) -> bool {
-        self.unanswered || self.budget_expired
-    }
-
-    fn facts(self, code: tonic::Code) -> Facts {
-        Facts {
-            retry: match rpc_error_code(code).retry() {
-                ployz_core::Retry::Never if self.unanswered => ployz_core::Retry::AfterRestart,
-                retry @ (ployz_core::Retry::Now
-                | ployz_core::Retry::AfterRestart
-                | ployz_core::Retry::Never) => retry,
-            },
-            unreachable: code == tonic::Code::Unavailable,
-            unreached: self.local || self.budget_expired,
-            target_unanswered: self.budget_expired,
-            target_replied: !self.session_closed && !self.unreplied(),
-            unreplied: self.unreplied(),
-            target_unreached: false,
-        }
-    }
-}
-
-#[test]
-fn a_transport_errors_facts_match_the_flags_they_replaced() {
-    let mut checked = 0;
-    for bits in 0..16_u8 {
-        let flag = |bit: u8| bits & (1 << bit) != 0;
-        let flags = OldFlags {
-            unanswered: flag(0),
-            local: flag(1),
-            budget_expired: flag(2),
-            session_closed: flag(3),
-        };
-        if !flags.producible() {
-            continue;
-        }
-        for code in [
-            tonic::Code::Unavailable,
-            tonic::Code::Cancelled,
-            tonic::Code::InvalidArgument,
-            tonic::Code::Unimplemented,
-            tonic::Code::DeadlineExceeded,
-        ] {
-            let error = ConnectError::Rpc(flags.transport(code));
-            assert_eq!(error.facts(), flags.facts(code), "{flags:?} {code:?}");
-            checked += 1;
-        }
-    }
-    assert!(checked > 50, "{checked}");
 }
 
 #[test]

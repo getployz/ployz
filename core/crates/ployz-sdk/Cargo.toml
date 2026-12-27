@@ -28,6 +28,16 @@ tokio = { version = "1.53.1", features = ["macros", "rt", "rt-multi-thread", "sy
 tokio-util = "0.7.19"
 tracing = "0.1.44"
 
+# It has no tests. `cargo build --lib --tests` takes these, so the addon ployz's tests build
+# links the crates those tests already built.
+[dev-dependencies]
+ployz-dev-features.workspace = true
+ployz-build = { workspace = true, features = ["test-support"] }
+ployz-client = { workspace = true, features = ["test-support"] }
+ployz-connect = { workspace = true, features = ["test-support"] }
+ployz-core = { workspace = true, features = ["test-keypair"] }
+ployz-ui = { workspace = true, features = ["cli", "test-support"] }
+
 [build-dependencies]
 napi-build = "2.1.4"
 

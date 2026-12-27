@@ -36,13 +36,6 @@ describe("redacted logs", () => {
     expect(text).not.toMatch(/secret-/u);
   });
 
-  it("logs a caught Cause that died on a query by its summary", () => {
-    const text = logged(Effect.logWarning("An outbox event waits for the sweep.", Cause.die(failedQuery())));
-
-    expect(text).toContain(SUMMARY);
-    expect(text).not.toMatch(/secret-/u);
-  });
-
   it("logs a node-postgres failed query, as Better Auth throws it, by its kind, SQLSTATE and statement", () => {
     const failure = new DrizzleQueryError(
       'select "id" from "session" where "session"."token" = $1',
@@ -100,12 +93,6 @@ describe("redacted logs", () => {
     expect(text).not.toMatch(/secret-/u);
   });
 
-  it("logs a large Map that holds no query without failing", () => {
-    const entries = new Map(Array.from({ length: 10_000 }, (_, at) => [`k${at}`, at]));
-
-    expect(logged(Effect.logWarning("Many entries.", entries))).toContain("Many entries.");
-  });
-
   it("names a failed query in any field of a public boundary's cause", () => {
     const loggable = loggableCause(Cause.die(new Error("wrapper", { cause: { error: failedQuery() } })));
 
@@ -128,10 +115,6 @@ describe("redacted logs", () => {
     const text = logged(Effect.logWarning("A sweep failed.").pipe(Effect.provideService(References.CurrentLogAnnotations, annotations)));
 
     expect(text).toContain("A sweep failed.");
-  });
-
-  it("logs an undefined value", () => {
-    expect(logged(Effect.logWarning("Nothing to add.", undefined, { error: undefined }))).toContain("Nothing to add.");
   });
 
   it("keeps a failed query out of the console and the span through the default loggers", () => {

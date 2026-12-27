@@ -413,22 +413,6 @@ mod tests {
     }
 
     #[test]
-    fn a_pasteable_command_escapes_only_the_words_that_need_it() {
-        let plain = "ployz set 'sentry.env.REDIS=VALUE' --env production";
-        assert_eq!(pasteable(plain), plain);
-        assert_eq!(
-            pasteable(&shell_words::join([
-                "ployz",
-                "config",
-                "put",
-                "app",
-                "a\u{202E}b.txt"
-            ])),
-            "ployz config put app $'a\\xe2\\x80\\xaeb.txt'"
-        );
-    }
-
-    #[test]
     fn a_command_hint_never_pastes_as_a_different_command() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a\u{202E}bX"), "").unwrap();

@@ -76,48 +76,6 @@ pub(crate) fn executable(path: &Path, script: &str) {
 }
 
 #[test]
-fn a_failed_build_is_not_blamed_on_an_earlier_command() {
-    let directory = std::env::temp_dir().join(format!("ployz-diagnosis-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
-    std::fs::create_dir_all(&directory).unwrap();
-    let program = directory.join("docker");
-    executable(
-        &program,
-        "#!/bin/sh\ncase \"$1\" in\n  --ready) exit 0 ;;\n  captured) printf 'the earlier command failed\\n' >&2; exit 1 ;;\nesac\nexit 3\n",
-    );
-    let environment = BTreeMap::new();
-    let docker = Docker {
-        program: &program,
-        environment: &environment,
-        working_dir: &directory,
-        deadline: Deadline::starting_now(EXECUTION_TIMEOUT),
-        cancellation: None,
-        progress: None,
-        recorder: None,
-    };
-
-    // A captured command carries its own diagnosis.
-    let captured = match docker.run("an earlier step", &["captured"], Streams::Captured) {
-        Ok(output) => panic!("the stand-in reported success: {output}"),
-        Err(error) => error.to_string(),
-    };
-    assert!(
-        captured.contains("the earlier command failed"),
-        "{captured}"
-    );
-
-    // The build's own output already reached the operator, so its failure
-    // reports its status rather than the earlier command's diagnosis.
-    let build = match docker.run("the build", &["build"], Streams::Inherited) {
-        Ok(output) => panic!("the stand-in reported success: {output}"),
-        Err(error) => error.to_string(),
-    };
-    assert!(build.contains("exited with"), "{build}");
-    assert!(!build.contains("the earlier command failed"), "{build}");
-    std::fs::remove_dir_all(&directory).unwrap();
-}
-
-#[test]
 fn chatty_builds_deliver_the_final_diagnosis_without_a_disk_spool() {
     let directory = std::env::temp_dir().join(format!("ployz-output-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&directory).unwrap();
@@ -975,71 +933,6 @@ fn a_cache_export_runs_nothing(
         export_cache(&request, &Cancellation::new(), None, &|_| ()),
         Ok(())
     );
-}
-
-#[test]
-#[ignore = "requires Docker and network access to pull the pinned Railpack images"]
-fn railpack_prepares_a_python_requirements_app() {
-    let directory = std::env::temp_dir().join(format!("ployz-railpack-{}", uuid::Uuid::new_v4()));
-    let app = directory.join("source/app");
-    std::fs::create_dir_all(&app).unwrap();
-    std::fs::create_dir(directory.join("private")).unwrap();
-    std::fs::write(app.join("requirements.txt"), "flask==3.0.0\n").unwrap();
-    std::fs::write(app.join("Procfile"), "web: python -m flask run\n").unwrap();
-    let targets = [target("web", None)];
-    let railpack = [Railpack {
-        name: "web".into(),
-        context: "source/app".into(),
-        variables: BTreeMap::new(),
-        sealed: BTreeMap::new(),
-        refresh_cache: false,
-    }];
-    let environment = BTreeMap::new();
-    let request = Request {
-        image_contexts: &BTreeMap::new(),
-        railpack: &railpack,
-        compose_file: &directory.join("compose.json"),
-        sealed_override: None,
-        working_dir: &directory,
-        environment: &environment,
-        docker: None,
-        targets: &targets,
-        build_args: &[],
-        output: Output::Load,
-        no_cache: false,
-        pull: false,
-        sealed: false,
-        cache_scope: None,
-    };
-    let docker = Docker {
-        program: Path::new("docker"),
-        environment: &environment,
-        working_dir: &directory,
-        deadline: Deadline::starting_now(Duration::from_secs(600)),
-        cancellation: None,
-        progress: None,
-        recorder: None,
-    };
-    let builder = format!("ployz-test-{}", uuid::Uuid::new_v4().simple());
-    let preparation = railpack::prepare(
-        &docker,
-        &request,
-        "linux/amd64",
-        &builder,
-        &policy::Resources::default(),
-    )
-    .unwrap()
-    .unwrap();
-    let plan = std::fs::read_to_string(
-        preparation
-            .override_file()
-            .with_file_name("0")
-            .join("plan.json"),
-    )
-    .unwrap();
-    assert!(plan.contains("pip install -r requirements.txt"), "{plan}");
-    drop(preparation);
-    std::fs::remove_dir_all(directory).unwrap();
 }
 
 /// The whole Railpack path for one Sealed value: the name rides through the

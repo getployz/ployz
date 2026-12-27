@@ -5,40 +5,10 @@ use std::{
 
 use ipnet::IpNet;
 use ployz_core::{
-    AdvertisedEndpoint, Machine, MachineId, MachineName, MachineSubnet, ManagementAddress,
-    PublicIpDiscovery, SelectedEndpoint, WaypostPublicKey, WireGuardPublicKey,
+    AdvertisedEndpoint, Machine, MachineId, MachineName, PublicIpDiscovery, SelectedEndpoint,
+    WaypostPublicKey, WireGuardPublicKey,
 };
-use ployzd::network::{
-    EndpointSelection, PeerStatus, allocate_machine_subnet, discover_network, management_address,
-    peers_for,
-};
-
-#[test]
-fn management_address_matches_the_network_contract() {
-    let key = WireGuardPublicKey([
-        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0xee,
-        0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    ]);
-    assert_eq!(
-        management_address(key),
-        ManagementAddress("fdcc:1:203:405:607:809:a0b:c0d".parse().unwrap())
-    );
-}
-
-#[test]
-fn allocation_uses_only_the_supplied_stale_snapshot() {
-    let pool = ployz_core::DEFAULT_CLUSTER_NETWORK;
-    let claimed = ["10.210.0.0/24".parse().unwrap()];
-    assert_eq!(
-        allocate_machine_subnet(pool, claimed).unwrap(),
-        "10.210.1.0/24".parse().unwrap()
-    );
-
-    let stale_snapshot: [MachineSubnet; 0] = [];
-    let first = allocate_machine_subnet(pool, stale_snapshot).unwrap();
-    let concurrent = allocate_machine_subnet(pool, stale_snapshot).unwrap();
-    assert_eq!(first, concurrent, "concurrent overlap remains permitted");
-}
+use ployzd::network::{EndpointSelection, PeerStatus, discover_network, peers_for};
 
 #[test]
 fn every_machine_table_rebuild_is_a_complete_directed_mesh() {

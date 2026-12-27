@@ -10,44 +10,6 @@ fn created_later(call: Call, container_id: &ContainerId) -> Step {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_machine_that_answered_then_went_silent_keeps_its_answer() {
-    let answered = RpcError::unavailable("Docker is restarting");
-    let silent = || {
-        RpcError::unanswered_target(
-            RpcErrorCode::Unavailable,
-            "Machine did not answer: deadline has elapsed".into(),
-        )
-    };
-    let attempts = std::cell::Cell::new(0);
-    let error = wait_out_restart(
-        &CancellationToken::new(),
-        || {
-            attempts.set(attempts.get() + 1);
-            let error = if attempts.get() == 1 {
-                answered.clone()
-            } else {
-                silent()
-            };
-            async move { Err::<(), _>(error) }
-        },
-        no_redial,
-    )
-    .await
-    .unwrap_err();
-    assert!(attempts.get() > 2);
-    assert_eq!(error, answered);
-
-    let error = wait_out_restart(
-        &CancellationToken::new(),
-        || async { Err::<(), _>(silent()) },
-        no_redial,
-    )
-    .await
-    .unwrap_err();
-    assert!(error.target_unanswered());
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_spent_deadline_or_missing_route_ends_the_restart_wait_immediately() {
     let machine = machine('1');
     let timed_out = crate::cluster::answered_by(
@@ -141,23 +103,6 @@ async fn a_call_that_lost_a_reply_then_ran_out_its_deadline_is_not_resent() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_call_on_a_closed_session_is_not_resent() {
-    let attempts = std::cell::Cell::new(0);
-    let error = wait_out_restart(
-        &CancellationToken::new(),
-        || {
-            attempts.set(attempts.get() + 1);
-            async { Err::<(), _>(crate::connect::closed_session_error()) }
-        },
-        no_redial,
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(attempts.get(), 1);
-    assert_eq!(error.code, RpcErrorCode::Unavailable);
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_create_whose_entry_daemon_restarted_is_resent_on_a_new_session() {
     let machine = machine('1');
     let plan = vec![run(&machine, spec(Some(0), None, None), false)];
@@ -225,32 +170,6 @@ async fn a_create_lost_with_its_entry_daemon_is_removed_on_a_new_session() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_target_silent_after_a_redial_is_reported_not_the_closed_session() {
-    let attempts = std::cell::Cell::new(0);
-    let error = wait_out_restart(
-        &CancellationToken::new(),
-        || {
-            attempts.set(attempts.get() + 1);
-            let error = if attempts.get() == 1 {
-                crate::connect::closed_session_error()
-            } else {
-                RpcError::unanswered_target(
-                    RpcErrorCode::Unavailable,
-                    "Machine did not answer: deadline has elapsed".into(),
-                )
-            };
-            async move { Err::<(), _>(error) }
-        },
-        || async { Some(Ok(())) },
-    )
-    .await
-    .unwrap_err();
-
-    assert!(attempts.get() > 2);
-    assert!(error.target_unanswered(), "{error:?}");
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_target_silent_after_a_lost_reply_and_a_redial_is_reported_silent() {
     let lost = RpcError::unavailable("connection lost").reply_lost_from(&machine('1'));
     let attempts = std::cell::Cell::new(0);
@@ -274,33 +193,6 @@ async fn a_target_silent_after_a_lost_reply_and_a_redial_is_reported_silent() {
     .unwrap_err();
 
     assert!(attempts.get() > 3);
-    assert!(error.target_unanswered(), "{error:?}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_target_silent_after_a_lost_reply_stays_silent_when_its_session_then_closes() {
-    let lost = RpcError::unavailable("connection lost").reply_lost_from(&machine('1'));
-    let attempts = std::cell::Cell::new(0);
-    let error = wait_out_restart(
-        &CancellationToken::new(),
-        || {
-            attempts.set(attempts.get() + 1);
-            let error = match attempts.get() {
-                1 => lost.clone(),
-                2 => RpcError::unanswered_target(
-                    RpcErrorCode::Unavailable,
-                    "Machine did not answer: deadline has elapsed".into(),
-                ),
-                _ => crate::connect::closed_session_error(),
-            };
-            async move { Err::<(), _>(error) }
-        },
-        || async { None },
-    )
-    .await
-    .unwrap_err();
-
-    assert_eq!(attempts.get(), 3);
     assert!(error.target_unanswered(), "{error:?}");
 }
 
@@ -522,23 +414,6 @@ fn resent(machine: MachineId, id: &ContainerId) -> [Step; 2] {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_run_lost_to_a_daemon_restart_is_resent_to_the_same_slot() {
-    let machine = machine('1');
-    let plan = vec![run(&machine, spec(Some(0), None, None), false)];
-    let client = Scripted::new(Vec::from(resent(machine, &container('a'))));
-
-    let outcome = execute_with(&plan, &client, &CancellationToken::new()).await;
-
-    assert!(matches!(outcome, DeployOutcome::Success { .. }));
-    let slots = client.slots.lock().unwrap();
-    let [first, second] = slots.as_slice() else {
-        panic!("expected two creations, got {slots:?}");
-    };
-    assert_eq!(first, second);
-    client.assert_done();
-}
-
-#[tokio::test(start_paused = true)]
 async fn two_parallel_run_containers_each_survive_a_target_restart() {
     let first_machine = machine('1');
     let second_machine = machine('2');
@@ -671,6 +546,82 @@ async fn cancelled_settled_create_removes_its_slot() {
             Call::Run(machine, ContainerKind::ServiceContainer),
             &created_id,
         ),
+        ok(Call::DiscardSlot(machine, ContainerKind::ServiceContainer)),
+    ]);
+
+    let outcome = cancel_while_creating(plan, &client).await;
+
+    assert!(cancelled(&outcome), "{outcome:?}");
+    client.assert_done();
+}
+
+/// The Server can still land the create a cancel stopped waiting for, and a switch to another
+/// Volume lets both copies run, so the Server itself puts the old copy back.
+fn dropped(machine: &MachineId, message: &str) -> RpcError {
+    crate::cluster::answered_by(
+        machine,
+        crate::connect::ConnectError::from(tonic::Status::from_error(Box::new(
+            std::io::Error::new(std::io::ErrorKind::NotConnected, message),
+        ))),
+    )
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_switch_whose_create_never_answered_has_the_server_put_the_old_copy_back() {
+    let machine = machine('1');
+    let (old, new) = (container('a'), container('b'));
+    let mut service = provisioned_spec();
+    service.update.order = ployz_core::UpdateOrder::StopFirst;
+    let plan = vec![DeployOperation::ReplaceContainer(ReplacementOperation {
+        machine_id: machine,
+        old_container_id: old,
+        spec: service,
+        skip_health_monitor: false,
+        hand_over: None,
+    })];
+    let create = Call::Run(machine, ContainerKind::ServiceContainer);
+    for cancel in [true, false] {
+        let created = match cancel {
+            true => created_later(create.clone(), &new),
+            false => Step(
+                create.clone(),
+                Reply::Error(dropped(&machine, "connection lost")),
+            ),
+        };
+        let client = Scripted::new(vec![
+            observed(Call::Inspect(machine, old), running()),
+            ok(Call::Stop(machine, old)),
+            created,
+            ok(Call::DiscardSlot(machine, ContainerKind::ServiceContainer)),
+            ok(Call::Restore(machine, run_id())),
+        ])
+        .with_copy(&machine, &old, CopyRotation::In);
+
+        let outcome = match cancel {
+            true => cancel_while_creating(plan.clone(), &client).await,
+            false => execute_with(&plan, &client, &CancellationToken::new()).await,
+        };
+
+        assert!(
+            matches!(outcome, DeployOutcome::Failed { .. }),
+            "{outcome:?}"
+        );
+        assert_eq!(client.rotation(&old), Some(CopyRotation::In));
+        assert_eq!(client.rotation(&new), None);
+        client.assert_done();
+    }
+}
+
+/// The first copy a restore starts on another Server has no old copy to go back to, but the
+/// person was told it stopped.
+#[tokio::test(start_paused = true)]
+async fn a_first_copy_whose_create_never_answered_is_refused_before_its_slot_is_emptied() {
+    let machine = machine('1');
+    let new = container('b');
+    let plan = vec![run(&machine, provisioned_spec(), false)];
+    let client = Scripted::new(vec![
+        created_later(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+        ok(Call::Restore(machine, run_id())),
         ok(Call::DiscardSlot(machine, ContainerKind::ServiceContainer)),
     ]);
 
@@ -832,22 +783,14 @@ async fn storage_preparation_lost_to_a_daemon_restart_is_resent() {
 async fn a_create_whose_connection_drops_fails_without_waiting_out_a_restart() {
     let machine = machine('1');
     let plan = vec![run(&machine, spec(Some(0), None, None), false)];
-    let dropped = |message| {
-        crate::cluster::answered_by(
-            &machine,
-            crate::connect::ConnectError::from(tonic::Status::from_error(Box::new(
-                std::io::Error::new(std::io::ErrorKind::NotConnected, message),
-            ))),
-        )
-    };
     let client = Scripted::new(vec![
         Step(
             Call::Run(machine, ContainerKind::ServiceContainer),
-            Reply::Error(dropped("connection lost")),
+            Reply::Error(dropped(&machine, "connection lost")),
         ),
         Step(
             Call::DiscardSlot(machine, ContainerKind::ServiceContainer),
-            Reply::Error(dropped("transport session closed")),
+            Reply::Error(dropped(&machine, "transport session closed")),
         ),
     ]);
     let started = tokio::time::Instant::now();

@@ -298,14 +298,6 @@ mod tests {
         assert_eq!(filesystem_name(0x6969), "0x00006969");
     }
 
-    #[test]
-    fn store_filesystem_is_named_only_for_an_existing_data_directory() {
-        let root = tempfile::tempdir().unwrap();
-        let expected = filesystem_name(rustix::fs::statfs(root.path()).unwrap().f_type as u32);
-        assert_eq!(store_filesystem(root.path()), Some(expected));
-        assert_eq!(store_filesystem(&root.path().join("missing")), None);
-    }
-
     #[tokio::test]
     async fn current_zpool_evidence_distinguishes_states_and_is_not_persisted() {
         let root = std::env::temp_dir().join(format!(

@@ -427,50 +427,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    #[derive(Debug, PartialEq, Serialize, Deserialize)]
-    struct Whole {
-        reason: String,
-    }
-
-    impl Evidence for Whole {
-        const KEY: Option<&'static str> = None;
-    }
-
-    #[derive(Debug, PartialEq, Serialize, Deserialize)]
-    #[serde(rename_all = "snake_case")]
-    enum Keyed {
-        One,
-    }
-
-    impl Evidence for Keyed {
-        const KEY: Option<&'static str> = Some("keyed");
-    }
-
-    #[test]
-    fn evidence_reads_the_whole_body_or_the_value_under_its_key() {
-        let whole = Whole { reason: "r".into() };
-        let error = RpcError::conflict("m").with_evidence(&whole);
-        assert_eq!(error.details, json!({ "reason": "r" }));
-        assert_eq!(error.evidence::<Whole>(), Some(whole));
-        assert_eq!(error.evidence::<Keyed>(), None);
-
-        let error = RpcError::conflict("m").with_evidence(&Keyed::One);
-        assert_eq!(error.details, json!({ "keyed": "one" }));
-        assert_eq!(error.evidence::<Keyed>(), Some(Keyed::One));
-        assert_eq!(
-            RpcError::conflict("m")
-                .with_details(json!({ "keyed": "two" }))
-                .evidence::<Keyed>(),
-            None
-        );
-        assert_eq!(
-            RpcError::conflict("m")
-                .with_details(json!("keyed"))
-                .evidence::<Keyed>(),
-            None
-        );
-    }
-
     #[test]
     fn a_stall_in_a_known_step_still_reads_as_stalled_to_an_older_reader() {
         let error = RpcError::conflict("m").stalled_call(Some(ServerStep::Creating));

@@ -26,5 +26,8 @@ test-keypair = ["ployz-model/test-keypair"]
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 uuid = { version = "1.24.0", features = ["js"] }
 
+[dev-dependencies]
+ployz-dev-features.workspace = true
+
 [lints]
 workspace = true

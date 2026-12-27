@@ -5,13 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use clap::ArgMatches;
 use ployz_client::deploy::lease::Held;
-use ployz_client::patch::{Deployed, Unread};
+use ployz_client::patch::{Beside, Deployed, Unread, held_back, misplaced};
 use ployz_core::authority::Signer;
 use ployz_core::authority::deploy::content_addressed;
 use ployz_core::patch::{Base, Change, Edit, Patch, ServiceChange, overlay};
 use ployz_core::{
     DeployEvent, DeployOperation, DeployOutcome, DeployWarning, Hint, MachineId, OperationRow,
-    OperationStatus, RpcError, RpcErrorCode, ServiceId, ServiceName,
+    OperationStatus, ResolvedServiceSpec, RpcError, RpcErrorCode, ServiceId, ServiceName,
 };
 use serde_json::json;
 
@@ -92,7 +92,7 @@ impl Asked {
     }
 
     /// Whether this run may touch a Service: any of them, unless it was given some by name or ID.
-    fn names(&self, id: &ServiceId, name: &ServiceName) -> bool {
+    pub(super) fn names(&self, id: &ServiceId, name: &ServiceName) -> bool {
         self.only.is_empty()
             || (self.only.iter()).any(|typed| typed == name.as_str() || typed == id.as_str())
     }
@@ -111,14 +111,31 @@ pub(crate) fn update(root: &ArgMatches, out: Follow) -> Result<Done, Error> {
 fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
     let config = config_path(leaf_matches(root))?;
     runtime()?.block_on(async {
-        let mut authoring = Authoring::open(root).await?;
+        let mut authoring = match asked.tags_only {
+            true => Authoring::open(root).await?,
+            false => Authoring::open_with_lost(root).await?,
+        };
+        for line in super::lost::cant_tell(&authoring.unsure) {
+            ui::warn(line);
+        }
         let held = authoring.staged().await?;
         let staged = takes(&asked, &held);
         let (patch, from_staging) = shipped(&authoring, &staged, &held, &asked).await?;
         let namespace = authoring.namespace.clone();
-        let tidied = tidied(&authoring, &asked);
-        let tidying: BTreeSet<ServiceId> = tidied.keys().copied().collect();
-        if patch.is_empty() && tidied.is_empty() {
+        let mut tidied = tidied(&authoring, &asked);
+        let placed = placed(&mut authoring, &asked, &patch, &tidied).await;
+        tidied.retain(|id, _| !placed.contains(id));
+        name_held_back(&mut authoring, &asked, &patch).await;
+        let beside = Beside {
+            tidied: tidied.keys().copied().collect(),
+            placed,
+            returning: super::lost::agreed(&authoring, &asked, &patch)?,
+        };
+        if patch.is_empty()
+            && tidied.is_empty()
+            && beside.placed.is_empty()
+            && beside.returning.is_empty()
+        {
             let said = match asked.tags_only {
                 true => format!("Every tag in {namespace} already runs its newest image."),
                 false => format!(
@@ -138,13 +155,13 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
                     .done(&json!({ "namespace": namespace, "deployed": false }), said)?),
             };
         }
-        let landed = overlay(&patch, &authoring.base());
+        let landed = overlay(&patch, &authoring.base().returning(&beside.returning));
         authoring.refuse_unread(&landed)?;
         super::super::review::refuse_conflicts(&landed.conflicts)?;
         let removals = landed.removals;
         if asked.plan {
             let (landed, preview) =
-                ployz_client::patch::preview(&mut authoring.client, &patch, &tidying).await?;
+                ployz_client::patch::preview(&mut authoring.client, &patch, &beside).await?;
             let steps: Vec<String> = (preview.iter())
                 .flat_map(|preview| preview.operations.iter())
                 .map(line)
@@ -159,6 +176,8 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
                     "services": changed,
                     "removals": landed.removals,
                     "steps": steps,
+                    "lost": authoring.lost,
+                    "unsure": authoring.unsure,
                 }),
                 || {
                     ui::stream(format!("Deploying {namespace} would:"));
@@ -194,7 +213,7 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
             &cancellation,
             Some(sender),
             &no_first_copies,
-            &tidying,
+            &beside,
         );
         let telling = async {
             let mut told = BTreeSet::new();
@@ -237,6 +256,7 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
             &authoring,
             (&staged, &patch),
             (deployed, tidied, kept),
+            &beside.returning,
             out,
         )
         .await
@@ -254,6 +274,74 @@ fn tidied(authoring: &Authoring, asked: &Asked) -> BTreeMap<ServiceId, ServiceNa
         .filter(|(id, name, _)| replaced.contains(id) && asked.names(id, name))
         .map(|(id, name, _)| (id, name.clone()))
         .collect()
+}
+
+/// The Services this run may touch and `patch` leaves alone whose copies belong elsewhere now,
+/// as after a Server joined. One that can't be placed keeps its copies, and holds back neither
+/// the others nor what is staged.
+async fn placed(
+    authoring: &mut Authoring,
+    asked: &Asked,
+    patch: &Patch,
+    tidied: &BTreeMap<ServiceId, ServiceName>,
+) -> BTreeSet<ServiceId> {
+    if asked.tags_only {
+        return BTreeSet::new();
+    }
+    let among: BTreeMap<ServiceId, ServiceName> = (authoring.base().placeable())
+        .filter(|(id, name)| asked.names(id, name) && !patch.services().contains_key(id))
+        .map(|(id, name)| (id, name.clone()))
+        .collect();
+    if among.is_empty() {
+        return BTreeSet::new();
+    }
+    let tidied = tidied.keys().copied().collect();
+    let namespace = &authoring.namespace;
+    let client = &mut authoring.client;
+    let all = among.keys().copied().collect();
+    if let Ok(placed) = misplaced(client, namespace, all, &tidied).await {
+        return placed;
+    }
+    let mut placed = BTreeSet::new();
+    for (id, name) in among {
+        match misplaced(client, namespace, BTreeSet::from([id]), &tidied).await {
+            Ok(one) => placed.extend(one),
+            Err(error) => ui::warn_cause(
+                format!("{name} keeps the copies it has: a deploy can't place it now"),
+                &error,
+            ),
+        }
+    }
+    placed
+}
+
+/// Name each Service this run may touch and `patch` leaves alone that would get a copy on
+/// another Server, but is left as it runs because one of its copies isn't well.
+async fn name_held_back(authoring: &mut Authoring, asked: &Asked, patch: &Patch) {
+    if asked.tags_only {
+        return;
+    }
+    let unwell: Vec<(ServiceId, ServiceName)> = (authoring.base().unwell())
+        .filter(|(id, name)| asked.names(id, name) && !patch.services().contains_key(id))
+        .map(|(id, name)| (id, name.clone()))
+        .collect();
+    for (id, name) in unwell {
+        let namespace = &authoring.namespace;
+        let runs_on = authoring.live.runs_on(namespace, id);
+        let Ok(gains) = held_back(&mut authoring.client, namespace, id, &runs_on).await else {
+            continue;
+        };
+        let servers: Vec<_> = (authoring.live.machines.iter())
+            .filter(|machine| gains.contains(&machine.machine.id))
+            .map(|machine| &machine.machine.name)
+            .collect();
+        if !servers.is_empty() {
+            ui::warn(format!(
+                "{name} gets no replica on {} while another isn't healthy. Check it with ployz logs {name}, then deploy again.",
+                super::super::joined(&servers)
+            ));
+        }
+    }
 }
 
 /// The Services this run may touch that serve more than one version, as after a Deploy that
@@ -351,31 +439,11 @@ mod confirm {
         authoring
             .gaps()
             .warn_that("this review leaves out what runs there");
-        for line in signed_lines(from_staging, &base, &sealed_here) {
-            match line {
-                SignedLine::Saved {
-                    unanswered: true, ..
-                }
-                | SignedLine::Unlisted {
-                    unanswered: true, ..
-                } => ui::warn(line.to_string()),
-                SignedLine::Saved { .. }
-                | SignedLine::Unlisted { .. }
-                | SignedLine::Field { .. }
-                | SignedLine::Removed { .. }
-                | SignedLine::Opens { .. }
-                | SignedLine::Reads { .. }
-                | SignedLine::Foreign { .. }
-                | SignedLine::Shares { .. } => ui::note(line),
-            }
-        }
-        // A long file's line shows its ends; the person reads every byte it signs here.
-        for file in ployz_core::patch::confirm::staged_files(from_staging, &base) {
-            ui::note(format!("{} {}, whole:", file.service, file.name));
-            for line in file.lines {
-                ui::note(format!("  │ {line}"));
-            }
-        }
+        show(
+            signed_lines(from_staging, &base, &sealed_here),
+            from_staging,
+            &base,
+        );
         ui::confirm(
             &format!(
                 "Sign and deploy these staged changes to {}?",
@@ -394,6 +462,35 @@ mod confirm {
         Ok(Cleared { asked: true })
     }
 
+    /// Print `lines`, what signing `patch` signs, and every byte of a file it holds.
+    pub(crate) fn show(lines: Vec<SignedLine>, patch: &Patch, base: &Base) {
+        for line in lines {
+            match line {
+                SignedLine::Saved {
+                    unanswered: true, ..
+                }
+                | SignedLine::Unlisted {
+                    unanswered: true, ..
+                } => ui::warn(line.to_string()),
+                SignedLine::Saved { .. }
+                | SignedLine::Unlisted { .. }
+                | SignedLine::Field { .. }
+                | SignedLine::Removed { .. }
+                | SignedLine::Opens { .. }
+                | SignedLine::Reads { .. }
+                | SignedLine::Foreign { .. }
+                | SignedLine::Shares { .. } => ui::note(line),
+            }
+        }
+        // A long file's line shows its ends; the person reads every byte it signs here.
+        for file in ployz_core::patch::confirm::staged_files(patch, base) {
+            ui::note(format!("{} {}, whole:", file.service, file.name));
+            for line in file.lines {
+                ui::note(format!("  │ {line}"));
+            }
+        }
+    }
+
     /// What [`person_confirms`] answers: the staged changes may be signed.
     pub(crate) struct Cleared {
         asked: bool,
@@ -407,7 +504,7 @@ mod confirm {
     }
 }
 
-pub(crate) use confirm::{Cleared, person_confirms};
+pub(crate) use confirm::{Cleared, person_confirms, show};
 
 /// The Patch this deploy ships, and the staged part of it: what is staged (of the named
 /// Services, when it names any), the inline changes, and a newer digest for every tag a
@@ -465,7 +562,7 @@ async fn shipped(
         .collect();
     // One registry round trip each, so they go at once.
     let pinned = futures_util::future::join_all(
-        (refreshing.iter()).map(|(.., tag)| ployz_client::pin_public(tag)),
+        (refreshing.iter()).map(|(.., tag)| ployz_client::pin_image(&authoring.client, tag)),
     )
     .await;
     for ((id, name, running, tag), pinned) in refreshing.into_iter().zip(pinned) {
@@ -518,6 +615,16 @@ fn only(
 ) -> Result<Patch, Error> {
     let mut patch = Patch::empty(staged.namespace().clone());
     for typed in typed {
+        if let Some(lost) = authoring.lost_named(typed) {
+            if let Some(ServiceChange::Edit { name, edits }) =
+                staged.services().get(&lost.service_id)
+            {
+                for edit in edits {
+                    patch.stage(lost.service_id, name.clone(), edit.clone());
+                }
+            }
+            continue;
+        }
         match authoring.named(base, staged, typed)? {
             super::super::authoring::Named::Running { id, name, .. } => {
                 match staged.services().get(&id) {
@@ -636,14 +743,32 @@ fn nothing_deployed(
     ))
 }
 
+/// Drop the copies the Servers keep of each Service `shipped` removed, so one a Server that is
+/// gone ran isn't offered again.
+async fn let_go(authoring: &Authoring, shipped: &Patch) {
+    let Authoring {
+        client,
+        live,
+        namespace,
+        ..
+    } = authoring;
+    for (id, change) in shipped.services() {
+        if matches!(change, ServiceChange::Remove { .. }) {
+            ployz_client::lost::drop_copies(client, live, namespace, *id).await;
+        }
+    }
+}
+
 /// Answer with what the deploy did, and drop from staging what it shipped once it
 /// succeeded everywhere it held its leases and left no Server on an old copy. A replaced copy
-/// it `kept` running is no plain success, though what it shipped is served.
+/// it `kept` running is no plain success, though what it shipped is served. A Service it
+/// `returned` is: a person agreed that the Server it was on may still run it.
 async fn finish(
     root: &ArgMatches,
     authoring: &Authoring,
     (staged, shipped): (&Patch, &Patch),
     (deployed, tidied, kept): (Deployed, Vec<ServiceName>, Vec<DeployWarning>),
+    returned: &[ResolvedServiceSpec],
     out: Follow,
 ) -> Result<Done, Error> {
     let namespace = &authoring.namespace;
@@ -664,11 +789,15 @@ async fn finish(
         .map(|target| target.spec.name.clone())
         .chain(overlay.removals.iter().cloned())
         .chain(tidied.iter().cloned())
+        .filter(|name| !returned.iter().any(|spec| spec.name == *name))
         .collect();
     let left = match succeeded {
         true => left_behind(authoring, unread, |_, name| changed.contains(name)).await,
         false => None,
     };
+    if succeeded {
+        let_go(authoring, shipped).await;
+    }
     if succeeded && partial.is_empty() && left.is_none() {
         authoring
             .staging

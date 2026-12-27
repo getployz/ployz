@@ -14,9 +14,9 @@ use ployz_core::{
     CapabilityAdvertisement, ClientKey, ClusterDoorsDeclared, ClusterNamed, ContainerId,
     ContainerList, ContainerObservation, ContractDescription, EndpointSelected, EnvironmentValues,
     Evidence, Gate, GateReason, LiveLogTarget, LiveRoutesRead, LocalMachinePhase, LogMetadata,
-    LogOrigin, MachineRpc, OpaquePayload, PROTOCOL_MAJOR, RouteAnswer, RoutedAddresses,
-    RoutedCopies, Rpc, RpcError, RpcErrorCode, RpcRequestBody, RpcResponse, SelectEndpointRequest,
-    metrics::MetricsLiveReply, op,
+    LogOrigin, MachineRpc, OpaquePayload, PROTOCOL_MAJOR, RegistryLoginSet, RegistryLogins,
+    RouteAnswer, RoutedAddresses, RoutedCopies, Rpc, RpcError, RpcErrorCode, RpcRequestBody,
+    RpcResponse, SelectEndpointRequest, metrics::MetricsLiveReply, op,
 };
 use tonic::{Request, Response, Status};
 
@@ -385,6 +385,8 @@ impl MachineRpc for MachineService {
             recall_versions,
             apply_versions,
             list_deploy_history,
+            list_peer_specs,
+            drop_peer_specs,
             hold_rule,
             find_rule_copy,
         ],
@@ -1366,6 +1368,42 @@ impl MachineRpc for MachineService {
             Err(error) => local_error(error),
         }
     }
+
+    async fn set_registry_login(&self, request: Request<OpaquePayload>) -> Answer {
+        let local = self.at(&request);
+        let request = expect::<op::SetRegistryLogin>(request)?;
+        if let Err(error) = self.participating() {
+            return local_error(error);
+        }
+        let host = request.change.host().to_owned();
+        match local.set_registry_login(request).await {
+            Ok(changed) => respond(RegistryLoginSet { host, changed }),
+            Err(error) => local_error(error),
+        }
+    }
+
+    async fn list_registry_logins(&self, request: Request<OpaquePayload>) -> Answer {
+        expect::<op::ListRegistryLogins>(request)?;
+        match self.participating() {
+            Ok(_) => respond(RegistryLogins {
+                hosts: self.local.registry_logins(),
+            }),
+            Err(error) => local_error(error),
+        }
+    }
+
+    async fn resolve_image(&self, request: Request<OpaquePayload>) -> Answer {
+        let image = expect::<op::ResolveImage>(request)?.image;
+        if let Err(error) = self.participating() {
+            return local_error(error);
+        }
+        if image.contains('@') || !ployz_core::is_image_reference(&image) {
+            return respond(RpcError::invalid_argument(
+                "Name the image by its tag, like ghcr.io/acme/web:1.4.",
+            ));
+        }
+        finish(self.local.resolve_image(&image).await)
+    }
 }
 
 impl MachineService {
@@ -1862,6 +1900,41 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             "capability": ployz_core::SET_CLUSTER_DOORS_CAPABILITY,
             "next": "upgrade ployz where the join runs, then rerun it",
         }))),
+        LocalMachineError::JoinerCannotReadLogins { .. } => Ok(RpcError::unsupported(
+            error.to_string(),
+        )
+        .with_details(serde_json::json!({
+            "capability": ployz_core::SET_REGISTRY_LOGIN_CAPABILITY,
+            "next": "upgrade Ployz on the joining Server and where the join runs, then rerun it",
+        }))),
+        LocalMachineError::ServersCannotReadLogins(ref servers) => Ok(RpcError::unsupported(
+            error.to_string(),
+        )
+        .with_details(serde_json::json!({
+            "servers": servers,
+            "capability": ployz_core::SET_REGISTRY_LOGIN_CAPABILITY,
+            "next": "upgrade each one with ployz server upgrade, or if it's gone, remove it with ployz server rm, then save the login again",
+        }))),
+        LocalMachineError::ServersNotHeard(ref servers) => Ok(RpcError::unavailable(
+            error.to_string(),
+        )
+        .with_details(serde_json::json!({
+            "servers": servers,
+            "next": "start each one, or remove it with ployz server rm, then save the login again",
+        }))),
+        LocalMachineError::NotARegistry(_) => Ok(RpcError::invalid_argument(error.to_string())),
+        LocalMachineError::RegistryNotVouched(_) => Ok(RpcError::new(
+            RpcErrorCode::ConfirmationRequired,
+            error.to_string(),
+        )),
+        LocalMachineError::LoginNotSaved(ref refused) => {
+            Ok(RpcError::caused(refused.rpc_code(), &error))
+        }
+        LocalMachineError::DomainKeepsLogin(ref host) => {
+            let next = format!("ployz registry logout {host}");
+            Ok(RpcError::new(RpcErrorCode::Conflict, error.to_string())
+                .with_details(serde_json::json!({ "next": next })))
+        }
         // Once this Server holds the key again, the same join goes through.
         LocalMachineError::JoinNeedsClusterKey { ref joiner } => Ok(RpcError::unavailable(
             error.to_string(),

@@ -52,6 +52,8 @@ pub enum PatchVersionsError {
     Twice(ServiceName),
     #[error("{0} runs an image not named by its digest. Pin it to one first. Nothing signed.")]
     Unpinned(ServiceName),
+    #[error("{0} doesn't mount the new volume. Nothing signed.")]
+    Unmounted(ServiceName),
     #[error("A version has no canonical form. Nothing signed.")]
     Canonical(#[from] CanonicalError),
 }
@@ -75,27 +77,15 @@ impl PatchVersionsAsked {
             if steps.iter().any(|step| step.service == spec.name) {
                 return Err(PatchVersionsError::Twice(spec.name.clone()));
             }
-            let image = &spec.container.image;
-            // A built image signs only by the digest a verified build bound it to: a name alone
-            // would run whatever a later push put under it.
-            if !content_addressed(image) {
-                return Err(PatchVersionsError::Unpinned(spec.name.clone()));
-            }
-            let body = to_canonical(&ServiceVersion {
-                cluster: self.cluster,
-                namespace: self.namespace.clone(),
-                service: spec.name.clone(),
-                digest: PayloadDigest::of(spec, &self.namespace)?,
-                signed_at: self.issued_at,
-                signer,
-                proposal: Some(ProposalRef {
+            let body = to_canonical(&first_version(
+                (self.cluster, &self.namespace),
+                spec,
+                ProposalRef {
                     operation: self.operation,
                     index,
-                }),
-                forget_older: false,
-                parent: None,
-                from: None,
-            })?;
+                },
+                (signer, self.issued_at),
+            )?)?;
             listed.push(ProposalStep {
                 index,
                 kind: StepKind::Version,
@@ -117,6 +107,33 @@ impl PatchVersionsAsked {
         })?;
         Ok(PasskeyVersions { bundle, steps })
     }
+}
+
+/// A version of `spec` that names no parent, as the step `proposal` of a bundle `signer`
+/// signs.
+pub(super) fn first_version(
+    (cluster, namespace): (SealingPublicKey, &Namespace),
+    spec: &RequestedServiceSpec,
+    proposal: ProposalRef,
+    (signer, signed_at): (SignerKey, Timestamp),
+) -> Result<ServiceVersion, PatchVersionsError> {
+    // A built image signs only by the digest a verified build bound it to: a name alone
+    // would run whatever a later push put under it.
+    if !content_addressed(&spec.container.image) {
+        return Err(PatchVersionsError::Unpinned(spec.name.clone()));
+    }
+    Ok(ServiceVersion {
+        cluster,
+        namespace: namespace.clone(),
+        service: spec.name.clone(),
+        digest: PayloadDigest::of(spec, namespace)?,
+        signed_at,
+        signer,
+        proposal: Some(proposal),
+        forget_older: false,
+        parent: None,
+        from: None,
+    })
 }
 
 #[cfg(test)]

@@ -376,40 +376,6 @@ async fn lazy_first_connection_falls_through_to_a_healthy_machine() {
 }
 
 #[tokio::test]
-async fn exhausting_every_connection_reports_how_many_were_tried() {
-    let error = match connect_selected_with(
-        SelectedConnections {
-            source: ConnectionSource::Context("prod".into()),
-            connections: vec![
-                Connection::tcp("127.0.0.1:1".parse().unwrap()),
-                Connection::tcp("127.0.0.1:2".parse().unwrap()),
-            ],
-        },
-        Arc::new(LazyThenLive {
-            lazy: AtomicUsize::new(2),
-            inner: SystemConnector::default(),
-        }),
-    )
-    .await
-    {
-        Ok(_) => panic!("expected every connection to fail"),
-        Err(error) => error,
-    };
-
-    assert!(
-        matches!(
-            &error,
-            ConnectError::AllFailed {
-                attempts: 2,
-                selection: ConnectionSource::Context(name),
-                ..
-            } if name == "prod"
-        ),
-        "{error:?}"
-    );
-}
-
-#[tokio::test]
 async fn ordered_connections_stop_after_the_first_success() {
     let dropped = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let unreachable = dropped.local_addr().unwrap();

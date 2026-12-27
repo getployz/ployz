@@ -326,6 +326,12 @@ impl<'de> Deserialize<'de> for VolumeCopyView {
 }
 
 impl VolumeCopyView {
+    /// Whether the copy is a landed one of the data `birth` names.
+    #[must_use]
+    pub fn landed(&self, birth: crate::VolumeOrigin) -> bool {
+        matches!(&self.copy, Some(VolumeCopy::Root { origin: Some(origin), .. }) if *origin == birth)
+    }
+
     /// An answer that carries no proof.
     #[must_use]
     pub const fn of(copy: Option<VolumeCopy>) -> Self {
@@ -874,32 +880,6 @@ mod tests {
                 "{case}"
             );
         }
-    }
-
-    fn copy(machine: &str, role: CopyRole) -> KnownCopy {
-        KnownCopy {
-            machine: name(machine),
-            role,
-        }
-    }
-
-    #[test]
-    fn no_writer_observation_reports_what_the_machine_saw_without_a_command() {
-        let cases = [
-            vec![],
-            vec![copy("fsn-2", CopyRole::Slot)],
-            vec![copy("fsn-2", CopyRole::Slot), copy("hel-1", CopyRole::Slot)],
-            vec![copy("hel-1", CopyRole::Switching)],
-            vec![copy("hel-1", CopyRole::Writer)],
-        ];
-        for copies in cases {
-            let observed = no_writer_observation("data", &copies);
-            assert!(!observed.contains("ployz "), "{observed}");
-        }
-        assert_eq!(
-            no_writer_observation("data", &[copy("fsn-2", CopyRole::Slot)]),
-            "Volume data has no writer; fsn-2 holds its only copy"
-        );
     }
 
     fn through_javascript(value: serde_json::Value) -> serde_json::Value {

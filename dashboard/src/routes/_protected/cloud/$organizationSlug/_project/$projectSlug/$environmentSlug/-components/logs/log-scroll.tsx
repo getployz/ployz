@@ -7,8 +7,13 @@ import { cn } from "#/lib/utils";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { observeElementRect, useVirtualizer, type VirtualizerOptions } from "@tanstack/react-virtual";
 
+const FOLLOW_WITHIN_PX = 48;
+
 export function useLogScroll(options: Pick<VirtualizerOptions<HTMLDivElement, HTMLDivElement>, "count" | "getItemKey" | "onChange">) {
   const element = useRef<HTMLDivElement>(null);
+  const view = element.current;
+  // The virtualizer's isAtEnd lags its last scroll by a frame, and its followOnAppend misses lines landing above the last.
+  const wasAtEnd = !view || view.scrollHeight - view.clientHeight - view.scrollTop <= FOLLOW_WITHIN_PX;
   const virtual = useVirtualizer({
     ...options,
     getScrollElement: () => element.current,
@@ -16,10 +21,9 @@ export function useLogScroll(options: Pick<VirtualizerOptions<HTMLDivElement, HT
     overscan: 12,
     anchorTo: "end",
     followOnAppend: true,
-    scrollEndThreshold: 48,
-    // A view that shrinks while it shows the newest line keeps showing it, rather than reading as scrolled away.
-    // The DOM already has the new size here, so whether it was at the end is read from the size it had, and the
-    // view moves to the end before the virtualizer hears of the new size, so its readers never see it scrolled up.
+    scrollEndThreshold: FOLLOW_WITHIN_PX,
+    // A view that shrinks while it shows the newest line keeps showing it: the DOM already has the new size here, so
+    // this reads the size it had, and moves to the end before the virtualizer's readers see it scrolled up.
     observeElementRect: (instance, cb) => observeElementRect(instance, (rect) => {
       const was = instance.scrollRect, view = instance.scrollElement;
       if (view && was && rect.height < was.height && instance.getTotalSize() - was.height - (instance.scrollOffset ?? 0) <= instance.options.scrollEndThreshold) {
@@ -29,7 +33,9 @@ export function useLogScroll(options: Pick<VirtualizerOptions<HTMLDivElement, HT
       cb(rect);
     }),
   });
-  useLayoutEffect(() => { virtual.scrollToEnd(); }, [virtual]);
+  useLayoutEffect(() => {
+    if (wasAtEnd) virtual.scrollToEnd();
+  }, [virtual, wasAtEnd, options.count]);
   return { element, virtual };
 }
 

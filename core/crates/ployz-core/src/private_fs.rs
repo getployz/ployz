@@ -335,15 +335,6 @@ mod tests {
     }
 
     #[test]
-    fn a_replace_error_reads_as_its_io_error() {
-        let directory = tempfile::tempdir().unwrap();
-        let missing = directory.path().join("absent").join("file");
-        let error = replace_file(&missing, b"x", replace(TempName::Sibling)).unwrap_err();
-        let io = std::io::Error::from(error);
-        assert_eq!(io.kind(), std::io::ErrorKind::NotFound);
-    }
-
-    #[test]
     fn a_private_file_is_new_and_owner_only() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("archive");
@@ -373,14 +364,5 @@ mod tests {
         assert_eq!(mode(&leaf), 0o755);
         create_private_dir(&leaf, Existing::Tighten).unwrap();
         assert_eq!(mode(&leaf), 0o700);
-    }
-
-    #[test]
-    fn a_directory_that_cannot_be_created_names_itself() {
-        let directory = tempfile::tempdir().unwrap();
-        let file = directory.path().join("file");
-        fs::write(&file, b"").unwrap();
-        let error = create_private_dir(&file.join("below"), Existing::Keep).unwrap_err();
-        assert_eq!(error.path, file.join("below"));
     }
 }

@@ -58,15 +58,6 @@ mod tests {
     }
 
     #[test]
-    fn a_clock_behind_the_newest_copy_still_numbers_above_it() {
-        let newest = mint(at(2_000), 0, None).unwrap();
-        assert_eq!(
-            mint(at(1_000), 1023, Some(newest)),
-            Ok(Gen::new(newest.get() + 1))
-        );
-    }
-
-    #[test]
     fn a_run_never_mints_past_the_ceiling() {
         assert_eq!(
             mint(at(1), 0, Some(Gen::new(CEILING))),

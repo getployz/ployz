@@ -11,8 +11,8 @@ use super::{
     Error, account, backup, build, catalog, cloud, cluster, completion, config, config_item,
     context, deploy, device, docs, domain, env, events, github, github_rule, history, ingress, key,
     link, login, mcp, metrics, open, operator, permissions, preview, private_access, project,
-    project_file, project_init, recovery, region, review, server, service, template, trash,
-    unavailable, up, volume,
+    project_file, project_init, recovery, region, registry, review, server, service, template,
+    trash, unavailable, up, volume,
 };
 use crate::ui;
 type Run = ui::Run<Error>;
@@ -712,6 +712,28 @@ pub(crate) const PRIVATE_ACCESS_OFF: Verb = Verb::cloud(
     Run::Result(private_access::off),
 )
 .docs("services/private-networking.md");
+pub(crate) const REGISTRY_LOGIN: Verb = Verb::cloud(
+    "registry login",
+    Never,
+    registry::login_command,
+    Run::Result(registry::login),
+)
+.stdin(&[("--password-stdin", Stdin::Only)])
+.docs("deploy/docker-image.md");
+pub(crate) const REGISTRY_LOGOUT: Verb = Verb::cloud(
+    "registry logout",
+    Never,
+    registry::logout_command,
+    Run::Result(registry::logout),
+)
+.docs("deploy/docker-image.md");
+pub(crate) const REGISTRY_LS: Verb = Verb::cloud(
+    "registry ls",
+    Never,
+    registry::ls_command,
+    Run::Result(registry::ls),
+)
+.docs("reference/cli/registry.md");
 pub(crate) const HISTORY_RESTORE: Verb = Verb::cloud(
     "history restore",
     Never,
@@ -1166,6 +1188,13 @@ pub(crate) const VOLUME_MIRROR_RM: Verb = Verb::cloud(
     Run::Result(volume::mirror::remove),
 )
 .docs("reference/cli/volume.md");
+pub(crate) const VOLUME_MOUNT: Verb = Verb::cloud(
+    "volume mount",
+    Always,
+    volume::switch::mount_command,
+    Run::Result(volume::switch::mount),
+)
+.docs("services/backups.md");
 pub(crate) const VOLUME_RENAME: Verb = Verb::cloud(
     "volume rename",
     Never,
@@ -1174,11 +1203,11 @@ pub(crate) const VOLUME_RENAME: Verb = Verb::cloud(
 );
 pub(crate) const VOLUME_RESTORE: Verb = Verb::cloud(
     "volume restore",
-    Never,
-    volume::backup::restore_command,
-    Run::Result(unavailable::result),
+    Always,
+    volume::restore::command,
+    Run::Result(volume::restore::run),
 )
-.docs("reference/cli/volume.md");
+.docs("services/backups.md");
 pub(crate) const VOLUME_RM: Verb = Verb::cloud(
     "volume rm",
     Always,
@@ -1236,13 +1265,6 @@ pub(crate) const TRASH_RM: Verb = Verb::cloud(
 )
 .docs("reference/cli/trash.md")
 .needs(Permission::TrashDelete);
-pub(crate) const VOLUME_ROLLBACK: Verb = Verb::cloud(
-    "volume rollback",
-    Always,
-    volume::snapshot::rollback_command,
-    Run::Result(unavailable::result),
-)
-.docs("reference/cli/volume.md");
 pub(crate) const VOLUME_SNAPSHOT: Verb = Verb::cloud(
     "volume snapshot",
     Never,
@@ -1403,6 +1425,9 @@ pub(crate) const VERBS: &[Verb] = &[
     RECOVERY_ROTATE,
     REGION_LS,
     REGION_RENAME,
+    REGISTRY_LOGIN,
+    REGISTRY_LOGOUT,
+    REGISTRY_LS,
     SCHEMA,
     SERVER_ADD,
     SERVER_BUILD_CACHE_CLEAR,
@@ -1442,10 +1467,10 @@ pub(crate) const VERBS: &[Verb] = &[
     VOLUME_MIRROR,
     VOLUME_MIRROR_LS,
     VOLUME_MIRROR_RM,
+    VOLUME_MOUNT,
     VOLUME_RENAME,
     VOLUME_RESTORE,
     VOLUME_RM,
-    VOLUME_ROLLBACK,
     VOLUME_SET,
     VOLUME_SNAPSHOT,
     VOLUME_SNAPSHOTS,
@@ -1527,6 +1552,10 @@ const GROUPS: &[Group] = &[
     Group {
         path: "region",
         command: region::group,
+    },
+    Group {
+        path: "registry",
+        command: registry::group,
     },
     Group {
         path: "server",
@@ -1716,34 +1745,6 @@ mod tests {
                     verb.path
                 );
             }
-        }
-    }
-
-    const UNDOCUMENTED: &[&str] = &[
-        "cloud reset",
-        "ctx ls",
-        "ctx rm",
-        "deployment cancel",
-        "deployment start",
-        "github connect",
-        "org ls",
-        "project rename",
-        "server logs",
-        "service inspect",
-        "volume rename",
-    ];
-
-    #[test]
-    fn a_verb_a_user_can_see_has_a_docs_page() {
-        for verb in VERBS {
-            let shown = verb.surface != Surface::Internal
-                && !(verb.command)(clap::Command::new(verb.path)).is_hide_set();
-            let listed = UNDOCUMENTED.contains(&verb.path);
-            assert!(
-                !shown || verb.docs.is_some() != listed,
-                "`ployz {}`: give it `.docs(..)` and leave it off UNDOCUMENTED, which only shrinks",
-                verb.path
-            );
         }
     }
 

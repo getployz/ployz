@@ -4,6 +4,7 @@ import { Schema } from "effect";
 import { cachedByCollectionScope, type CollectionScope } from "#/collections/scope";
 import { liveStream } from "#/lib/live.stream";
 import { appendContainerLogs, containerLogEventSchema, containerLogPageSchema, LIVE_LOG_LIMIT, mergeContainerHistory, restartContainerLogs, trimContainerLogs, type ContainerLogRow, type MissingReason, type MissingServer } from "./container-log.collection";
+import { LOG_ROUTES } from "./log-routes";
 import { getRuntimeRows } from "./runtime.collection";
 
 export type ContainerLogSelection = { organizationSlug: string; projectSlug?: string; environmentSlug?: string; deploymentId?: string; serviceId?: string; serviceIdentity?: string };
@@ -98,7 +99,7 @@ function createLogStream(id: string, selection: ContainerLogSelection, scope: Co
           publish({ ...snapshot, missing: { ...snapshot.missing, live: Object.keys(failed).length ? { ...live, [machineId]: { ...server, failed } } : live } });
         };
         const runtime = getRuntimeRows(selection.organizationSlug, scope).collection;
-        const open = () => liveStream(`/api/runtime/logs?${query}`, {
+        const open = () => liveStream(`${LOG_ROUTES.lines}?${query}`, {
           onOpen: () => { if (controller.signal.aborted) controller = new AbortController(); },
           // Any loss says so, so a first connection that fails never sits on the loading skeleton; only a refused one
           // also ends its history reads.
@@ -200,7 +201,7 @@ function createLogStream(id: string, selection: ContainerLogSelection, scope: Co
           queryKey: [id, "history", term, service, from ?? null],
           staleTime: query => from !== undefined && query.state.data?.failures.length === 0 ? Infinity : 0,
           queryFn: async ({ signal }) => {
-            const response = await fetch("/api/runtime/logs", {
+            const response = await fetch(LOG_ROUTES.lines, {
               method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...selection, cursor: from, contains: term || undefined, service: service || undefined }), signal: AbortSignal.any([signal, streamSignal]),
             });
             if (!response.ok) throw new Error("Could not load older logs.");

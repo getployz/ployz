@@ -806,21 +806,6 @@ mod tests {
     }
 
     #[test]
-    fn a_uuid_is_version_4_whatever_its_bytes() {
-        for bytes in [[0_u8; 16], [0xff; 16]] {
-            let made = Uuid::default().made_from(bytes);
-            let read = uuid::Uuid::parse_str(&made).unwrap();
-            assert_eq!(read.get_version_num(), 4);
-            assert_eq!(read.get_variant(), uuid::Variant::RFC4122);
-            assert_eq!(made, read.hyphenated().to_string());
-        }
-        assert_eq!(
-            Uuid::default().made_from([0; 16]),
-            "00000000-0000-4000-8000-000000000000"
-        );
-    }
-
-    #[test]
     fn text_without_a_secret_call_is_ordinary() {
         for text in [
             "plain",

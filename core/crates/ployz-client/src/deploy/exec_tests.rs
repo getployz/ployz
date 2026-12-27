@@ -313,6 +313,7 @@ struct Scripted {
     /// Suspect Machines, by name, which every listing leaves unanswered.
     suspect: BTreeMap<MachineId, &'static str>,
     route_reads: Mutex<BTreeMap<MachineId, usize>>,
+    off: BTreeSet<MachineId>,
     down: BTreeSet<MachineId>,
     /// The Machines a route read says hold up its observer's proxy.
     held_up_by: Vec<MachineId>,
@@ -417,6 +418,7 @@ impl Scripted {
             undialed: BTreeMap::new(),
             suspect: BTreeMap::new(),
             route_reads: Mutex::new(BTreeMap::new()),
+            off: BTreeSet::new(),
             down: BTreeSet::new(),
             held_up_by: Vec::new(),
             unhealthy_in: BTreeMap::new(),
@@ -1521,6 +1523,10 @@ impl CopyLifecycle for Scripted {
         })
     }
 
+    async fn servers_cut_off(&self) -> BTreeSet<MachineId> {
+        self.off.clone()
+    }
+
     async fn replicated_containers(&self) -> Result<Vec<ContainerObservation>, RpcError> {
         *self.store_reads.lock().unwrap() += 1;
         match self.store {
@@ -1616,18 +1622,26 @@ impl CopyLifecycle for Scripted {
                 expect,
                 handoff,
             } => {
+                let marks = handoff.is_some().then(|| run.clone());
                 self.hand_offs
                     .lock()
                     .unwrap()
                     .push((id_of(&container), handoff));
-                self.rotate(
-                    machine_id,
-                    id_of(&container),
-                    RotationTarget::Held(run),
-                    expect,
-                    false,
-                )
-                .await
+                let held = self
+                    .rotate(
+                        machine_id,
+                        id_of(&container),
+                        RotationTarget::Held(run),
+                        expect,
+                        false,
+                    )
+                    .await;
+                if held.is_ok() {
+                    self.record(id_of(&container), |copy| {
+                        copy.handed_off = marks.or(copy.handed_off.take());
+                    });
+                }
+                held
             }
             ContainerWant::Out {
                 container,

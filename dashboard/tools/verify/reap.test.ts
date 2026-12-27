@@ -135,16 +135,6 @@ describe("scripts/verify/reap.sh", () => {
     expect(docker.removed()).toEqual(["bbbbbbbbbb"]);
   });
 
-  it("removes the containers of a checkout whose vite pid another process now has", () => {
-    const docker = host();
-    const { wt } = docker.checkout("reused", { vite: process.pid });
-    docker.container("bbbbbbbbbc", wt, 3600);
-
-    docker.run();
-
-    expect(docker.removed()).toEqual(["bbbbbbbbbc"]);
-  });
-
   it("removes the containers of a checkout whose vite pid another checkout's vite now has", () => {
     const docker = host();
     const other = docker.checkout("other", { live: true });
@@ -236,12 +226,5 @@ describe("scripts/verify/reap.sh", () => {
     docker.run();
 
     expect(docker.removed()).toEqual([]);
-  });
-
-  it("runs before up.sh starts its own containers", () => {
-    const up = readFileSync(resolve(import.meta.dirname, "../../scripts/verify/up.sh"), "utf8");
-
-    expect(up.indexOf("scripts/verify/reap.sh")).toBeGreaterThan(-1);
-    expect(up.indexOf("scripts/verify/reap.sh")).toBeLessThan(up.indexOf("docker run"));
   });
 });

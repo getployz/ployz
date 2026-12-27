@@ -294,7 +294,9 @@ fn native_addon() -> PathBuf {
     // Always build: these scripts dial unix sockets, which only the `eval` addon accepts,
     // and a stale default build would refuse them. Fresh, this is a no-op.
     let mut build = Command::new("cargo");
-    build.args(["build", "-p", "ployz-sdk", "--locked", "--features", "eval"]);
+    // `--tests` takes the SDK's dev-dependencies, whose features match this test's own build.
+    build.args(["build", "-p", "ployz-sdk", "--lib", "--tests"]);
+    build.args(["--locked", "--features", "eval"]);
     if profile == "release" {
         build.arg("--release");
     }

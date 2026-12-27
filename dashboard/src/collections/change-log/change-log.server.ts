@@ -4,7 +4,7 @@ import { Data, Effect } from "effect";
 import type { ChangeSource } from "#/collections/change-log/change-log.sources";
 import { organizationChangeLog as change } from "#/collections/change-log/tables";
 import { organization } from "#/modules/organization/tables";
-import { Database } from "#/server/database.server";
+import { Database, type DatabaseConnection } from "#/server/database.server";
 import { checkedNow } from "#/db/tables";
 
 /** The xid horizon: every transaction below it has finished. */
@@ -20,10 +20,9 @@ export class OrganizationChangeLogFailure extends Data.TaggedError("Organization
  * to name them, or `since` is below the oldest retained change, so retention deleted changes it may need. Both kinds name
  * the source tables that logged changes, so the change stream can still name their collections.
  */
-export type ChangeWindow = { organizationExists?: boolean | undefined } & (
+export type ChangeWindow =
   | { kind: "full"; cursor: string; sourceTables: ChangeSource[] }
-  | { kind: "delta"; cursor: string; sourceTables: ChangeSource[]; changed: string[]; deleted: string[] }
-);
+  | { kind: "delta"; cursor: string; sourceTables: ChangeSource[]; changed: string[]; deleted: string[] };
 
 /**
  * The cursor is the xid horizon, not the seq: seq order is insert order, so a transaction
@@ -33,14 +32,11 @@ export type ChangeWindow = { organizationExists?: boolean | undefined } & (
  *
  * Retention keeps every row at or above some xid, so the oldest retained xid is a fence:
  * a `since` below it may have lost changes. An empty log has no fence and loses nothing.
- *
- * `checkOrganization` also answers whether the Organization still exists, for a reader that outlives its access check.
  */
 export const readChangeWindow = Effect.fn("OrganizationChangeLog.readWindow")(function* (input: {
   organizationId: string;
   since: string | undefined;
   sourceTables?: readonly ChangeSource[];
-  checkOrganization?: boolean;
 }) {
   const database = yield* Database;
   // Without `since` the reader starts at the horizon and sees no rows.
@@ -53,7 +49,6 @@ export const readChangeWindow = Effect.fn("OrganizationChangeLog.readWindow")(fu
     fullRead: boolean;
     changed: string[];
     deleted: string[];
-    organizationExists?: boolean;
   }>(sql`
     with horizon as (select ${horizon} as xid),
       logged as (select * from ${change} where ${and(
@@ -67,14 +62,42 @@ export const readChangeWindow = Effect.fn("OrganizationChangeLog.readWindow")(fu
       array(select distinct source_table from logged) as "sourceTables",
       coalesce((select bool_or(all_rows) from logged), false) as "fullRead",
       array(select distinct unnest(changed_ids) from logged) as "changed",
-      array(select distinct unnest(deleted_ids) from logged) as "deleted"${
-        input.checkOrganization ? sql`,
-      exists(select 1 from ${organization} where ${eq(organization.id, input.organizationId)}) as "organizationExists"` : undefined}
+      array(select distinct unnest(deleted_ids) from logged) as "deleted"
   `, "objects").pipe(Effect.mapError((cause) => new OrganizationChangeLogFailure({ cause })));
   if (!window) return yield* new OrganizationChangeLogFailure({ cause: "The change window query returned no row." });
-  const { cursor, sourceTables, changed, deleted, organizationExists } = window;
-  if (input.since === undefined || window.fullRead || window.expired) return { kind: "full", cursor, sourceTables, organizationExists } satisfies ChangeWindow;
-  return { kind: "delta", cursor, sourceTables, changed, deleted, organizationExists } satisfies ChangeWindow;
+  const { cursor, sourceTables, changed, deleted } = window;
+  if (input.since === undefined || window.fullRead || window.expired) return { kind: "full", cursor, sourceTables } satisfies ChangeWindow;
+  return { kind: "delta", cursor, sourceTables, changed, deleted } satisfies ChangeWindow;
+});
+
+/** One Organization's newest logged change to one source table. */
+export interface LatestChange {
+  readonly organizationId: string;
+  readonly sourceTable: ChangeSource;
+  readonly xid: string;
+}
+
+/**
+ * The newest change to each source table of `organizationIds` between `since` and `cursor`, for readers that each hold
+ * their own cursor at or after `since`: a reader missed a change exactly when that table's `xid` is at or past its cursor.
+ * `existing` are the Organizations not deleted. One statement, so all of it is one snapshot.
+ */
+export const readLatestChanges = Effect.fn("OrganizationChangeLog.readLatest")(function* (connection: DatabaseConnection, input: {
+  organizationIds: readonly string[];
+  since: bigint;
+}) {
+  const ids = sql`any(${sql.param([...input.organizationIds])}::uuid[])`;
+  const [latest] = yield* connection.execute<{ cursor: string; existing: string[]; changes: LatestChange[] }>(sql`
+    with horizon as (select ${horizon} as xid),
+      latest as (select ${change.organizationId} as "organizationId", ${change.sourceTable} as "sourceTable", max(${change.xid})::text as "xid"
+        from ${change} where ${change.organizationId} = ${ids}
+          and ${change.xid} >= ${input.since.toString()}::xid8 and ${change.xid} < (select xid from horizon)
+        group by 1, 2)
+    select (select xid::text from horizon) as "cursor",
+      array(select ${organization.id}::text from ${organization} where ${organization.id} = ${ids}) as "existing",
+      (select coalesce(json_agg(latest), '[]') from latest) as "changes"
+  `).pipe(Effect.mapError((cause) => new OrganizationChangeLogFailure({ cause })));
+  return latest ?? (yield* new OrganizationChangeLogFailure({ cause: "The latest changes query returned no row." }));
 });
 
 /** A cursor at the current horizon, so reading from it sees only changes that commit afterwards. */

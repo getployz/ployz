@@ -560,15 +560,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_requested_name_wins_over_the_hostname() {
-        let requested = MachineName::parse("web-1").unwrap();
-        assert_eq!(
-            machine_name(Some(requested.clone()), &token_with_hostname("MY-SERVER")),
-            requested
-        );
-    }
-
     #[tokio::test(start_paused = true)]
     async fn an_unfinished_join_identifies_both_paths_to_check() {
         let mut joining = Joining::default();

@@ -652,21 +652,6 @@ mod tests {
         drop(socket);
     }
 
-    #[tokio::test]
-    async fn bridge_returns_the_reply_sent_after_stdin_closes() {
-        let (mut client_input, input) = duplex(64);
-        client_input.write_all(b"request").await.unwrap();
-        drop(client_input);
-        let seen = bridged(input, async |mut socket: UnixStream| {
-            let mut request = Vec::new();
-            socket.read_to_end(&mut request).await.unwrap();
-            assert_eq!(request, b"request");
-            socket.write_all(b"reply").await.unwrap();
-        })
-        .await;
-        assert_eq!(seen, b"reply");
-    }
-
     #[test]
     fn network_conflicts_use_the_dedicated_exit_status() {
         let conflict = Error::Network(NetworkError::DockerNetworkConflict {

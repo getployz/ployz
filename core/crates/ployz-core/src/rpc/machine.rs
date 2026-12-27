@@ -414,6 +414,36 @@ pub struct ClusterDoorsDeclared {
     pub doors: super::IngressDoors,
 }
 
+/// Save, replace or remove the login the Cluster keeps for one registry. The target Machine
+/// writes it to its replica, every Server pulls with it, and the last write wins across the
+/// Cluster. A daemon that serves this route also refuses a Register whose client doesn't
+/// claim it once the Cluster has kept a login.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SetRegistryLoginRequest {
+    pub change: crate::RegistryLoginChange,
+    /// The person says that neither the registry nor the place it signs people in runs on
+    /// Ployz. Saving needs it unless [`crate::is_hosted_registry`] knows the registry.
+    #[serde(default)]
+    pub not_on_ployz: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RegistryLoginSet {
+    pub host: String,
+    /// False when the target Machine already held exactly this, a removal of a login it
+    /// doesn't hold included.
+    pub changed: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ListRegistryLoginsRequest {}
+
+/// The registries the target Machine's replica holds a login for, never the logins.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RegistryLogins {
+    pub hosts: Vec<String>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct MachineUpdated {
     pub machine: Machine,

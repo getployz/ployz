@@ -3,7 +3,7 @@ import { Effect, Schema } from "effect";
 import { isNeedsProduction, type NeedsProduction } from "#/modules/billing/billing";
 import { refused } from "#/lib/refusal";
 import { defineCommand, WITHIN_CLI_REQUEST } from "#/modules/commands/define";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { findEnvironment } from "#/modules/places/places";
 import type { Caller } from "#/modules/identity/actor";
 import { refusedFor } from "#/modules/operations/gate.server";
@@ -103,14 +103,14 @@ const NOTHING = {
 const checkedNamespaces = Effect.fn("Uptime.checkedNamespaces")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
   const rows = yield* drizzle.selectDistinct({ namespace: uptimeCheck.namespace }).from(uptimeCheck)
-    .where(eq(uptimeCheck.organizationId, organizationId));
+    .where(and(eq(uptimeCheck.organizationId, organizationId), isNull(uptimeCheck.retiredAt)));
   return rows.map((row) => row.namespace);
 });
 
 const checkedServices = Effect.fn("Uptime.checkedServices")(function* (organizationId: string, namespace: string) {
   const { drizzle } = yield* Database;
   return yield* drizzle.select({ serviceId: uptimeCheck.serviceId, name: uptimeCheck.name }).from(uptimeCheck)
-    .where(and(eq(uptimeCheck.organizationId, organizationId), eq(uptimeCheck.namespace, namespace)));
+    .where(and(eq(uptimeCheck.organizationId, organizationId), eq(uptimeCheck.namespace, namespace), isNull(uptimeCheck.retiredAt)));
 });
 
 const heldOut = (caller: Caller, namespace: string) => refusedFor(caller, "metrics:read", landsIn(namespace));

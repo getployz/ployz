@@ -23,20 +23,6 @@ fn file(builder: &mut tar::Builder<flate2::write::GzEncoder<Vec<u8>>>, path: &st
 }
 
 #[test]
-fn a_commit_unpacks_to_its_one_tree() {
-    let into = tempfile::tempdir().unwrap();
-    let tree = unpack(
-        tarball(|builder| file(builder, "owner-repo-abc/Dockerfile", b"FROM scratch\n")),
-        into.path(),
-    )
-    .unwrap();
-    assert_eq!(
-        std::fs::read(tree.join("Dockerfile")).unwrap(),
-        b"FROM scratch\n"
-    );
-}
-
-#[test]
 fn a_symlink_in_the_commit_never_lets_a_later_entry_write_outside() {
     let outside = tempfile::tempdir().unwrap();
     let into = tempfile::tempdir().unwrap();

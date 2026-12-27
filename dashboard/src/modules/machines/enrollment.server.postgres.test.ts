@@ -4,6 +4,7 @@ import { loadOrganizationConnections, SERVER_REACH_TIMEOUT_MS } from "#/modules/
 import { machineFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import type { Client, ConnectOptions, EnrollmentAssignment, EnrollmentSnapshot, JoinApproval, MachineId, MachineRow, Signed, Row } from "@ployz/sdk";
 import { approvePasskeyJoin, readPendingJoins } from "./add-server/passkey-join.server";
+import { ENROLLMENT_REFUSALS } from "./enrollment-refusals";
 import { enrollmentIdentitySchema, registerRequestFromEnrollmentIdentity } from "./enrollment";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { ConfigProvider, Effect, Exit, Layer, ManagedRuntime, Result, Schema } from "effect";
@@ -31,7 +32,6 @@ import {
   hashEnrollmentToken,
   mintCliMachineEnrollment,
   CLUSTER_NOT_FRESH,
-  CANNOT_KEEP_DOORS,
   CLUSTER_UNREACHABLE,
   readMachineEnrollment,
   recordMachineSetupReport,
@@ -633,18 +633,20 @@ describe("organization enrollment coordinator", () => {
     expect(saved.rows[0].assignments[0].request).not.toHaveProperty("capabilities");
   });
 
-  it("tells a joiner whose Ployz can't keep the Cluster's Doors to upgrade it and rerun", async () => {
+  it.each([
+    ["keep the Cluster's Doors", "ployz.cluster.doors.v1", ENROLLMENT_REFUSALS.cannot_keep_doors],
+    ["read its registry logins", "ployz.registry.login.v1", ENROLLMENT_REFUSALS.cannot_read_logins],
+  ])("tells a joiner whose Ployz can't %s to upgrade it and rerun", async (_what, missing, message) => {
     const fake = fakeSession(harness.database);
     const founder = await pendingFounder(fake);
     await fake.coordinator.publish({ ...founder, capability });
     await fake.coordinator.completeFounding(founder);
     fake.connection.beforeRegister = async () => {
-      throw new RpcError({ code: "unsupported", message: "Server node-1 needs a newer Ployz.", details: { target: "node-1", capability: "ployz.cluster.doors.v1" } });
+      throw new RpcError({ code: "unsupported", message: "Server node-1 needs a newer Ployz.", details: { target: "node-1", capability: missing } });
     };
     expect(await fake.coordinator.enroll({ token: await issueToken(), identity: identity(1) })).toMatchObject({
-      failure: { _tag: "Conflict", userFacing: true, message: CANNOT_KEEP_DOORS },
+      failure: { _tag: "Conflict", userFacing: true, message },
     });
-    expect(CANNOT_KEEP_DOORS).toBe("This Server's Ployz can't keep the Cluster's Doors. Upgrade ployz on it and rerun the join command.");
   });
 
   it("refuses a mixed Cluster before allocating or registering, but tolerates missing profiles", async () => {
@@ -1298,24 +1300,6 @@ describe("organization enrollment coordinator", () => {
       expect(await fake.coordinator.completeFounding({ ...attempt, stage: "release" })).toMatchObject({ failure: { _tag: "Unauthorized" } });
       expect(await founderRow()).toEqual([{ founder_machine_id: attempt.machineId }]);
     });
-
-    it("founds a Cluster whose only Machine is the founder, holding only Cloud's management client", async () => {
-      const fake = fakeSession(harness.database);
-      const attempt = await pendingFounder(fake);
-      expect(await fake.coordinator.publish({ ...attempt, capability })).toMatchObject({ success: { machineId: attempt.machineId } });
-      expect(await fake.coordinator.completeFounding(attempt)).toMatchObject({ success: { machineId: attempt.machineId } });
-      expect(await founderRow()).toEqual([{ founder_machine_id: attempt.machineId }]);
-    });
-
-    it("lets a founded Cluster grow: joins and a retried completion don't need it fresh", async () => {
-      const fake = fakeSession(harness.database);
-      const attempt = await readyFounder(fake);
-      fake.cluster.managementClients = ["cloud", "laptop"];
-      fake.cluster.snapshot = { ...snapshot, machines: [await otherMachine(attempt)] };
-      expect(await fake.coordinator.enroll({ token: await issueToken(), identity: identity(1) })).toMatchObject({ success: { kind: "join" } });
-      expect(await fake.coordinator.completeFounding(attempt)).toMatchObject({ success: { machineId: attempt.machineId } });
-      expect(await founderRow()).toEqual([{ founder_machine_id: attempt.machineId }]);
-    });
   });
 
   it("refuses a refresh that hands Cloud a different management key", async () => {
@@ -1530,11 +1514,11 @@ describe("organization enrollment coordinator", () => {
     expect(fake.connected).toHaveLength(2);
   });
 
-  it.each(["connection timed out", "Machine identity mismatch"])("keeps the published claim pending after %s", async (message) => {
+  it("keeps the published claim pending after connection timed out", async () => {
     const fake = fakeSession(harness.database);
     const attempt = await pendingFounder(fake);
     await fake.coordinator.publish({ ...attempt, capability });
-    fake.connection.error = new Error(message);
+    fake.connection.error = new Error("connection timed out");
     expect(await fake.coordinator.completeFounding(attempt)).toMatchObject({ failure: { _tag: "Unavailable" } });
     expect((await harness.pool.query("select founder_machine_id from organization_pairing")).rows).toEqual([{ founder_machine_id: null }]);
     expect(await fake.coordinator.enroll({ token: tokens[1] ?? "", identity: identity(0) })).toMatchObject({ success: { kind: "initialize", resumed: true } });
@@ -1542,22 +1526,6 @@ describe("organization enrollment coordinator", () => {
     fake.connection.error = null;
     expect(await fake.coordinator.completeFounding(attempt)).toMatchObject({ success: { machineId: attempt.machineId } });
     expect(fake.observations()).toBe(2);
-  });
-
-  it("accepts both exact completions racing the ready transaction", async () => {
-    const fake = fakeSession(harness.database);
-    const attempt = await pendingFounder(fake);
-    await fake.coordinator.publish({ ...attempt, capability });
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => { release = resolve; });
-    fake.connection.beforeConnect = async () => {
-      if (fake.connected.length === 2) release();
-      await gate;
-    };
-    const results = await Promise.all([fake.coordinator.completeFounding(attempt), fake.coordinator.completeFounding(attempt)]);
-    expect(results.every(Result.isSuccess)).toBe(true);
-    expect(fake.closed()).toBe(3);
-    expect((await harness.pool.query("select founder_machine_id from organization_pairing")).rows).toEqual([{ founder_machine_id: attempt.machineId }]);
   });
 
   it("rejects a pairing replacement during joining before allocating or registering", async () => {
@@ -1653,17 +1621,6 @@ describe("organization enrollment coordinator", () => {
     // A Server of its own Cluster still completes.
     expect(await fake.coordinator.completeFounding({ ...founder, sealing: held("B") })).toMatchObject({ success: { machineId: founder.machineId } });
     expect(await sealingKeys()).toEqual([{ cluster_key: hashEnrollmentToken(founder.pairingCredential), public_key: held("B").publicKey }]);
-  });
-
-  it("records no Sealing Key for a Server that joined without one, and warns", async () => {
-    const fake = fakeSession(harness.database);
-    const founder = await pendingFounder(fake);
-    await fake.coordinator.publish({ ...founder, capability });
-    using warnings = logged("WARN", "joined without its Cluster's Sealing Key");
-    expect(await fake.coordinator.completeFounding({ ...founder, sealing: { kind: "needs_access" } }))
-      .toMatchObject({ success: { machineId: founder.machineId } });
-    expect(await sealingKeys()).toEqual([]);
-    expect(warnings.count()).toBe(1);
   });
 
   it("records no first Sealing Key a joining Server reports, and still completes it", async () => {

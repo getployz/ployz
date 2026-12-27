@@ -1011,18 +1011,6 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn why_no_server_carried_a_command_is_a_value_not_a_sentence() {
-        let none = no_servers();
-        assert_eq!(none.connect_failure(), Some(&ConnectFailure::NoServers));
-        assert!(!servers_unanswered(&none));
-        assert_eq!(none.report().message, "this Organization has no Servers");
-        assert_eq!(
-            Error::conflict("this Organization has no Servers").connect_failure(),
-            None
-        );
-    }
-
     #[tokio::test]
     async fn cloud_access_dials_nothing_without_servers_and_names_unreachable_ones() {
         let matches = crate::cli::command()

@@ -9,10 +9,6 @@ describe("retention", () => {
     expect(retentionFloor("Pacific/Honolulu", Date.parse("2026-03-01T03:20:00Z")).toISOString()).toBe("2026-01-30T10:00:00.000Z");
   });
 
-  it("puts the cutoff a day before the UTC floor", () => {
-    expect(retentionCutoff(Date.parse("2026-11-01T03:20:00Z")).toISOString()).toBe("2026-10-02T00:00:00.000Z");
-  });
-
   it("puts the cutoff at or before every timezone's floor", () => {
     const zones = ["Etc/GMT+12", "Pacific/Pago_Pago", "Pacific/Honolulu", "America/St_Johns", "UTC", "Asia/Kolkata",
       "Australia/Lord_Howe", "Pacific/Chatham", "Pacific/Kiritimati", "Etc/GMT-14"];

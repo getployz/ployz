@@ -67,13 +67,6 @@ impl MachineApi {
     pub(crate) fn from_local(service: MachineService) -> Self {
         wrap(service)
     }
-
-    /// The Machine this API serves through.
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn local_machine(&self) -> LocalMachine {
-        self.service.local()
-    }
 }
 
 impl MachineApiBuilder {

@@ -20,7 +20,7 @@ the same way.
 
 ## Review the files before you deploy
 
-**Deploy** shows every file it ships, whole, before your passkey signs, with each file's size and
+**Details** in the bottom bar shows every file a deploy ships, whole, with each file's size and
 the host of every URL in it. Check that a URL goes where you expect: a file that looks right at a
 glance can still point your app elsewhere. `ployz diff` and `ployz deploy` show the same.
 

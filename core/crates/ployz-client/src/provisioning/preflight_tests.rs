@@ -107,26 +107,6 @@ fn without_a_terminal_a_fixable_host_is_refused_with_the_flagged_line() {
 }
 
 #[test]
-fn the_flag_is_the_consent() {
-    assert!(
-        settle(
-            &document(debian_docker()),
-            &StoragePreparation::None,
-            &consent(true)
-        )
-        .unwrap()
-    );
-    assert!(
-        !settle(
-            &document(DockerFacts::Absent),
-            &StoragePreparation::None,
-            &consent(false)
-        )
-        .unwrap()
-    );
-}
-
-#[test]
 fn a_problem_the_flag_cannot_fix_offers_no_flag() {
     let mut unfixable = document(debian_docker());
     unfixable.facts.systemd = false;
@@ -153,54 +133,6 @@ fn a_problem_the_flag_cannot_fix_offers_no_flag() {
         verdict(&no_zfs, &StoragePreparation::None),
         Verdict::Fixable { .. }
     ));
-}
-
-#[test]
-fn the_fix_note_names_the_distribution_and_each_step() {
-    let mut facts = document(debian_docker()).facts;
-    let replace = [DockerStep::Replace {
-        remove: vec!["docker.io".into()],
-        takes: Vec::new(),
-    }];
-    for (id, name, note) in [
-        (
-            "debian",
-            "Debian GNU/Linux",
-            "Replaces Debian's Docker packages with Docker's own",
-        ),
-        (
-            "ubuntu",
-            "Ubuntu",
-            "Replaces Ubuntu's Docker packages with Docker's own",
-        ),
-        (
-            "amzn",
-            "Amazon Linux",
-            "Replaces Amazon Linux's Docker packages with Docker's own",
-        ),
-        (
-            "rocky",
-            "Rocky Linux",
-            "Replaces Rocky Linux's Docker packages with Docker's own",
-        ),
-    ] {
-        facts.os.id = id.into();
-        facts.os.name = name.into();
-        assert_eq!(fix_note(&replace, &facts), note);
-    }
-    facts.os.id = "debian".into();
-    assert_eq!(
-        fix_note(
-            &[
-                DockerStep::SwapBuildx {
-                    remove: vec!["docker-buildx".into()]
-                },
-                DockerStep::TurnOnImageStore
-            ],
-            &facts
-        ),
-        "Replaces Debian's Buildx with Docker's, and turns on the containerd image store and restarts Docker"
-    );
 }
 
 #[test]

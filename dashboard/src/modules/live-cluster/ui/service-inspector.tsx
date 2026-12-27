@@ -15,7 +15,7 @@ import type { StagedSource } from "#/modules/drafts/staged-source";
 import { CanvasInspectorHeader } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorHeader";
 import { portsAction } from "../domain-login";
 import { type CanvasService, copiesState, landEdits, stagedValue, stagedVars } from "../environment-model";
-import { useFleet, useLiveCluster } from "../live-cluster-provider";
+import { useFleet, useLiveCluster, useLiveNamespace } from "../live-cluster-provider";
 import { useStaging } from "../use-staging";
 import { serviceVersionsQuery } from "../live-cluster.queries";
 import type { StageAction } from "#/modules/drafts/drafts.server";
@@ -48,7 +48,8 @@ export function ServiceInspector({ params, namespace, service, takenHosts }: {
 }) {
   const { patch, stage } = useStaging(namespace);
   const { sealed } = useLiveCluster();
-  const fleet = useFleet();
+  const fleet = useLiveNamespace(namespace).data?.fleet;
+  const connecting = fleet?.settled !== true;
   const regions = [...new Set((fleet?.servers ?? []).flatMap((server) => server.region ?? []))];
   const state = copiesState(service);
 
@@ -97,14 +98,14 @@ export function ServiceInspector({ params, namespace, service, takenHosts }: {
         {service.source !== null ? <SourceSection source={service.source} /> : <ImageField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />}
         <CommandField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
         <ReplicasField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
-        <Variables namespace={namespace} cluster={fleet?.cluster ?? null} sealed={sealed} service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
+        <Variables namespace={namespace} cluster={fleet?.cluster ?? null} sealed={sealed} service={service} disabled={service.mixed || stage.isPending || connecting} onStage={edit} />
         <DomainsSection service={service} place={params} taken={takenHosts} disabled={service.mixed || stage.isPending} onPorts={editPorts} />
         <ConfigFilesSection service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
         <HealthcheckField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
         <LimitsField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
         <StopsField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
         <DeployField service={service} disabled={service.mixed || stage.isPending} onStage={edit} />
-        <RegionField service={service} regions={regions} disabled={service.mixed || stage.isPending} onStage={edit} />
+        <RegionField service={service} regions={regions} disabled={service.mixed || stage.isPending || connecting} onStage={edit} />
         {service.id === null ? null : <Versions serviceId={service.id} />}
         <section className="flex flex-col gap-2">
           <h3 className="text-sm font-semibold">Staged changes</h3>

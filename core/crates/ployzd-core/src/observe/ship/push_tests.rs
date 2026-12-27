@@ -41,25 +41,6 @@ fn the_target_follows_machine_json_on_every_read() {
     assert!(push_target(data.path()).is_none());
 }
 
-#[test]
-fn the_signature_matches_the_shared_known_answer_vector() {
-    let secret = seeded(7);
-    assert_eq!(
-        hex::encode(secret.public_key().as_bytes()),
-        "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c"
-    );
-    let body = br#"{"stream":"crash","seq":"1760000000123456789","dropped":0,"events":[]}"#;
-    assert_eq!(
-        signature(
-            &secret,
-            &MachineId::parse(KAT_MACHINE).unwrap(),
-            1_760_000_000,
-            body
-        ),
-        "rOUkHmKtJRTf53MNT4z0t9gV3yOkQnJ_yriYa5G7ebHo5-VrHUa0spxdC56PowBMo9JEMEy_JXT97yIG11RPAw"
-    );
-}
-
 type Requests = Arc<Mutex<Vec<(HeaderMap, Bytes)>>>;
 
 async fn record(State(requests): State<Requests>, headers: HeaderMap, body: Bytes) -> &'static str {

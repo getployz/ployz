@@ -34,9 +34,9 @@ See [How builds work](../builds/overview.md).
 You have an app and want a platform's deploys, environments and dashboard, without paying a
 platform for the servers. Or you already run a server by hand and miss having a platform.
 
-You can invite your team to an organization as owners, admins or members. A volume lives on one
-server; back it up to your own S3 bucket. If a server goes down, what ran only there stops until
-it's back. Read the [Production checklist](../production-checklist.md) before you move real
+Invite your team as owners, admins or members. A volume lives on one server; back it up to your
+own S3 bucket. If a server goes down, what ran only there stops until it's back or you start it
+elsewhere. Read the [Production checklist](../production-checklist.md) before you move real
 users.
 
 ## What you need

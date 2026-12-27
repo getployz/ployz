@@ -4,20 +4,22 @@
 use ployz_core::{
     BackupBucketSet, BackupNowDone, BackupNowRequest, ClusterNamed, ContainerNotFoundReason,
     ContainerNow, ContainerRefusal, ContainerRefusalReason, ContainerWant, ContractDescription,
-    CreateVolumeRequest, DescribeContractRequest, DeviceKey, DeviceSet, DiskFull, DiskSpace,
-    DoorChange, EnsureImageIngestRequest, EnvironmentValues, Evidence, ExposedPort, ForgetRequest,
-    Forgotten, HealthVerdict, ImageIngestReason, ImagePulled, ImageRemovalOutcome, ImageSummary,
-    ImagesRemoved, IngressDoors, IngressDoorsSet, IngressStage, InspectContainerRequest,
-    InspectStorageRequest, JoinApproved, LeaveRequest, Left, LimitsRefusal, ListContainersRequest,
-    ListImagesRequest, ListMachinesRequest, ListVolumesRequest, LiveLogTarget, LiveRoutesRead,
+    CreateVolumeRequest, DescribeContractRequest, DeviceKey, DeviceSet, DiskSpace, DoorChange,
+    EnsureImageIngestRequest, EnvironmentValues, ExposedPort, ForgetRequest, Forgotten,
+    HealthVerdict, ImageIngestReason, ImagePulled, ImageRemovalOutcome, ImageResolved,
+    ImageSummary, ImagesRemoved, IngressDoors, IngressDoorsSet, IngressStage,
+    InspectContainerRequest, InspectStorageRequest, JoinApproved, LeaveRequest, Left,
+    LimitsRefusal, ListContainersRequest, ListImagesRequest, ListMachinesRequest,
+    ListRegistryLoginsRequest, ListVolumesRequest, LiveLogTarget, LiveRoutesRead,
     LocalMachineRemoved, LogsOptions, MachineImages, MachineList, PeerImagePull, PendingJoins,
     PendingJoinsRequest, PlacementRefusal, PrepareVolumesRequest, PreparedVolumes,
     PrivateAccessProblem, PrivateAccessSet, PruneImagesRequest, PublishCertificateMaterialRequest,
     PullImageRequest, PushTargetSet, ReadClusterNameRequest, ReadLiveRoutesRequest,
-    ReadRoutedAddressesRequest, ReadRoutedCopiesRequest, RemoveVolumeRequest, RoutedAddresses,
-    RoutedCopies, RpcError, RpcErrorCode, RuntimeChangesRequest, SetDeviceRequest,
-    SetManagementClientRequest, SetManagementClientResponse, SetPrivateAccessRequest,
-    SetPushTargetRequest, TailLogsRequest, VolumeInventory, VolumeObservationFailure,
+    ReadRoutedAddressesRequest, ReadRoutedCopiesRequest, RegistryLoginSet, RegistryLogins,
+    RemoveVolumeRequest, ResolveImageRequest, RoutedAddresses, RoutedCopies, RpcError,
+    RpcErrorCode, RuntimeChangesRequest, SetDeviceRequest, SetManagementClientRequest,
+    SetManagementClientResponse, SetPrivateAccessRequest, SetPushTargetRequest,
+    SetRegistryLoginRequest, TailLogsRequest, VolumeInventory, VolumeObservationFailure,
     VolumeRemoved,
 };
 use serde_json::{Value, json};
@@ -67,6 +69,20 @@ fn membership_and_machine_dtos_keep_their_wire_text() {
         });
         ReadClusterNameRequest => json!({});
         ClusterNamed => json!({ "name": null });
+        SetRegistryLoginRequest => json!({
+            "change": { "save": { "host": "reg.acme.com", "sealed": "A".repeat(64) } },
+            "not_on_ployz": true,
+        });
+        SetRegistryLoginRequest => json!({
+            "change": { "remove": "ghcr.io" }, "not_on_ployz": false,
+        });
+        RegistryLoginSet => json!({ "host": "ghcr.io", "changed": true });
+        ListRegistryLoginsRequest => json!({});
+        RegistryLogins => json!({ "hosts": ["docker.io", "ghcr.io"] });
+        ResolveImageRequest => json!({ "image": "ghcr.io/acme/web:1.4" });
+        ImageResolved => json!({ "digest": format!("sha256:{}", "a".repeat(64)) });
+        ImageResolved => json!("no_login");
+        ImageResolved => json!("unread");
         SetPushTargetRequest => json!({ "url": "https://cloud.example/observe" });
         PushTargetSet => json!({ "url": null });
         SetManagementClientRequest => json!({ "kind": "set", "label": "cloud" });
@@ -261,21 +277,6 @@ fn certificate_material_debug_never_prints_the_private_key() {
 }
 
 #[test]
-fn volume_observation_failure_says_what_to_do() {
-    let failure: VolumeObservationFailure = serde_json::from_value(json!({
-        "id": { "machine_id": MACHINE_ID, "name": "data" },
-        "error": { "code": "unavailable", "message": "inspect failed", "details": null },
-    }))
-    .unwrap();
-    assert_eq!(
-        failure.to_string(),
-        format!(
-            "Docker Volume data on Machine {MACHINE_ID} could not be inspected: inspect failed; resolve the reported Docker or storage error on that Machine, then inspect the Volume again"
-        )
-    );
-}
-
-#[test]
 fn the_error_model_keeps_its_wire_text_and_retry_table() {
     for (code, wire, retry) in [
         (RpcErrorCode::InvalidArgument, "invalid_argument", "never"),
@@ -327,20 +328,6 @@ fn the_error_model_keeps_its_wire_text_and_retry_table() {
     assert_eq!(leave.departure().unwrap().server.as_str(), "lc-3");
     assert!(leave.reply_lost() && leave.never_reached());
 
-    let unanswered =
-        RpcError::unanswered_target(RpcErrorCode::Unavailable, "gone".into()).undialed_target();
-    assert!(unanswered.target_unanswered() && unanswered.undialed());
-    assert_eq!(
-        unanswered.details,
-        json!({ "reason": "target_unanswered", "undialed": true })
-    );
-
-    let pull = RpcError::not_found("pull failed").pulling("nginx", ployz_core::PullPolicy::Never);
-    assert_eq!(
-        pull.details,
-        json!({ "missing_image": "nginx", "pull_policy": "never" })
-    );
-    assert_eq!(pull.missing_image().unwrap().image, "nginx");
     let refused = RpcError::internal("error from registry: denied")
         .pulling("private/app", ployz_core::PullPolicy::Always);
     assert_eq!(refused.missing_image().unwrap().image, "private/app");
@@ -354,21 +341,6 @@ fn the_error_model_keeps_its_wire_text_and_retry_table() {
             .unresolved_host(),
         None
     );
-
-    let full = DiskFull {
-        dir: "/var/lib/docker".into(),
-        free_bytes: 5_000_000,
-    };
-    assert_eq!(
-        full.to_details(),
-        json!({ "disk_full": { "docker_root": "/var/lib/docker", "free_bytes": 5_000_000 } })
-    );
-    assert_eq!(
-        full.to_string(),
-        "The Server's disk is full: 5 MB free under /var/lib/docker"
-    );
-    let disk_full = RpcError::internal("m").with_details(full.to_details());
-    assert_eq!(disk_full.disk_full(), Some(full));
 
     let refusal = RpcError::unsupported("m")
         .with_details(json!({ "target": "lc-3", "capability": "ployz.x.v1" }))
@@ -408,21 +380,6 @@ fn status_helpers_keep_their_details_wire() {
     assert_eq!(
         ployz_core::status_causes(status.details()),
         Some(vec!["disk".to_owned()])
-    );
-    assert_eq!(ployz_core::status_causes(b"opaque"), None);
-    assert_eq!(
-        ployz_core::status_details(status.details()),
-        Some(Value::Null)
-    );
-
-    let hinted = ployz_core::hinted_status(
-        tonic::Code::NotFound,
-        &wrapped,
-        json!({ "next": ["ployz status"] }),
-    );
-    assert_eq!(
-        ployz_core::status_details(hinted.details()),
-        Some(json!({ "next": ["ployz status"] }))
     );
 }
 

@@ -26,11 +26,12 @@ const decodeRefusal = Schema.decodeUnknownOption(Schema.Struct({ reason: Schema.
 
 /**
  * A failure of the enrollment step itself. The answer names no internal failure, so the log does, with its route. A
- * named refusal logs its reason, so a wave of failed joins shows which refusal fired.
+ * named refusal logs its reason, so a wave of failed joins shows which refusal fired. A join waiting for its approval
+ * asks every few seconds and hasn't failed, so it logs nothing.
  */
 function failureResponse(cause: unknown, route: "join" | "completion" | "setup report") {
   const refusal = decodeRefusal(cause);
-  if (Option.isSome(refusal)) {
+  if (Option.isSome(refusal) && !(cause instanceof JoinApprovalRequired)) {
     Effect.runFork(Effect.logWarning("Enrollment refused.").pipe(Effect.annotateLogs({ route, reason: refusal.value.reason })));
   }
   return machineErrorResponse(cause, {

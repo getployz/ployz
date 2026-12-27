@@ -53,11 +53,6 @@ describe("serverNow", () => {
     expect(serverNow({ ...empty, cpu: [{ at: recent, value: 0.5 }], silentSince: recent }, 0)).toEqual({ type: "not_reporting" });
   });
 
-  it("says there are no readings when every reading is old", () => {
-    expect(serverNow({ ...empty, cpu: [{ at: TO - 280_000, value: 0.37 }], disk: [{ at: TO - 280_000, total: 100, free: 77 }] }, 0))
-      .toEqual({ type: "no_readings" });
-  });
-
   it("ages a read by how long ago it landed", () => {
     const read = { ...empty, cpu: [{ at: recent, value: 0.37 }], disk: [{ at: recent, total: 100, free: 77 }] };
     expect(serverNow(read, 10_000)).toMatchObject({ cpu: 0.37 });

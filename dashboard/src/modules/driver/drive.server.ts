@@ -8,6 +8,7 @@ import { GITHUB_BUILD_WORKFLOW_PATH, GITHUB_RULE_WORKFLOW } from "#/modules/gith
 import { GithubApi, isGithubReadLimited, readGithubRepositoryContents, resolveGithubBranchHead } from "#/modules/github/github-observation.api";
 import { findGithubRepositoryByIdForOrganization, findLinkedGithubLogin, listLinkedOrganizationIds } from "#/modules/github/github.repository";
 import type { Actor } from "#/modules/identity/actor";
+import { within } from "#/modules/inngest/attempt-row.server";
 import { sendInngestEvent } from "#/modules/inngest/client";
 import { organizationMachine } from "#/modules/machines/tables";
 import { requireAccessById } from "#/modules/organization/access.server";
@@ -15,7 +16,7 @@ import { type ConnectedRuntimeClient, OrganizationRuntime } from "#/modules/runt
 import { refusalWords, rpcErrorCode } from "#/modules/runtime/ployz.server";
 import { Database } from "#/server/database.server";
 import { Unavailable, Validation } from "#/server/public-error";
-import { dropShippedStaging } from "#/modules/drafts/drafts.server";
+import { dropShippedStaging, forgetUnshipped, noteUnshipped } from "#/modules/drafts/drafts.server";
 import { type BranchDrive, driveEnded, driveSkipped, driveStarted, endsOf, servicesOf } from "./branch-ship.server";
 import { type BranchToShip, branchLane, type DriveAsk, driveRequested } from "./driver.events";
 import type { ServiceEnd } from "./tables";
@@ -137,6 +138,41 @@ function signedDrive(ask: SignedAsk | RulesAsk): Drive {
 export const ranEverywhere = ({ ended }: DriveReport["deploys"][number]) => ended.status !== "refused" && ended.left_behind.length === 0
   && (ended.status === "unchanged" || (ended.outcome.type === "success" && ended.partial.length === 0 && ended.unreached.length === 0));
 
+const SILENT = "The last deploy ran, but a server didn't answer and may still run the version before.";
+const LOST = "Ployz Cloud lost the last deploy before it ended, so these changes may or may not be live.";
+
+type Deployed = Extract<DriveReport["deploys"][number]["ended"], { status: "deployed" }>;
+
+/** What stopped a Deploy, without what Docker said: History keeps that. */
+function stopped({ outcome, stopped_by: words }: Deployed) {
+  if (words === undefined) return "a server didn't say why.";
+  const service = /^([a-z0-9-]+): /u.exec(words)?.[1] ?? "a service";
+  const error = outcome.type === "failed" && "failed" in outcome ? outcome.failed.error : undefined;
+  if (error?.type === "machine") {
+    return error.action === "PullImage" ? `Couldn't pull ${service}'s image.` : `${service}: ${error.error.message}`;
+  }
+  if (error?.type === "health" && error.failure.type === "runtime" && error.failure.observation.state === "restarting") {
+    return `${service} didn't start: it keeps restarting. Check its logs.`;
+  }
+  return words.replaceAll(/\b([0-9a-f]{12})[0-9a-f]{52}\b/gu, "$1");
+}
+
+/** Why what a Deploy shipped is still staged, by the first that didn't run everywhere. */
+function unshipped(report: DriveReport) {
+  const ended = report.deploys.find((run) => !ranEverywhere(run))?.ended;
+  if (ended === undefined || ended.status === "unchanged") return SILENT;
+  if (ended.status === "refused") return `The last deploy was refused: ${ended.message}`;
+  if (ended.outcome.type !== "success") return `The last deploy stopped: ${stopped(ended)}`;
+  return ended.partial.length > 0 ? "Another deploy ran at the same time as the last one, so these changes may not be live." : SILENT;
+}
+
+/** Say a hand-off whose run failed for good or was cancelled left its changes staged. */
+export const closeLostPlan = Effect.fn("Driver.closePlan")(function* (organizationId: string, { namespace, shipped }: SignedAsk) {
+  if (shipped === undefined) return 0;
+  yield* noteUnshipped(organizationId, namespace, shipped, LOST);
+  return 1;
+});
+
 const landed = (run: DriveReport["deploys"][number]) => run.ended.status === "unchanged"
   || (run.ended.status === "deployed" && run.ended.outcome.type === "success");
 
@@ -166,8 +202,9 @@ function endedOf(run: DriveReport["deploys"][number]) {
 /** Have the Servers run `drive`, and log how it ended. */
 const driven = Effect.fn("Driver.driven")(function* (session: ConnectedRuntimeClient, organizationId: string, drive: Drive) {
   const report = yield* session.drive(drive).pipe(
-    Effect.catchIf((error) => rpcErrorCode(error) === "invalid_argument", (error) =>
-      Effect.fail(new Validation({ message: `This drive can't run: ${refusalWords(error)}`, userFacing: true }))),
+    Effect.catchIf((error) => rpcErrorCode(error) === "invalid_argument", (error): Effect.Effect<DriveReport, Validation> => drive.kind === "signed"
+      ? Effect.succeed({ rules: [], deploys: [{ namespace: drive.namespace, ended: { status: "refused", message: refusalWords(error) } }] })
+      : Effect.fail(new Validation({ message: `This drive can't run: ${refusalWords(error)}`, userFacing: true }))),
   );
   yield* Effect.logInfo("Drive ended.", { organizationId, kind: drive.kind, deploys: report.deploys.map(endedOf) });
   return report;
@@ -214,8 +251,9 @@ export const runDrive = Effect.fn("Driver.run")(function* (organizationId: strin
       });
     }
   }
-  if (ask.kind === "signed" && ask.shipped !== undefined && report.deploys.every(ranEverywhere)) {
-    yield* dropShippedStaging(organizationId, ask.namespace, ask.shipped);
+  if (ask.kind === "signed" && ask.shipped !== undefined) {
+    if (report.deploys.every(ranEverywhere)) yield* dropShippedStaging(organizationId, ask.namespace, ask.shipped);
+    else yield* noteUnshipped(organizationId, ask.namespace, ask.shipped, within(unshipped(report)));
   }
   return { report } satisfies DriveResult;
 }, Effect.scoped);
@@ -297,6 +335,7 @@ export const handOffSignedPlan = Effect.fn("Driver.handOff")(function* (caller: 
     namespace: input.namespace, specs: input.specs, versions: input.versions,
     removals: input.removals, firstCopies: input.firstCopies, shipped: input.shipped,
   };
+  if (input.shipped !== undefined) yield* forgetUnshipped(input.organizationId, input.namespace);
   yield* sendInngestEvent(driveRequested.create({
     organizationId: input.organizationId,
     key: `signed:${input.key}`,

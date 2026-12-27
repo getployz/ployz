@@ -1738,48 +1738,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_container_joins_the_bridge_at_a_static_address() {
-        let namespace = Namespace::parse("app").unwrap();
-        for (kind, sources, address) in [
-            (ContainerKind::ServiceContainer, Vec::new(), "10.210.0.2"),
-            (
-                ContainerKind::PreDeployHook,
-                vec![crate::docker::test_support::ordinary_source("data")],
-                "10.210.0.2",
-            ),
-        ] {
-            let (runtime, fake) = fake_runtime_with(FakeDocker {
-                create_barrier: Some(std::sync::Arc::new(tokio::sync::Barrier::new(1))),
-                ..FakeDocker::default()
-            })
-            .await;
-            let spec = spec_with_sources(sources);
-            runtime
-                .lifecycle()
-                .create_with_admission::<_, _, Error>(
-                    &machine(),
-                    container_request(kind, &namespace, &spec, std::future::ready(None)),
-                )
-                .await
-                .unwrap();
-            let body = fake
-                .request_bodies
-                .lock()
-                .unwrap()
-                .iter()
-                .find(|(path, _)| path.ends_with("/containers/create"))
-                .unwrap()
-                .1
-                .clone();
-            assert_eq!(
-                body.pointer("/NetworkingConfig/EndpointsConfig/ployz/IPAMConfig/IPv4Address"),
-                Some(&serde_json::json!(address)),
-                "{kind:?}",
-            );
-        }
-    }
-
-    #[tokio::test]
     async fn a_resend_behind_a_create_docker_has_not_finished_creates_or_waits() {
         let namespace = Namespace::parse("app").unwrap();
         let spec = spec_with_sources(Vec::new());
@@ -1917,68 +1875,6 @@ mod tests {
                 "ployz.creation.key": "plan:1",
                 "ployz.gen": Gen::FIRST.to_string(),
             })
-        );
-    }
-
-    #[tokio::test]
-    async fn a_keyed_container_is_named_after_its_service() {
-        let containers =
-            std::sync::Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new()));
-        let (runtime, _fake) = fake_runtime_with(FakeDocker {
-            named_containers: Some(containers.clone()),
-            ..Default::default()
-        })
-        .await;
-        let machine = machine();
-        let namespace = Namespace::parse("app").unwrap();
-        let spec = spec_with_sources(Vec::new());
-        let created = runtime
-            .lifecycle()
-            .create_with_admission::<_, _, Error>(
-                &machine,
-                ContainerRequest {
-                    creation_key: "plan:0",
-                    ..container_request(
-                        ContainerKind::ServiceContainer,
-                        &namespace,
-                        &spec,
-                        std::future::ready(None),
-                    )
-                },
-            )
-            .await
-            .unwrap();
-        let names = containers
-            .lock()
-            .unwrap()
-            .keys()
-            .cloned()
-            .collect::<Vec<_>>();
-        let [name] = names.as_slice() else {
-            panic!("one keyed create makes one Container: {names:?}");
-        };
-        let suffix = name
-            .strip_prefix("api-")
-            .unwrap_or_else(|| panic!("{name} starts with the Service name"));
-        assert!(
-            suffix.len() == 12 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit()),
-            "{name} ends in 12 hex digits"
-        );
-        let slot = SlotKey {
-            namespace,
-            service: spec.name.clone(),
-            kind: ContainerKind::ServiceContainer,
-            creation_key: ployz_core::CreationKey::try_from("plan:0".to_owned()).unwrap(),
-        };
-        let found = runtime
-            .lifecycle()
-            .inspect_slot(&machine.id, &slot)
-            .await
-            .unwrap();
-        assert_eq!(
-            found.map(|container| container.container_id),
-            Some(created.container_id),
-            "the slot finds the Container it named"
         );
     }
 

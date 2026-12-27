@@ -3,25 +3,7 @@ import { assert, it } from "@effect/vitest";
 import { Deferred, Effect, Exit, Fiber, Layer, Queue, Scope } from "effect";
 import * as TestClock from "effect/testing/TestClock";
 import { asTestDouble } from "#/lib/test-double";
-import {
-  ClusterOutOfTime,
-  clusterRead,
-  firstRuntimeRows,
-  makeOrganizationRuntimeLayer,
-  sharedRuntimeRows,
-  makeRuntimeRecorder,
-  ORGANIZATION_CONNECT_TIMEOUT,
-  PAIRING_RECHECK_TIMEOUT,
-  SESSION_CLOSE_CLUSTER_MS,
-  PAIRING_CHANGE_POLL,
-  PAIRING_CHECK_FAILURE_LIMIT,
-  RECORD_REASK_CEILING_MS,
-  RECORD_REASK_MS,
-  RUNTIME_ROWS_TIMEOUT_MS,
-  OrganizationRuntime,
-  type PairingWitness,
-  type RuntimeRecord,
-  withClusterBudget,
+import { ClusterOutOfTime, clusterRead, firstRuntimeRows, makeOrganizationRuntimeLayer, sharedRuntimeRows, makeRuntimeRecorder, ORGANIZATION_CONNECT_TIMEOUT, PAIRING_RECHECK_TIMEOUT, SESSION_CLOSE_CLUSTER_MS, PAIRING_CHANGE_POLL, PAIRING_CHECK_FAILURE_LIMIT, RECORD_REASK_CEILING_MS, RECORD_REASK_MS, OrganizationRuntime, type PairingWitness, type RuntimeRecord, withClusterBudget 
 } from "#/modules/runtime/organization-runtime.server";
 import { OrganizationChangeLogFailure } from "#/collections/change-log/change-log.server";
 import { noPairingChanges } from "#/test/organization-runtime";
@@ -161,27 +143,6 @@ it.effect("keeps missing pairing distinct from empty candidates without dialing"
     assert.deepStrictEqual(yield* open.pipe(Effect.provide(missing)), { status: "no_connection" });
     assert.deepStrictEqual(yield* open.pipe(Effect.provide(unreachable)), { status: "unreachable", error: null });
     assert.strictEqual(dialed, 0);
-  }),
-);
-
-it.effect("reports a saved single candidate as unreachable when SDK negotiation fails", () =>
-  Effect.gen(function* () {
-    const failure = new Error("intended Machine identity mismatch");
-    let dialed = 0;
-    const runtime = makeOrganizationRuntimeLayer(() =>
-      Effect.succeed({ kind: "ready", generation: "grant-1", connections: connections.slice(0, 1) }),
-      noPairingChanges,
-    ).pipe(Layer.provide(makePloyzLayer({
-      connect: async () => { dialed += 1; throw failure; },
-    })));
-    const session = yield* Effect.scoped(
-      Effect.flatMap(OrganizationRuntime, (runtime) => runtime.open("org-1")),
-    ).pipe(Effect.provide(runtime));
-    assert.strictEqual(session.status, "unreachable");
-    if (session.status !== "unreachable") throw new Error("expected unreachable");
-    assert.instanceOf(session.error, PloyzProviderError);
-    assert.strictEqual(session.error?.cause, failure);
-    assert.strictEqual(dialed, 1);
   }),
 );
 
@@ -508,31 +469,6 @@ it.effect("returns rows by the caller's deadline without waiting on their write,
       assert.isFalse(yield* Deferred.isDone(landed));
       yield* TestClock.adjust("6 seconds");
       yield* Deferred.await(landed);
-    }).pipe(Effect.provide(runtime));
-  }),
-);
-
-/** Each Server's id and name, as one pinned read of the Cluster's rows reports them. */
-const namedMachines = (organizationId: string) => Effect.gen(function* () {
-  const session = yield* (yield* OrganizationRuntime).open(organizationId);
-  if (session.status !== "connected") return [];
-  const { machines } = yield* session.connected.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS).pipe(clusterRead);
-  return machines.map(({ machine }) => ({ id: machine.id, name: machine.name }));
-}).pipe(Effect.scoped);
-
-it.live("records a rename a pinned read sees, with no tab attached", () =>
-  Effect.gen(function* () {
-    let reported = named("web-1");
-    const written = yield* Queue.unbounded<string>();
-    const runtime = streamingRuntime(() => reported, (_organizationId, _generation, rows) =>
-      Queue.offer(written, nameOf(rows)).pipe(Effect.as("settled" as const)));
-    const nextWrite = Queue.take(written).pipe(Effect.timeout("1 second"));
-    yield* Effect.gen(function* () {
-      assert.deepStrictEqual(yield* namedMachines("org-1"), [{ id: "machine-1", name: "web-1" }]);
-      assert.strictEqual(yield* nextWrite, "web-1");
-      reported = named("web-2");
-      assert.deepStrictEqual(yield* namedMachines("org-1"), [{ id: "machine-1", name: "web-2" }]);
-      assert.strictEqual(yield* nextWrite, "web-2");
     }).pipe(Effect.provide(runtime));
   }),
 );

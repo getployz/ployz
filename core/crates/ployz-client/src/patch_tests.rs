@@ -2,16 +2,22 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Mutex;
 
 use ployz_core::authority::Signer;
-use ployz_core::patch::{Base, Change, Edit, Patch};
+use ployz_core::authority::fill_mount::{FillMount, FillMountTerms};
+use ployz_core::authority::{Signed, SignerKey};
+use ployz_core::patch::{Base, Change, Edit, MountedVolume, Patch, overlay};
 use ployz_core::{
     AcquireDeployLeaseRequest, CopyRotation, DeployIntent, DeployLeaseAcquired, DeployLeaseId,
     DeployLeaseReleased, DeployLeaseRenewed, DeployOutcome, DeploymentLogId, DockerVolumeName,
-    ExecutionError, Gen, MachineId, Namespace, ResolvedUpdateConfig, RpcError, SealingPublicKey,
-    ServiceMode, ServiceName,
+    ExecutionError, Gen, MachineId, Namespace, RequestedServiceSpec, ResolvedUpdateConfig,
+    RpcError, SealingPublicKey, SeedCopyRequest, ServiceMode, ServiceName, VolumeCopyView,
+    VolumeOrigin,
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{Fleet, PatchDeployError, Planned, current, run};
+use super::{
+    Approval, Beside, FirstCopies, Fleet, PatchDeployError, Planned, Unwell, current, fill_and_run,
+    plan, run,
+};
 use crate::deploy::Approvals;
 use crate::deploy::lease::{Held, LeaseCalls};
 use crate::global_fixtures::{machine as fixture, requested, running_on, service_id};
@@ -36,6 +42,14 @@ struct Fake {
     servers: BTreeSet<MachineId>,
     /// The Volume copies each Server holds; a Server missing here fails its listing.
     copies: BTreeMap<MachineId, Vec<DockerVolumeName>>,
+    /// What each read finds running, the last one again after it; the plain Service when empty.
+    runs: Mutex<VecDeque<RequestedServiceSpec>>,
+    /// Only a Server that is gone ran it, so no read finds it.
+    lost: bool,
+    ruled: BTreeSet<ServiceName>,
+    moves: BTreeSet<ServiceName>,
+    /// What the Server answers each ask to fill a Volume.
+    fills: Mutex<VecDeque<Result<VolumeCopyView, RpcError>>>,
 }
 
 impl Fake {
@@ -122,7 +136,16 @@ impl Fleet for Fake {
 
     async fn read(&mut self, _namespace: &Namespace) -> Result<Base, RpcError> {
         self.note("read".into());
-        let running = requested(ServiceMode::Global)
+        if self.lost {
+            return Ok(Base::of(&[], true));
+        }
+        let mut runs = self.runs.lock().unwrap();
+        let spec = match runs.len() {
+            0 => requested(ServiceMode::Global),
+            1 => runs[0].clone(),
+            _ => runs.pop_front().unwrap(),
+        };
+        let running = spec
             .to_resolved(service_id('a'), ResolvedUpdateConfig::default())
             .unwrap();
         Ok(Base::of(&[running], true))
@@ -175,6 +198,19 @@ impl Fleet for Fake {
         })
     }
 
+    async fn ruled(&mut self, _namespace: &Namespace) -> Result<BTreeSet<ServiceName>, RpcError> {
+        Ok(self.ruled.clone())
+    }
+
+    async fn fill(
+        &self,
+        machine: MachineId,
+        _request: SeedCopyRequest,
+    ) -> Result<VolumeCopyView, RpcError> {
+        self.note(format!("fill {}", &machine.to_string()[..1]));
+        (self.fills.lock().unwrap().pop_front()).expect("an answer for each ask to fill")
+    }
+
     async fn plan(
         &mut self,
         intent: &DeployIntent,
@@ -195,6 +231,7 @@ impl Fleet for Fake {
             } else {
                 Vec::new()
             },
+            moves: self.moves.clone(),
         })
     }
 
@@ -253,11 +290,11 @@ async fn deploy_patch(
     run(
         fake,
         patch,
-        &signer,
+        Approval::Key(&signer),
         &CancellationToken::new(),
         None,
         &super::FirstCopies::new(),
-        &BTreeSet::new(),
+        &super::Beside::default(),
     )
     .await
 }
@@ -517,6 +554,7 @@ fn a_new_service_waits_only_for_a_silent_server_that_may_hold_its_name_or_domain
         key: ran.key(),
     };
     let record = vec![RowOp::Put(ran), unread];
+    let kept = std::cell::RefCell::new(None);
     let ships = |ops: Option<Vec<RowOp>>, namespace: &str, name: &str, host: Option<&str>| {
         let rows = ops.map(|ops| {
             let mut rows = ployz_core::RuntimeRows::new();
@@ -534,7 +572,7 @@ fn a_new_service_waits_only_for_a_silent_server_that_may_hold_its_name_or_domain
             }
             rows.view().clone()
         });
-        let live = super::Observed::of(
+        let mut live = super::Observed::of(
             Vec::new(),
             ployz_core::derive_live_services(ployz_core::PartialResult {
                 successes: Vec::new(),
@@ -543,6 +581,7 @@ fn a_new_service_waits_only_for_a_silent_server_that_may_hold_its_name_or_domain
             }),
             rows,
         );
+        live.kept.clone_from(&kept.borrow());
         let namespace = Namespace::parse(namespace).unwrap();
         let mut draft = copy.resolved_spec.to_requested();
         draft.name = ServiceName::parse(name).unwrap();
@@ -573,6 +612,30 @@ fn a_new_service_waits_only_for_a_silent_server_that_may_hold_its_name_or_domain
         "the entry restarted"
     );
     assert!(!ships(None, "app", "web", None), "the entry can't be read");
+
+    // The copies kept of what it ran outlive the entry's restart.
+    let spec = ployz_core::PeerSpec {
+        machine_id: silent.id,
+        machine_name: silent.name.clone(),
+        namespace: Namespace::parse("app").unwrap(),
+        r#gen: Gen::FIRST,
+        stopped: false,
+        spec: copy.resolved_spec.clone(),
+        copied_at: ployz_core::authority::Timestamp::now(),
+    };
+    let keeping = |whole| {
+        let specs = vec![spec.clone()];
+        let answer = ployz_core::PeerSpecs { specs, whole };
+        *kept.borrow_mut() = Some(vec![answer].into());
+    };
+    keeping(vec![]);
+    assert!(!ships(Some(vec![]), "app", "web", None), "one is missing");
+    keeping(vec![silent.id]);
+    for restarted in [Some(vec![]), None] {
+        assert!(ships(restarted.clone(), "app", "web", None));
+        assert!(!ships(restarted.clone(), "app", "api", None));
+        assert!(!ships(restarted, "shop", "web", Some("shop.example.com")));
+    }
 }
 
 #[tokio::test]
@@ -679,6 +742,69 @@ fn a_run_leases_the_server_a_pre_start_snapshot_is_taken_on() {
     assert_eq!(planned.touched, BTreeSet::from([edge.id, data.id]));
 }
 
+/// A new pre-deploy container clears the last one, which stays on the Server it ran on.
+#[test]
+fn a_run_leases_the_server_the_last_pre_deploy_container_is_on() {
+    let namespace = Namespace::parse("app").unwrap();
+    let runs = fixture('1', "runs");
+    let mut ran = fixture('2', "ran");
+    ran.accepts_services = false;
+    let mut web = requested(ServiceMode::Global);
+    web.pre_deploy = Some(ployz_core::PreDeployHook {
+        command: vec!["migrate".into()].try_into().unwrap(),
+        environment: Default::default(),
+        privileged: None,
+        timeout_millis: None,
+        user: None,
+    });
+    let web = web
+        .to_resolved(service_id('a'), ResolvedUpdateConfig::default())
+        .unwrap();
+    let mut copy = running_on(&runs, '1');
+    copy.try_update(|parts| parts.resolved_spec = web.clone())
+        .unwrap();
+    let mut hook = running_on(&ran, '2');
+    hook.try_update(|parts| {
+        parts.resolved_spec = web.clone();
+        parts.kind = ployz_core::ContainerKind::PreDeployHook;
+        parts.runtime = ployz_core::ContainerRuntimeObservation::Exited { code: 0 };
+    })
+    .unwrap();
+    let snapshot = crate::deploy::DeploySnapshot {
+        machines: [&runs, &ran]
+            .map(|machine| {
+                ployz_core::MachineObservation::new(
+                    machine.clone(),
+                    ployz_core::MembershipObservation::Up,
+                )
+            })
+            .into(),
+        containers: vec![copy, hook],
+        ..Default::default()
+    };
+    let mut patch = Patch::empty(namespace.clone());
+    patch.stage(
+        service_id('a'),
+        web.name.clone(),
+        Edit::Image(Change {
+            from: web.container.image.clone(),
+            to: "ghcr.io/getployz/api:2".into(),
+        }),
+    );
+    let base = Base::of([&web], true);
+    let intent = ployz_core::patch::overlay(&patch, &base)
+        .intent(
+            &base,
+            &BTreeSet::new(),
+            namespace,
+            ployz_core::PlanOptions::default(),
+        )
+        .unwrap()
+        .unwrap();
+    let plan = crate::deploy::plan_deploy(&intent, &snapshot).unwrap();
+    assert_eq!(plan.servers(), BTreeSet::from([runs.id, ran.id]));
+}
+
 fn data() -> DockerVolumeName {
     DockerVolumeName::parse("shop--production_data").unwrap()
 }
@@ -702,11 +828,11 @@ async fn deploy_first_copy(fake: &mut Fake) -> Result<Option<super::Deployed>, P
     run(
         fake,
         &bump(),
-        &signer,
+        Approval::Key(&signer),
         &CancellationToken::new(),
         None,
         &first,
-        &BTreeSet::new(),
+        &super::Beside::default(),
     )
     .await
 }
@@ -1040,4 +1166,380 @@ fn a_replaced_copy_that_still_runs_counts_as_running_for_what_a_deploy_opens() {
     };
     assert!(said(true), "the older copy couldn't open it");
     assert!(!said(false), "every running copy opened it already");
+}
+
+/// Volume `name` on Server 1, restored when `restored`.
+fn mounted(name: &str, restored: bool) -> MountedVolume {
+    let mut birth = serde_json::json!({
+        "namespace": "shop--production", "name": name, "made_at": 1000, "nonce": "0".repeat(32),
+    });
+    if restored {
+        birth["restored"] = true.into();
+        birth["first_on"] = "1".repeat(32).into();
+    }
+    serde_json::from_value(serde_json::json!({"name": name, "maximum_bytes": 1024, "birth": birth}))
+        .unwrap()
+}
+
+/// The Service, one copy of it, on `volume`.
+fn on(volume: &MountedVolume, image: &str) -> RequestedServiceSpec {
+    let mut spec = serde_json::to_value(requested(ServiceMode::Replicated {
+        replicas: std::num::NonZeroU32::MIN,
+    }))
+    .unwrap();
+    spec["container"]["image"] = format!("{image}@sha256:{}", "2".repeat(64)).into();
+    spec["volumes"] = serde_json::json!([{"reference": "data", "source": {
+        "kind": "provisioned", "name": volume.name, "maximum_bytes": volume.maximum_bytes,
+        "birth": volume.birth,
+    }}]);
+    spec["mounts"] = serde_json::json!([{"volume": "data", "target": "/data"}]);
+    let mut spec: RequestedServiceSpec = serde_json::from_value(spec).unwrap();
+    let namespace = Namespace::parse("shop--production").unwrap();
+    spec.mount_graph = spec.mount_graph.scope_to_namespace(&namespace).unwrap();
+    spec
+}
+
+fn switch() -> Patch {
+    let mut patch = Patch::empty(Namespace::parse("shop--production").unwrap());
+    patch.stage(
+        service_id('a'),
+        ServiceName::parse("api").unwrap(),
+        Edit::Volume {
+            target: ployz_core::ContainerPath::parse("/data").unwrap(),
+            from: Box::new(mounted("data", false)),
+            to: Box::new(mounted("data-2", true)),
+        },
+    );
+    patch
+}
+
+/// A copy into the new Volume and [`switch`] of what runs, under one signature.
+fn signed_switch() -> FillMount {
+    let copy = serde_json::from_value(serde_json::json!({
+        "cluster": SealingPublicKey::from_bytes([1; 32]),
+        "namespace": "shop--production",
+        "machine": "1".repeat(32),
+        "source": "shop--production_data",
+        "point": "42",
+        "taken_at": 900,
+        "into": "shop--production_data-2",
+        "birth": mounted("data-2", true).birth,
+        "operation": "0f8fad5bd9cb469fa16570867728950e",
+        "issued_at": 1000,
+        "expires_at": 601_000,
+    }))
+    .unwrap();
+    let running = on(&mounted("data", false), "db")
+        .to_resolved(service_id('a'), ResolvedUpdateConfig::default())
+        .unwrap();
+    let landed = overlay(&switch(), &Base::of(&[running], true));
+    assert!(landed.conflicts.is_empty(), "{landed:?}");
+    let terms = FillMountTerms {
+        copy,
+        specs: (landed.targets.into_iter())
+            .map(|target| target.spec)
+            .collect(),
+    };
+    let signer = Signer::from_seed(&[7; 32]);
+    let draft = terms.draft(SignerKey::from(signer.public())).unwrap();
+    let bundle = Signed::sign(&draft.bundle, &signer).unwrap();
+    draft.signed(&bundle).unwrap()
+}
+
+/// The answer of a Server whose new Volume is whole.
+fn filled() -> Result<VolumeCopyView, RpcError> {
+    let origin = VolumeOrigin::of(&mounted("data-2", true).birth).unwrap();
+    Ok(VolumeCopyView::of(Some(ployz_core::VolumeCopy::Root {
+        readonly: false,
+        newest: None,
+        origin: Some(origin),
+    })))
+}
+
+async fn fill_and_switch(fake: &mut Fake) -> Result<Option<super::Deployed>, PatchDeployError> {
+    let cancellation = CancellationToken::new();
+    let beside = (&switch(), &Beside::default());
+    fill_and_run(fake, beside, &signed_switch(), &cancellation, None).await
+}
+
+fn on_old_volume(plans: usize) -> Fake {
+    let one: &[MachineId] = &[machine('1')];
+    Fake {
+        runs: Mutex::new([on(&mounted("data", false), "db")].into()),
+        ..Fake::with_plans(&vec![one; plans])
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_service_switches_only_once_its_new_volume_is_whole_and_a_second_run_does_nothing() {
+    let mut fake = on_old_volume(3);
+    fake.fills = Mutex::new([Ok(VolumeCopyView::of(None)), filled()].into());
+    fill_and_switch(&mut fake).await.unwrap().unwrap();
+    assert_eq!(
+        fake.log(),
+        [
+            "read",
+            "plan",
+            "fill 1",
+            "fill 1",
+            "read",
+            "plan",
+            "acquire 1",
+            "read",
+            "plan",
+            "confirm",
+            "release 1"
+        ]
+    );
+
+    let mut again = on_old_volume(0);
+    again.runs = Mutex::new([on(&mounted("data-2", true), "db")].into());
+    assert!(fill_and_switch(&mut again).await.unwrap().is_none());
+    assert_eq!(again.count("fill") + again.count("confirm"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_service_keeps_running_when_its_new_volume_does_not_fill() {
+    let mut fake = on_old_volume(1);
+    let full = RpcError::invalid_argument("the disk is full");
+    fake.fills = Mutex::new([Ok(VolumeCopyView::of(None)), Err(full)].into());
+    let refused = fill_and_switch(&mut fake).await;
+    assert!(
+        matches!(&refused, Err(PatchDeployError::Fill { volume, .. }) if volume == "data-2"),
+        "{refused:?}"
+    );
+    assert_eq!(fake.count("acquire") + fake.count("confirm"), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_service_changed_after_the_signature_keeps_running_as_it_was_changed() {
+    let changed = || on(&mounted("data", false), "db-changed");
+    for (why, runs, fills) in [
+        ("before the fill", vec![changed()], 0),
+        (
+            "while it filled",
+            vec![on(&mounted("data", false), "db"), changed()],
+            1,
+        ),
+    ] {
+        let mut fake = on_old_volume(3);
+        fake.runs = Mutex::new(runs.into());
+        fake.fills = Mutex::new([filled()].into());
+        let refused = fill_and_switch(&mut fake).await;
+        assert!(
+            matches!(&refused, Err(PatchDeployError::Changed { .. })),
+            "{why}: {refused:?}"
+        );
+        assert_eq!(fake.count("fill"), fills, "{why}");
+        assert_eq!(fake.count("confirm"), 0, "{why}");
+        assert_eq!(fake.count("acquire"), fake.count("release"), "{why}");
+    }
+}
+
+/// What a lost Server ran is in no read, so both what a person signs and what runs after the
+/// fill come from the kept spec: the same Service, on the new Volume.
+#[tokio::test]
+async fn a_service_only_a_lost_server_ran_lands_on_the_volume_its_backup_fills() {
+    let kept = on(&mounted("data", false), "db")
+        .to_resolved(service_id('a'), ResolvedUpdateConfig::default())
+        .unwrap();
+    let returning = Beside {
+        returning: vec![kept.clone()],
+        ..Beside::default()
+    };
+    let lost = || Fake {
+        lost: true,
+        ..on_old_volume(1)
+    };
+    let filling = FirstCopies::from([(mounted("data-2", true).name, machine('1'))]);
+    let beside = (&returning, Unwell::LeftOut);
+    let planned = plan(&mut lost(), &switch(), &filling, beside, 1).await;
+    let (landed, _) = planned.unwrap().unwrap();
+    let [target] = &landed.targets[..] else {
+        panic!("{landed:?}");
+    };
+    let mut expected = kept.to_requested();
+    let edit = Edit::Volume {
+        target: ployz_core::ContainerPath::parse("/data").unwrap(),
+        from: Box::new(mounted("data", false)),
+        to: Box::new(mounted("data-2", true)),
+    };
+    edit.land(&mut expected).unwrap();
+    assert_eq!(target.service_id, Some(kept.service_id));
+    assert_eq!(target.spec, expected);
+
+    let copy = serde_json::json!({
+        "cluster": SealingPublicKey::from_bytes([1; 32]),
+        "namespace": "shop--production",
+        "proposal": { "operation": "0f8fad5bd9cb469fa16570867728950e", "index": 0 },
+        "signer": SignerKey::Device(ployz_core::DeviceKey::from_bytes([7; 32])),
+        "machine": machine('1'),
+        "source": "shop--production_data",
+        "origin": VolumeOrigin::of(&mounted("data", false).birth).unwrap(),
+        "point": "42",
+        "taken_at": 900,
+        "into": "shop--production_data-2",
+        "birth": mounted("data-2", true).birth,
+    });
+    let step = serde_json::json!({ "body": copy.to_string(), "signatures": [] });
+    let unsigned = FillMount {
+        copy: serde_json::from_value(copy).unwrap(),
+        step: serde_json::from_value(step).unwrap(),
+        versions: Vec::new(),
+    };
+    let mut fake = lost();
+    let onto = (&switch(), &returning);
+    let refused = fill_and_run(&mut fake, onto, &unsigned, &CancellationToken::new(), None).await;
+    assert!(
+        matches!(&refused, Err(PatchDeployError::Changed { .. })),
+        "nobody signed for it: {refused:?}"
+    );
+    assert_eq!(fake.count("fill") + fake.count("acquire"), 0);
+}
+
+#[tokio::test]
+async fn a_volume_change_is_refused_under_a_rule_or_across_servers_before_any_change() {
+    let api = || BTreeSet::from([ServiceName::parse("api").unwrap()]);
+    let mut ruled = on_old_volume(2);
+    ruled.ruled = api();
+    let refused = deploy_patch(&mut ruled, &switch()).await;
+    assert!(
+        matches!(&refused, Err(PatchDeployError::AutoDeploys { service }) if api().contains(service)),
+        "{refused:?}"
+    );
+    let mut elsewhere = on_old_volume(2);
+    elsewhere.moves = api();
+    let refused = deploy_patch(&mut elsewhere, &switch()).await;
+    assert!(
+        matches!(&refused, Err(PatchDeployError::VolumeElsewhere { service }) if api().contains(service)),
+        "{refused:?}"
+    );
+    for fake in [&ruled, &elsewhere] {
+        assert_eq!(fake.count("acquire") + fake.count("confirm"), 0);
+    }
+
+    let mut bumped = Fake::with_plans(&[&[machine('1')], &[machine('1')]]);
+    bumped.ruled = api();
+    bumped.moves = api();
+    assert!(
+        deploy(&mut bumped).await.unwrap().is_some(),
+        "any other change deploys as before"
+    );
+}
+
+/// What the Servers run of `api` from its copies' `(volume, rotation, held for a stopped run)`,
+/// oldest first, each one replaced by the next.
+fn copies_on(copies: &[(&str, CopyRotation, bool)]) -> super::Observed {
+    let server = fixture('1', "s");
+    let value = (copies.iter().zip('1'..))
+        .map(|((volume, rotation, held), hex)| {
+            let mut copy = running_on(&server, hex);
+            copy.try_update(|parts| {
+                parts.namespace = Namespace::parse("shop--production").unwrap();
+                parts.resolved_spec = on(&mounted(volume, false), "db")
+                    .to_resolved(service_id('a'), ResolvedUpdateConfig::default())
+                    .unwrap();
+                parts.rotation = Some(rotation.clone());
+                if *held {
+                    parts.runtime = ployz_core::ContainerRuntimeObservation::Exited { code: 0 };
+                    parts.handed_off = Some(DeploymentLogId::parse("cut-short").unwrap());
+                    parts.replaced_by =
+                        Some(ployz_core::ContainerId::parse("2".repeat(64)).unwrap());
+                }
+            })
+            .unwrap();
+            copy
+        })
+        .collect();
+    super::Observed::of(
+        Vec::new(),
+        ployz_core::derive_live_services(ployz_core::PartialResult {
+            successes: vec![ployz_core::MachineSuccess {
+                machine_id: server.id,
+                value,
+            }],
+            failures: Vec::new(),
+            omissions: Vec::new(),
+        }),
+        None,
+    )
+}
+
+/// A switch cut short after its new copy started reads as on the new Volume, though nothing
+/// reaches that copy and the next Deploy brings the old one back.
+#[test]
+fn a_switch_is_finished_only_once_its_new_copy_is_in_service() {
+    use super::Stand;
+    let namespace = Namespace::parse("shop--production").unwrap();
+    let held = CopyRotation::Held(DeploymentLogId::parse("cut-short").unwrap());
+    let old = ("data", held, true);
+    let new = |rotation| ("data-2", rotation, false);
+    let name = |spec: &ployz_core::ResolvedServiceSpec| {
+        let source = &spec.volume_graph().mounted_volumes().next().unwrap().source;
+        source.declared_name().map(ToString::to_string)
+    };
+    let onto = mounted("data-2", false).birth;
+    for (why, copies, still_on, stand, put_back) in [
+        (
+            "cut before the new copy",
+            vec![old.clone()],
+            Some("data"),
+            Stand::Down,
+            true,
+        ),
+        (
+            "cut before the new copy is in service",
+            vec![old.clone(), new(CopyRotation::Pending)],
+            Some("data"),
+            Stand::Unreached,
+            true,
+        ),
+        (
+            "cut before the old copy is removed",
+            vec![old, new(CopyRotation::In)],
+            None,
+            Stand::Switched,
+            false,
+        ),
+        (
+            "finished",
+            vec![new(CopyRotation::In)],
+            None,
+            Stand::Switched,
+            true,
+        ),
+        (
+            "put back",
+            vec![("data", CopyRotation::In, false)],
+            None,
+            Stand::Back,
+            true,
+        ),
+        (
+            "put back, and not reached yet",
+            vec![("data", CopyRotation::Pending, false)],
+            None,
+            Stand::Unsettled,
+            true,
+        ),
+    ] {
+        let live = copies_on(&copies);
+        let on = (live.handed_off(&namespace, service_id('a'))).and_then(name);
+        assert_eq!(on.as_deref(), still_on, "{why}");
+        assert_eq!(
+            live.waits_for_deploy(&namespace, service_id('a')),
+            copies.iter().any(|copy| copy.1 == CopyRotation::Pending),
+            "{why}"
+        );
+        assert_eq!(
+            live.stand(&namespace, service_id('a'), &onto),
+            stand,
+            "{why}"
+        );
+        assert_eq!(
+            live.base(&namespace).placeable().count() == 1,
+            put_back,
+            "{why}"
+        );
+    }
 }

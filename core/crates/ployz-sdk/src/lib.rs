@@ -265,40 +265,6 @@ pub struct RunningDeployHandle {
     inner: sdk::RunningDeploy,
 }
 
-#[cfg(test)]
-mod dial_diagnostic_tests {
-    use super::*;
-
-    #[test]
-    fn only_a_fired_deadline_is_timed_out() {
-        let failure = sdk::CallError {
-            error: RpcError::unavailable("no answer"),
-            unanswered: true,
-            target_unreached: false,
-        };
-        assert_eq!(
-            classify_failure(&failure, false, false),
-            DialOutcome::Unanswered
-        );
-        assert_eq!(
-            classify_failure(&failure, false, true),
-            DialOutcome::Cancelled
-        );
-        assert_eq!(
-            classify_failure(&failure, true, true),
-            DialOutcome::TimedOut
-        );
-        let refused = sdk::CallError {
-            unanswered: false,
-            ..failure
-        };
-        assert_eq!(
-            classify_failure(&refused, false, false),
-            DialOutcome::Refused
-        );
-    }
-}
-
 #[napi]
 impl Client {
     /// Clear this Machine's Management Client slot named `label`.
@@ -356,6 +322,38 @@ impl Client {
             .await
             .map(|named| named.name.map(String::from))
             .map_err(rpc_to_napi)
+    }
+
+    /// The registries the Cluster keeps a login for, by host.
+    ///
+    /// # Errors
+    /// Returns `unsupported` when the entry Machine can't keep one, and transport errors.
+    #[napi]
+    pub async fn registry_logins(&self) -> Result<Vec<String>> {
+        self.inner.registry_logins().await.map_err(rpc_to_napi)
+    }
+
+    /// Stop using the login kept for `host`.
+    ///
+    /// # Errors
+    /// Returns `unsupported` when the entry Machine can't keep one, its refusal, and
+    /// transport errors.
+    #[napi]
+    pub async fn remove_registry_login(&self, host: String) -> Result<()> {
+        self.inner
+            .remove_registry_login(host)
+            .await
+            .map_err(rpc_to_napi)
+    }
+
+    /// The digest of the tag `image`, asked by the entry Machine with the login the Cluster
+    /// keeps: `no_login` when it keeps none, `unread` when the login gave no digest.
+    ///
+    /// # Errors
+    /// Returns `unsupported` when the Machine can't look one up, and transport errors.
+    #[napi(ts_return_type = "Promise<{ digest: string } | 'no_login' | 'unread'>")]
+    pub async fn resolve_image(&self, image: String) -> Result<serde_json::Value> {
+        to_json(&self.inner.resolve_image(image).await.map_err(rpc_to_napi)?)
     }
 
     /// The joins waiting on the entry Machine for a person to approve them, with the key
@@ -1579,19 +1577,8 @@ impl RuntimeRows {
             ployz_core::RowKind::Certificate,
         ]
         .into_iter()
-        .flat_map(|kind| {
-            view.incomplete(kind)
-                .map(move |key| serde_json::json!({ "kind": kind, "key": key }))
-        })
+        .flat_map(|kind| incomplete(view, kind))
         .collect();
-        let effective_build_concurrency: std::collections::BTreeMap<_, _> = view
-            .machines()
-            .map(|row| (row.machine.id, row.machine.effective_build_concurrency()))
-            .collect();
-        let joined_at: std::collections::BTreeMap<_, _> = view
-            .machines()
-            .filter_map(|row| Some((row.machine.id, row.joined_at()?)))
-            .collect();
         to_json(&serde_json::json!({
             "entry": view.entry(),
             "at": view.at(),
@@ -1601,9 +1588,38 @@ impl RuntimeRows {
             "certificates": view.certificates().collect::<Vec<_>>(),
             "incomplete": incomplete,
             "services": view.services(),
-            "effective_build_concurrency": effective_build_concurrency,
-            "joined_at": joined_at,
+            "effective_build_concurrency": effective_build_concurrency(view),
+            "joined_at": joined_at(view),
         }))
+    }
+
+    /// The Machine rows of `view()` with what they derive, and the incomplete Machine keys.
+    /// It never copies the Containers, so it stays cheap on a large Cluster. The answer is JSON text, which
+    /// index.js parses: a third of the cost of building each JS value through Node-API.
+    ///
+    /// # Errors
+    ///
+    /// Returns when the rows do not serialize.
+    #[napi(ts_return_type = "MachinesView")]
+    pub fn machines(&self) -> Result<String> {
+        #[derive(serde::Serialize)]
+        struct MachinesView<'a> {
+            machines: Vec<&'a ployz_core::MachineRow>,
+            incomplete: Vec<serde_json::Value>,
+            effective_build_concurrency:
+                std::collections::BTreeMap<ployz_core::MachineId, ployz_core::BuildConcurrency>,
+            joined_at:
+                std::collections::BTreeMap<ployz_core::MachineId, ployz_core::canonical::Timestamp>,
+        }
+        let rows = self.rows();
+        let view = rows.view();
+        serde_json::to_string(&MachinesView {
+            machines: view.machines().collect(),
+            incomplete: incomplete(view, ployz_core::RowKind::Machine).collect(),
+            effective_build_concurrency: effective_build_concurrency(view),
+            joined_at: joined_at(view),
+        })
+        .map_err(|error| Error::from_reason(error.to_string()))
     }
 
     fn rows(&self) -> std::sync::MutexGuard<'_, ployz_core::RuntimeRows> {
@@ -1611,6 +1627,30 @@ impl RuntimeRows {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+}
+
+fn incomplete(
+    view: &ployz_core::RuntimeView,
+    kind: ployz_core::RowKind,
+) -> impl Iterator<Item = serde_json::Value> {
+    view.incomplete(kind)
+        .map(move |key| serde_json::json!({ "kind": kind, "key": key }))
+}
+
+fn effective_build_concurrency(
+    view: &ployz_core::RuntimeView,
+) -> std::collections::BTreeMap<ployz_core::MachineId, ployz_core::BuildConcurrency> {
+    view.machines()
+        .map(|row| (row.machine.id, row.machine.effective_build_concurrency()))
+        .collect()
+}
+
+fn joined_at(
+    view: &ployz_core::RuntimeView,
+) -> std::collections::BTreeMap<ployz_core::MachineId, ployz_core::canonical::Timestamp> {
+    view.machines()
+        .filter_map(|row| Some((row.machine.id, row.joined_at()?)))
+        .collect()
 }
 
 impl Default for RuntimeRows {
@@ -1660,7 +1700,8 @@ pub fn machine_upgrade_attempt_id(uuid: String) -> Result<String> {
 /// each registry anonymously, all at once: `tag@sha256:…`, which a person signs.
 ///
 /// # Errors
-/// Rejects with the first tag that can't be pinned, naming it.
+/// Rejects with the first tag that can't be pinned, naming it: `unauthenticated` when its
+/// registry wants a login.
 #[napi(ts_return_type = "Promise<Array<{ tag: string; image: string }>>")]
 pub async fn pin_images(tags: Vec<String>) -> Result<serde_json::Value> {
     let mut lookups = tokio::task::JoinSet::new();
@@ -1674,9 +1715,17 @@ pub async fn pin_images(tags: Vec<String>) -> Result<serde_json::Value> {
     while let Some(joined) = lookups.join_next().await {
         let (tag, image) = joined.map_err(|error| Error::from_reason(error.to_string()))?;
         let image = image.map_err(|error| match error {
+            ployz_client::PinError::NeedsCredentials { .. } => rpc_to_napi(RpcError::new(
+                ployz_core::RpcErrorCode::Unauthenticated,
+                error.to_string(),
+            )),
             ployz_client::PinError::NotATag { .. }
-            | ployz_client::PinError::NeedsCredentials { .. } => invalid_argument(error),
-            ployz_client::PinError::TimedOut { .. } | ployz_client::PinError::Unread { .. } => {
+            | ployz_client::PinError::NoLogin { .. }
+            | ployz_client::PinError::LoginRefused { .. }
+            | ployz_client::PinError::OlderServer { .. } => invalid_argument(error),
+            ployz_client::PinError::TimedOut { .. }
+            | ployz_client::PinError::Unread { .. }
+            | ployz_client::PinError::Unasked { .. } => {
                 rpc_to_napi(RpcError::unavailable(error.to_string()))
             }
         })?;

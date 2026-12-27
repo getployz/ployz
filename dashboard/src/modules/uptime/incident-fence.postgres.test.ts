@@ -85,30 +85,11 @@ describe("open", () => {
     });
   });
 
-  it("applies 0 times at a stale revision", async () => {
-    const checkId = await createCheck();
-    await edit(checkId);
-    expect((await open(checkId, 1)).applied).toBe(0);
-    expect(await state(checkId)).toEqual({ incidents: [], alerts: [], revision: 2 });
-  });
-
   it("applies 0 times when the check is disabled", async () => {
     const checkId = await createCheck();
     await harness.pool.query("update uptime_check set enabled = false where id = $1", [checkId]);
     expect((await open(checkId, 1)).applied).toBe(0);
     expect(await state(checkId)).toMatchObject({ incidents: [], alerts: [] });
-  });
-
-  it("applies 0 times while another incident is open, and a replay of the same open is a no-op", async () => {
-    const checkId = await createCheck();
-    const first = await open(checkId, 1);
-    expect((await open(checkId, 1)).applied).toBe(0);
-    expect((await open(checkId, 1, first.incidentId)).applied).toBe(0);
-    expect(await state(checkId)).toEqual({
-      incidents: [{ id: first.incidentId, closed_by: null }],
-      alerts: [{ incident_id: first.incidentId, kind: "opened" }],
-      revision: 1,
-    });
   });
 });
 

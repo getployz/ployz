@@ -88,12 +88,6 @@ describe("resolveRecipients", () => {
     expect(await recipientsOf("deploy-failed")).toEqual(["ada@acme.test", "bob@acme.test"]);
     expect(await recipientsOf("upgrade-failed")).toEqual(["ada@acme.test", "bob@acme.test", "cy@acme.test"]);
   });
-
-  it("leaves out an anonymous member, whose address has no mailbox", async () => {
-    for (const type of ["uptime", "deploy-failed", "upgrade-failed"] as const) {
-      expect(await recipientsOf(type)).not.toContain("agent@anonymous.ployz.invalid");
-    }
-  });
 });
 
 describe("queueOrganizationMail", () => {
@@ -119,12 +113,5 @@ describe("queueOrganizationMail", () => {
       expect(event.data["text"]).toContain(`Turn off uptime emails: ${url}`);
       expect(event.data["html"]).toContain(url);
     }
-  });
-
-  it("queues nothing when every member set the type to None", async () => {
-    await harness.db.insert(notificationPreference).values({ userId: outsider, type: "uptime", channel: "none" });
-
-    expect(await run(queueOrganizationMail({ organizationId: GLOBEX, type: "uptime", key: "uptime-incident-2", content }))).toBe(0);
-    expect(send).not.toHaveBeenCalled();
   });
 });

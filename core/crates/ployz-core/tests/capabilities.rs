@@ -82,6 +82,14 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "refused legibly: nothing reads deploy history yet, and an older daemon refuses the unknown call, naming the capability",
     ),
     (
+        "ployz.service.peer-specs.v1",
+        "refused legibly: an older daemon keeps no other Server's specs and refuses the unknown call, naming the capability; the others still copy the specs it runs",
+    ),
+    (
+        "ployz.service.peer-specs.drop.v1",
+        "refused legibly: an older daemon keeps no other Server's specs, so it has none to drop, and refuses the unknown call, naming the capability",
+    ),
+    (
         "ployz.rule.list.v1",
         "refused legibly: a driver that finds no Server serving it finds no rule, says the Servers can't list their rules, and deploys nothing",
     ),
@@ -336,6 +344,18 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
         "ployz.cluster.doors.v1",
         "falls back: `ployz ingress use`, `server init --ingress-closed` and Cloud founding declare through an online Server that serves it when the entry can't, and warn and set each Server's Doors as before when none can; claims nothing: the snapshot carries no declaration and readers infer the Doors from what runs, and an older Register ignores the joiner's claim",
+    ),
+    (
+        "ployz.registry.login.v1",
+        "gated: `ployz registry login` checks the entry's contract first, and the entry saves nothing while a listed Server's last report lacks it, naming that Server; once a login was saved, Register refuses a joiner that doesn't claim it",
+    ),
+    (
+        "ployz.registry.list.v1",
+        "refused legibly: `ployz registry ls` names the Server whose daemon lacks it",
+    ),
+    (
+        "ployz.image.resolve.v1",
+        "refused legibly: a private tag's error says to upgrade the Server or name the image by digest; a public tag never asks",
     ),
     (
         "ployz.private-access.v1",

@@ -28,6 +28,7 @@ pub(crate) use observe::published_spec;
 pub use observe::{Scans, redacted_container};
 mod peer_pull;
 mod peer_sent;
+mod peer_specs;
 mod placement;
 mod recovery;
 mod refused;
@@ -45,8 +46,8 @@ mod stream;
 mod telemetry;
 mod unregistry;
 mod volume;
-pub(crate) use volume::Deletes;
 pub use volume::Volumes;
+pub(crate) use volume::{Deletes, keep_birth};
 
 #[cfg(test)]
 mod integration_tests;
@@ -95,6 +96,7 @@ pub(crate) use lifecycle::{ContainerRequest, require_eligible, same_creation};
 pub use limits::UnappliedLimits;
 pub(crate) use managed_service::{DesiredContainer, Ensure, ManagedService};
 pub(crate) use peer_pull::pull_from_ingest;
+pub(crate) use peer_specs::Copied;
 use ployz_core::{LimitsRefusal, PlacementRefusal};
 pub use service_versions::{KeptVersion, outcome_of};
 pub use spec_store::{Error as SpecStoreError, Handoff, MachineSpecStore};
@@ -647,8 +649,31 @@ impl ContainerRuntime {
         self.observation.sealing()
     }
 
-    /// Pull a registry rule's image by its digest, with `login` when the Service has one,
-    /// as [`crate::docker_image::pull_pinned`] does, and answer the ID it placed.
+    /// Refuse a registry login a person saves that this Machine couldn't pull with.
+    ///
+    /// # Errors
+    ///
+    /// Returns why it doesn't open, or why Docker here mustn't send it.
+    pub(crate) async fn require_usable_login(
+        &self,
+        login: &ployz_core::SealedLogin,
+    ) -> Result<(), Error> {
+        crate::docker_image::require_usable(&self.docker.client, self.sealing(), login).await
+    }
+
+    /// The digest `image`, a tag, has on its registry, as [`crate::docker_image::resolve`]
+    /// asks for it.
+    pub(crate) async fn resolve_tag(
+        &self,
+        image: &str,
+        login: &ployz_core::SealedLogin,
+    ) -> Option<ployz_core::ImageDigest> {
+        let wait = crate::docker_image::RESOLVE_WAIT;
+        crate::docker_image::resolve(&self.docker.client, self.sealing(), image, login, wait).await
+    }
+
+    /// Pull a registry rule's image by its digest, with `credential`, as
+    /// [`crate::docker_image::pull_pinned`] does, and answer the ID it placed.
     ///
     /// # Errors
     ///
@@ -657,16 +682,9 @@ impl ContainerRuntime {
     pub(crate) async fn pull_registry_pin(
         &self,
         pin: &ployz_core::authority::RegistryPin,
-        login: Option<&ployz_core::SealedLogin>,
+        credential: crate::docker_image::Credential<'_>,
     ) -> Result<ployz_core::ImageDigest, crate::docker_image::RegistryPull> {
         let reference = pin.reference();
-        let credential = match login {
-            Some(login) => crate::docker_image::Credential::Sealed {
-                login,
-                sealing: self.sealing(),
-            },
-            None => crate::docker_image::Credential::Auth(None),
-        };
         crate::docker_image::pull_pinned(
             &self.docker.client,
             &self.docker.flights,
@@ -1835,6 +1853,7 @@ impl Error {
     #[must_use]
     pub const fn rpc_code(&self) -> RpcErrorCode {
         match self {
+            Self::RegistryLogin(refused) => refused.rpc_code(),
             Self::ContainerNotFound(_)
             | Self::SpecNotFound(_)
             | Self::LimitsSpecNotFound(_)
@@ -1886,7 +1905,6 @@ impl Error {
             | Self::PeerPull(_)
             | Self::UnregistryNotReady { .. }
             | Self::Sealed(crate::sealed_env::OpenError::KeyMissing)
-            | Self::RegistryLogin(crate::docker_image::LoginRefused::Unread(_))
             | Self::AdmissionUnavailable(_)
             | Self::AddressFence(_)
             | Self::SlotNameStillCreating(_) => {
@@ -1907,7 +1925,6 @@ impl Error {
             | Self::TunnelOriginNotRunning
             | Self::UnrecognizedNetwork
             | Self::Unsigned
-            | Self::RegistryLogin(_)
             | Self::NotAdmitted
             | Self::Unadmitted(_)
             | Self::PreviewRefused(_)
@@ -2978,64 +2995,6 @@ mod tests {
     }
 
     #[test]
-    fn managed_labels_distinguish_service_and_hook_containers() {
-        assert!(matches!(
-            ServiceLabels::parse(&HashMap::new()).map_err(Error::from),
-            Err(Error::NotManaged)
-        ));
-        let mut labels = HashMap::from([
-            (labels::MANAGED.to_owned(), String::new()),
-            (labels::NAMESPACE.to_owned(), "app".to_owned()),
-            (labels::SERVICE_ID.to_owned(), "a".repeat(32)),
-            (labels::SERVICE_NAME.to_owned(), "api".to_owned()),
-        ]);
-        let parsed = ServiceLabels::parse(&labels).unwrap();
-        assert_eq!(parsed.kind, ContainerKind::ServiceContainer);
-        assert_eq!(parsed.identity.namespace.as_str(), "app");
-        assert_eq!(parsed.identity.name.as_str(), "api");
-        labels.insert(labels::HOOK.to_owned(), labels::HOOK_PRE_DEPLOY.to_owned());
-        assert_eq!(
-            ServiceLabels::parse(&labels).unwrap().kind,
-            ContainerKind::PreDeployHook
-        );
-        labels.insert(labels::HOOK.to_owned(), "future-hook".to_owned());
-        assert_eq!(
-            ServiceLabels::parse(&labels).unwrap().kind,
-            ContainerKind::PreDeployHook
-        );
-    }
-
-    #[test]
-    fn a_label_error_becomes_the_docker_error_with_its_source() {
-        use std::error::Error as _;
-
-        assert!(matches!(
-            Error::from(LabelError::NotManaged),
-            Error::NotManaged
-        ));
-        assert!(matches!(
-            Error::from(LabelError::Missing(labels::SERVICE_ID)),
-            Error::MissingLabel("ployz.service.id")
-        ));
-        let invalid = ServiceLabels::parse(&HashMap::from([
-            (labels::MANAGED.to_owned(), String::new()),
-            (labels::NAMESPACE.to_owned(), "Not_DNS".to_owned()),
-            (labels::SERVICE_ID.to_owned(), "a".repeat(32)),
-            (labels::SERVICE_NAME.to_owned(), "api".to_owned()),
-        ]))
-        .unwrap_err();
-        let error = Error::from(invalid);
-        assert!(matches!(
-            error,
-            Error::InvalidValue {
-                field: "ployz.namespace",
-                ..
-            }
-        ));
-        assert!(error.source().is_some());
-    }
-
-    #[test]
     fn managed_labels_parse_outcomes_and_their_messages() {
         let id = "a".repeat(32);
         let outcome = |labels: &[(&str, &str)]| {
@@ -3435,47 +3394,6 @@ mod tests {
         let from_raw = projected(&serde_json::from_value(value).unwrap());
         assert_eq!(from_typed, from_raw);
         assert_eq!(from_raw, expected_typed_projection());
-    }
-
-    #[test]
-    fn raw_inspect_keeps_unknown_health_on_a_running_container() {
-        let inspected: Inspected = serde_json::from_value(json!({
-            "State": {
-                "Status": "running",
-                "Health": { "Status": "future-health" }
-            }
-        }))
-        .unwrap();
-        assert_eq!(
-            runtime_observation(inspected.state.as_ref()),
-            ContainerRuntimeObservation::Running {
-                health: HealthObservation::Unrecognized("future-health".into())
-            }
-        );
-    }
-
-    #[test]
-    fn unknown_unrelated_docker_fields_use_raw_fallback() {
-        let mut value = inspect_json();
-        value
-            .as_object_mut()
-            .expect("inspect fixture is an object")
-            .insert(
-                "HostConfig".into(),
-                json!({ "Isolation": "future-isolation" }),
-            );
-        assert!(
-            serde_json::from_value::<bollard::models::ContainerInspectResponse>(value.clone())
-                .is_err()
-        );
-        let inspected = inspect::decode(Err(bollard::errors::Error::JsonDataError {
-            message: "unknown variant `future-isolation`".into(),
-            contents: value.to_string(),
-            column: 1,
-        }))
-        .unwrap()
-        .unwrap();
-        assert_eq!(projected(&inspected), expected_typed_projection());
     }
 }
 

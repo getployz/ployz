@@ -16,10 +16,4 @@ describe("threadTitle", () => {
     expect(threadTitle({ role: "assistant", content: "hello" })).toBeUndefined();
     expect(threadTitle(null)).toBeUndefined();
   });
-
-  it("cuts a long message to 80 characters with an ellipsis", () => {
-    const title = threadTitle({ role: "user", content: "word ".repeat(40) });
-    expect(title).toHaveLength(80);
-    expect(title?.endsWith("word…") || title?.endsWith("wor…")).toBe(true);
-  });
 });

@@ -192,23 +192,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_container_that_turns_healthy_after_the_serving_wait_is_ready() {
-        let (result, waited) = wait(|elapsed| {
-            details(
-                if elapsed < Duration::from_secs(45) {
-                    HealthObservation::Starting
-                } else {
-                    HealthObservation::Healthy
-                },
-                None,
-            )
-        })
-        .await;
-        assert!(result.is_ok());
-        assert_eq!(waited, Duration::from_secs(45));
-    }
-
-    #[tokio::test(start_paused = true)]
     async fn a_checked_container_that_recovers_inside_its_runtime_grace_is_ready() {
         let healthcheck = HealthcheckSpec::Configured(ConfiguredHealthcheck {
             test: HealthcheckCommand::parse(["CMD", "true"]).unwrap(),

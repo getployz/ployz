@@ -64,6 +64,7 @@ pub(super) async fn restore_stopped_partway<C: MachineOperations>(
             .or_insert_with(|| PartwayService {
                 service: service.name.clone(),
                 restored: true,
+                left: shared.plan.facts.left_volumes.get(&service.name).cloned(),
                 failed_on: BTreeMap::new(),
             });
         let server = shared.report.machine_name(machine_id);

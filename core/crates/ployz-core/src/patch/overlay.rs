@@ -9,10 +9,10 @@ use ts_rs::TS;
 use super::{Edit, Field, Patch, ServiceChange};
 use crate::authority::deploy::{content_addressed, pins_tag};
 use crate::{
-    ContainerKind, ContainerObservation, DeployIntent, IngressHost, MachineId, Namespace,
-    PlanOptions, PruneScope, RequestedServiceSpec, ResolvedServiceSpec, RuntimeView,
-    ServiceAttempt, ServiceId, ServiceMode, ServiceName, ServiceRemovals, SpecChange,
-    compare_specs, explicit_ingress_hosts,
+    ContainerKind, ContainerObservation, CopyRotation, DeployIntent, DockerVolumeName, IngressHost,
+    MachineId, Namespace, PlanOptions, PruneScope, RequestedServiceSpec, ResolvedServiceSpec,
+    RuntimeView, ServiceAttempt, ServiceId, ServiceMode, ServiceName, ServiceRemovals,
+    ServiceVolumeGraph, ServiceVolumeReference, SpecChange, compare_specs, explicit_ingress_hosts,
 };
 
 /// What the Servers that answered run in one Namespace: each Service's distinct specs.
@@ -30,6 +30,8 @@ pub struct Base {
     complete: bool,
     /// What the ones that didn't answer last ran, when a Server that answered knows.
     last_ran: Option<LastRan>,
+    /// The Services to start again as they last ran, none of which `services` holds.
+    returning: BTreeMap<ServiceId, ResolvedServiceSpec>,
 }
 
 /// What the Servers that didn't answer ran when they last reported, by the rows a Server that
@@ -59,13 +61,29 @@ impl LastRan {
             .filter(|copy| silent.contains(&copy.machine_id))
             .filter(|copy| copy.kind == ContainerKind::ServiceContainer)
         {
-            let spec = &copy.resolved_spec;
-            if copy.namespace == *namespace {
-                last.names.insert(spec.name.clone());
-            }
-            (last.hostnames).extend(explicit_ingress_hosts(&spec.ports).cloned());
+            last.ran(copy.namespace == *namespace, &copy.resolved_spec);
         }
         Some(last)
+    }
+
+    /// `self`, with what the copies kept of a Server's `specs` say it ran.
+    #[must_use]
+    pub fn and_kept<'a>(
+        mut self,
+        namespace: &Namespace,
+        specs: impl IntoIterator<Item = (&'a Namespace, &'a ResolvedServiceSpec)>,
+    ) -> Self {
+        for (of, spec) in specs {
+            self.ran(of == namespace, spec);
+        }
+        self
+    }
+
+    fn ran(&mut self, here: bool, spec: &ResolvedServiceSpec) {
+        if here {
+            self.names.insert(spec.name.clone());
+        }
+        (self.hostnames).extend(explicit_ingress_hosts(&spec.ports).cloned());
     }
 
     fn holds(&self, draft: &RequestedServiceSpec) -> bool {
@@ -93,6 +111,22 @@ struct Running {
     serving: usize,
     /// Whether any copy is up. None is for a Service a person stopped.
     up: bool,
+    /// Whether any copy is stopped, still starting or failing.
+    unwell: bool,
+}
+
+/// The Services a Deploy cut short left with their old copy stopped and its replacement not
+/// in service. No person stopped them, and the next Deploy puts the old copy back.
+fn partway(copies: &[&ContainerObservation]) -> BTreeSet<ServiceId> {
+    let routed: BTreeSet<_> = (copies.iter())
+        .filter(|copy| *copy.rotation() == CopyRotation::In)
+        .map(|copy| copy.container_id)
+        .collect();
+    (copies.iter())
+        .filter(|copy| copy.handed_off.is_some())
+        .filter(|copy| !(copy.replaced_by).is_some_and(|new| routed.contains(&new)))
+        .map(|copy| copy.resolved_spec.service_id)
+        .collect()
 }
 
 impl Installed {
@@ -174,7 +208,22 @@ impl Base {
             beside: BTreeMap::new(),
             complete,
             last_ran: None,
+            returning: BTreeMap::new(),
         }
+    }
+
+    /// `self`, with Services no Server that answered runs, to start again under their own IDs.
+    /// One `self` runs by now, as after an earlier Deploy or once its Server is back, isn't.
+    #[must_use]
+    pub fn returning<'a>(
+        mut self,
+        specs: impl IntoIterator<Item = &'a ResolvedServiceSpec>,
+    ) -> Self {
+        self.returning = (specs.into_iter())
+            .filter(|spec| !self.services.contains_key(&spec.service_id))
+            .map(|spec| (spec.service_id, spec.clone()))
+            .collect();
+        self
     }
 
     /// `self`, with what the Servers that didn't answer last ran.
@@ -214,11 +263,16 @@ impl Base {
         mut self,
         copies: impl IntoIterator<Item = &'a ContainerObservation>,
     ) -> Self {
+        let copies: Vec<_> = copies.into_iter().collect();
+        let partway = partway(&copies);
         for copy in copies {
-            if let Some(installed) = self.services.get_mut(&copy.resolved_spec.service_id) {
+            let service = copy.resolved_spec.service_id;
+            if let Some(installed) = self.services.get_mut(&service) {
                 let running = installed.running.get_or_insert_default();
+                let partway = partway.contains(&service);
                 running.serving += usize::from(copy.serves());
-                running.up |= !copy.runtime.at_rest();
+                running.up |= partway || !copy.runtime.at_rest();
+                running.unwell |= !partway && !copy.runtime.may_serve();
             }
         }
         self
@@ -276,6 +330,40 @@ impl Base {
     ) -> impl Iterator<Item = (ServiceId, &ServiceName, &[ResolvedServiceSpec])> {
         (self.services.iter())
             .map(|(id, installed)| (*id, &installed.name, installed.specs.as_slice()))
+    }
+
+    /// The Services a Deploy may place again as they run. Planning one that is stopped,
+    /// crashing or mid-Deploy would start its copies anew, and one on a bare tag would have
+    /// to change image to be signed.
+    pub fn placeable(&self) -> impl Iterator<Item = (ServiceId, &ServiceName)> {
+        self.placed_as_run(false)
+    }
+
+    /// The Services left out of [`Self::placeable`] only for a copy that isn't well.
+    pub fn unwell(&self) -> impl Iterator<Item = (ServiceId, &ServiceName)> {
+        self.placed_as_run(true)
+    }
+
+    fn placed_as_run(&self, unwell: bool) -> impl Iterator<Item = (ServiceId, &ServiceName)> {
+        (self.services.iter())
+            .filter(move |(_, installed)| {
+                (installed.running).is_some_and(|running| running.unwell == unwell)
+                    && self.as_it_runs(installed).is_some()
+            })
+            .map(|(id, installed)| (*id, &installed.name))
+    }
+
+    fn as_it_runs(&self, installed: &Installed) -> Option<RequestedServiceSpec> {
+        let [spec] = installed.specs.as_slice() else {
+            return None;
+        };
+        let up = (installed.running).is_some_and(|running| running.up);
+        let alone = self.named(&installed.name).len() == 1;
+        let requested = spec.to_requested();
+        (up && alone
+            && content_addressed(&spec.container.image)
+            && compare_specs(spec, &requested) == SpecChange::UpToDate)
+            .then_some(requested)
     }
 
     #[must_use]
@@ -352,6 +440,9 @@ pub enum ConflictKind {
     /// The Service would run more than one copy on `volume`, which takes one writer, so no
     /// Server would start the second.
     OneWriter { volume: String },
+    /// The Service would move onto `volume`, which Service `by` mounts, running or stopped,
+    /// and they don't both share it.
+    InUse { volume: String, by: ServiceName },
     /// Once every edit landed, the Service's config files and mounts don't agree: a mount
     /// names a file it doesn't have, or two files share a name.
     InvalidConfigs { why: String },
@@ -363,7 +454,18 @@ pub enum ConflictKind {
 #[must_use]
 pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
     let mut overlay = Overlay::default();
+    for (id, spec) in &base.returning {
+        let edits = match patch.services().get(id) {
+            Some(ServiceChange::Remove { .. }) => continue,
+            Some(ServiceChange::Edit { edits, .. }) => edits.as_slice(),
+            None => &[],
+        };
+        overlay.bring_back(*id, spec, edits, base);
+    }
     for (id, change) in patch.services() {
+        if base.returning.contains_key(id) && matches!(change, ServiceChange::Edit { .. }) {
+            continue;
+        }
         let Some(installed) = base.services.get(id) else {
             let kind = match (change, base.complete) {
                 (ServiceChange::Remove { .. }, true) => continue,
@@ -404,7 +506,7 @@ pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
         }
         let mut moved = BTreeSet::new();
         let mut invalid = None;
-        let landed = (installed.specs.iter())
+        let landed: Vec<RequestedServiceSpec> = (installed.specs.iter())
             .map(|spec| {
                 let mut spec = spec.to_requested();
                 let result = super::land_edits(edits, &mut spec);
@@ -430,6 +532,14 @@ pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
             }
             continue;
         }
+        if let Some(volume) = switched_beside_another(edits, installed.specs.iter(), &landed) {
+            overlay.conflicts.push(Conflict {
+                service: installed.name.clone(),
+                service_id: Some(*id),
+                kind: ConflictKind::OneWriter { volume },
+            });
+            continue;
+        }
         overlay.settle(Some(*id), installed, landed);
     }
     for draft in patch.new_services() {
@@ -443,6 +553,13 @@ pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
             continue;
         }
         match base.named(&draft.name).as_slice() {
+            [] if (base.returning.values()).any(|spec| spec.name == draft.name) => {
+                overlay.conflicts.push(Conflict {
+                    service: draft.name.clone(),
+                    service_id: None,
+                    kind: ConflictKind::Taken,
+                });
+            }
             [] if base.may_clash(draft) => overlay.conflicts.push(Conflict {
                 service: draft.name.clone(),
                 service_id: None,
@@ -469,6 +586,7 @@ pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
         }
     }
     overlay.refuse_second_writers(base);
+    overlay.refuse_volumes_in_use(patch, base);
     overlay
         .targets
         .sort_by(|left, right| left.spec.name.cmp(&right.spec.name));
@@ -509,6 +627,39 @@ pub fn already_runs(patch: &Patch, base: &Base) -> Patch {
 }
 
 impl Overlay {
+    /// Start Service `id` again as `spec`, with the `edits` staged for it.
+    fn bring_back(
+        &mut self,
+        id: ServiceId,
+        spec: &ResolvedServiceSpec,
+        edits: &[Edit],
+        base: &Base,
+    ) {
+        let mut landing = spec.to_requested();
+        let landed = super::land_edits(edits, &mut landing);
+        let taken = (!base.named(&spec.name).is_empty()).then_some(ConflictKind::Taken);
+        let invalid = (landed.invalid_configs)
+            .map(|super::InvalidConfigs(why)| ConflictKind::InvalidConfigs { why });
+        let refused: Vec<_> = (landed.moved.into_iter())
+            .map(|field| ConflictKind::Moved { field })
+            .chain(invalid)
+            .chain(taken)
+            .map(|kind| Conflict {
+                service: spec.name.clone(),
+                service_id: Some(id),
+                kind,
+            })
+            .collect();
+        if refused.is_empty() {
+            self.targets.push(Target {
+                service_id: Some(id),
+                spec: landing,
+                settled: false,
+            });
+        }
+        self.conflicts.extend(refused);
+    }
+
     /// One target for a Service whose specs, each with the Patch landed, are `landed`, or
     /// a [`ConflictKind::Mixed`] when they still differ.
     fn settle(
@@ -575,6 +726,78 @@ impl Overlay {
         });
     }
 
+    /// Refuse each target the Patch moves onto a Volume another Service mounts, as it runs or
+    /// as the Patch lands it, unless both share its writes. Its Server would refuse the new
+    /// copy only once the old one stopped.
+    fn refuse_volumes_in_use(&mut self, patch: &Patch, base: &Base) {
+        let mounts: Vec<Mounts> = (base.services.values())
+            .flat_map(|installed| &installed.specs)
+            .flat_map(|spec| {
+                mounts(
+                    &spec.name,
+                    spec.volume_graph(),
+                    &spec.container.shared_writes,
+                )
+            })
+            .chain((self.targets.iter()).flat_map(|target| {
+                let spec = &target.spec;
+                mounts(
+                    &spec.name,
+                    spec.volume_graph(),
+                    &spec.container.shared_writes,
+                )
+            }))
+            .collect();
+        let refused: Vec<Conflict> = (self.targets.iter())
+            .filter_map(|target| {
+                let service = &target.spec.name;
+                let onto = patch.volumes_switched_to(&target.service_id?);
+                let used = mounts.iter().find(|used| {
+                    used.by != *service
+                        && onto.contains(&&used.volume)
+                        && !(used.shared
+                            && (mounts.iter()).any(|own| {
+                                own.by == *service && own.volume == used.volume && own.shared
+                            }))
+                })?;
+                Some(Conflict {
+                    service: service.clone(),
+                    service_id: target.service_id,
+                    kind: ConflictKind::InUse {
+                        volume: used.volume.to_string(),
+                        by: used.by.clone(),
+                    },
+                })
+            })
+            .collect();
+        self.targets.retain(|target| {
+            !(refused.iter()).any(|conflict| conflict.service == target.spec.name)
+        });
+        self.conflicts.extend(refused);
+    }
+
+    /// Also target each Service in `placed` as it runs, unless the Patch names it, so the
+    /// planner decides which Servers its copies belong on now. One that isn't well is left
+    /// out unless `even_unwell`, which is only for asking: deploying it restarts its copies.
+    pub fn place(&mut self, base: &Base, placed: &BTreeSet<ServiceId>, even_unwell: bool) {
+        for (id, installed) in &base.services {
+            let named = (self.targets.iter()).any(|target| target.spec.name == installed.name)
+                || self.removals.contains(&base.removal(*id, installed));
+            let well = (installed.running).is_some_and(|running| !running.unwell);
+            if placed.contains(id)
+                && !named
+                && (well || even_unwell)
+                && let Some(spec) = base.as_it_runs(installed)
+            {
+                self.targets.push(Target {
+                    service_id: Some(*id),
+                    spec,
+                    settled: false,
+                });
+            }
+        }
+    }
+
     #[must_use]
     pub fn is_noop(&self) -> bool {
         self.targets.is_empty() && self.removals.is_empty()
@@ -614,6 +837,10 @@ impl Overlay {
         if named.is_empty() && tidied.is_empty() {
             return Ok(None);
         }
+        options.returning = (self.targets.iter())
+            .filter_map(|target| Some((target.spec.name.clone(), target.service_id?)))
+            .filter(|(_, id)| base.returning.contains_key(id))
+            .collect();
         options.tidied = tidied.iter().map(|name| (*name).clone()).collect();
         options.selected = (named.union(&tidied))
             .map(|name| ServiceAttempt {
@@ -682,6 +909,49 @@ fn only_pin<'a>(image: &str, images: impl Iterator<Item = &'a String>) -> Option
         (Some(pin), None) => Some(pin.clone()),
         _ => None,
     }
+}
+
+/// The Volume `edits` move a Service onto though it runs or would run more than one copy: one
+/// still on the old Volume would write data the new one never sees.
+fn switched_beside_another<'a>(
+    edits: &[Edit],
+    installed: impl Iterator<Item = &'a ResolvedServiceSpec>,
+    landed: &[RequestedServiceSpec],
+) -> Option<String> {
+    let one = |mode: &ServiceMode| matches!(mode, ServiceMode::Replicated { replicas } if replicas.get() == 1);
+    let alone = (installed.map(|spec| &spec.mode))
+        .chain(landed.iter().map(|spec| &spec.mode))
+        .all(one);
+    let onto = edits.iter().find_map(|edit| {
+        let Edit::Volume { to, .. } = edit else {
+            return None;
+        };
+        Some(to.name.to_string())
+    })?;
+    (!alone).then_some(onto)
+}
+
+/// A Volume a Service mounts, by the name it declares.
+struct Mounts {
+    by: ServiceName,
+    volume: DockerVolumeName,
+    shared: bool,
+}
+
+fn mounts(
+    by: &ServiceName,
+    graph: &ServiceVolumeGraph,
+    shared: &BTreeSet<ServiceVolumeReference>,
+) -> Vec<Mounts> {
+    (graph.mounted_volumes())
+        .filter_map(|volume| {
+            Some(Mounts {
+                by: by.clone(),
+                volume: volume.source.declared_name()?.clone(),
+                shared: shared.contains(&volume.reference),
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

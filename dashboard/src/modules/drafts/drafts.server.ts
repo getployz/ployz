@@ -3,7 +3,7 @@ import type { Patch, PatchEdit, RequestedServiceSpec } from "@ployz/sdk";
 import { dropShipped, environmentId, patchFromFragment, stagePatch } from "@ployz/sdk/config";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { Effect, Schema } from "effect";
-import { plainOverSecret } from "#/modules/drafts/proposed-changes";
+import { namesAnotherService, plainOverSecret } from "#/modules/drafts/proposed-changes";
 import { pendingImage, type StagedSource, type StagedSources, sourcesIn } from "#/modules/drafts/staged-source";
 import { type DraftAuthor, draftPatch, type ImportSkip } from "#/modules/drafts/tables";
 import { type Caller, throughAgent } from "#/modules/identity/actor";
@@ -23,6 +23,8 @@ export type Staging = {
   readonly revision: number;
   readonly updatedAt: string | null;
   readonly author: DraftAuthor | null;
+  /** Why the last Deploy left what it tried to ship staged, while some of that still is. */
+  readonly problem: string | null;
 };
 
 export type Proposal = {
@@ -76,16 +78,20 @@ export const emptyPatch = (namespace: string): Patch => ({ namespace });
 const notProposed = (message: string) => new Validation({ message: `${message} Nothing was proposed.`, field: "patch", userFacing: true });
 
 /**
- * A whole Patch someone other than the person staging it sends, from a link or the CLI. It may neither add a Service nor
- * change whose Sealed values a Service opens: either, beside another Service's ciphertext, would hand that Service's
+ * A whole Patch someone other than the person staging it sends in a link. It may neither add a Service nor change
+ * whose Sealed values a Service opens: either, beside another Service's ciphertext, would hand that Service's
  * secrets to an image the sender chose.
  */
 export const offered = (patch: Patch) => {
   if ((patch.new ?? []).length > 0) {
     return Effect.fail(notProposed("A proposal can't add a Service. Add it with ployz service add."));
   }
-  return Object.values(patch.services ?? {}).some((change) => "edit" in change && change.edit.edits.some((edit) => "sealed_identity" in edit))
-    ? Effect.fail(notProposed("A proposal can't change whose secrets a Service opens. Set that with ployz."))
+  const edits = Object.values(patch.services ?? {}).flatMap((change) => "edit" in change ? change.edit.edits : []);
+  if (edits.some((edit) => "volume" in edit)) {
+    return Effect.fail(notProposed("A proposal can't move a Service onto another volume. A person has to do that themselves."));
+  }
+  return edits.some((edit) => "sealed_identity" in edit)
+    ? Effect.fail(notProposed("A proposal can't change whose secrets a Service opens. Ask a person to set the secret under the Service's Variables in the dashboard."))
     : Effect.succeed(patch);
 };
 
@@ -94,9 +100,9 @@ const isPlain = Schema.is(Schema.String);
 /** Why `spec` could open something the Environment already keeps, or null when all it runs is its own image. */
 const reaches = (spec: RequestedServiceSpec) => {
   const values = [...Object.values(spec.container.environment), ...Object.values(spec.pre_deploy?.environment ?? {})];
-  if (!values.every(isPlain)) return `${spec.name} can't start with a secret from a proposal. Leave it out, and ask a person to set it with ployz set --secret.`;
+  if (!values.every(isPlain)) return `${spec.name} can't start with a secret from a proposal. Leave it out and ask a person to set it with ployz set --secret, or ask them to add ${spec.name} themselves.`;
   if (spec.container.sealed_identity !== undefined) return `${spec.name} can't open another Service's secrets. Ask a person to set the ones it needs with ployz set --secret.`;
-  if (spec.volumes.length > 0 || spec.mounts.length > 0) return `${spec.name} can't mount a volume from a proposal. Ask a person to add it with ployz service add --volume.`;
+  if (spec.volumes.length > 0 || spec.mounts.length > 0) return `${spec.name} can't mount a volume from a proposal. A person has to add it, in their own terminal or from a template in the dashboard.`;
   return null;
 };
 
@@ -116,6 +122,43 @@ export const offeredByAgent = (patch: Patch) => Effect.gen(function* () {
   return patch;
 });
 
+/** The settings of a new Service that touch only its own containers. One missing here is refused, so a later one is too. */
+const OWN_SETTINGS = {
+  service: new Set(["name", "mode"]),
+  container: new Set(["image", "command", "entrypoint", "environment", "pull_policy", "restart", "healthcheck", "stop_timeout_secs", "stop_signal"]),
+  resources: new Set(["cpu_nanos", "memory_bytes"]),
+};
+
+/** Whether `value` leaves its setting at the default, as the parser spells one out. */
+const isDefault = <Value>(value: Value): boolean =>
+  value === null || value === undefined || value === false
+  || (Array.isArray(value) ? value.length === 0 : value instanceof Object && Object.values(value).every(isDefault));
+
+const settingsBeyond = <Value>(own: ReadonlySet<string>, settings: ReadonlyArray<[string, Value]>) =>
+  settings.flatMap(([name, value]) => own.has(name) || isDefault(value) ? [] : [name]);
+
+/** Why the CLI may not propose `spec`, or null: it sends a whole spec, where Cloud builds an agent's from a few changes. */
+const beyondItself = ({ container: { resources, ...container }, ...service }: RequestedServiceSpec) => {
+  const { name } = service;
+  const beyond = [
+    ...settingsBeyond(OWN_SETTINGS.service, Object.entries(service)),
+    ...settingsBeyond(OWN_SETTINGS.container, Object.entries(container)),
+    ...settingsBeyond(OWN_SETTINGS.resources, Object.entries(resources ?? {})).map((limit) => `resources.${limit}`),
+  ];
+  if (beyond.length > 0) return `A proposal can't add ${name} with ${beyond.join(", ")}. Leave that out, or ask a person to add ${name} themselves.`;
+  const key = Object.entries(container.environment).find(([, value]) => isPlain(value) && namesAnotherService(value))?.[0];
+  return key === undefined ? null : `${name}'s ${key} names another Service's value, which a proposal can't open. Leave it out, and ask a person to set it.`;
+};
+
+/** A whole Patch from the CLI. It may add a Service that reaches nothing already here and sets only {@link OWN_SETTINGS}. */
+export const offeredByCli = (patch: Patch) => Effect.gen(function* () {
+  const { new: added = [], ...edits } = patch;
+  yield* offered(edits);
+  const problem = added.map((spec) => reaches(spec) ?? beyondItself(spec)).find((why) => why !== null);
+  if (problem !== undefined) return yield* notProposed(problem);
+  return patch;
+});
+
 /** The first new Service in `patch` that `staged` also adds: staging one would replace the other's draft. */
 export const alreadyAdded = (patch: Patch, staged: Patch) =>
   (patch.new ?? []).find((spec) => (staged.new ?? []).some((draft) => draft.name === spec.name))?.name ?? null;
@@ -129,10 +172,19 @@ export const authorOf = (caller: Caller): DraftAuthor =>
     ? { kind: "agent", userId: caller.userId, client: caller.credential.kind === "oauth" ? caller.credential.client : caller.agent?.name ?? null }
     : { kind: "person", userId: caller.userId };
 
+const NOTHING: Patch = { namespace: "nothing" };
+
+/** Whether `patch` still stages an edit or a removal `sent` tried to ship, or a new Service by a name it did. */
+const stillStages = (patch: Patch, sent: Patch) =>
+  alreadyAdded(sent, patch) !== null || JSON.stringify(dropShipped(patch, sent, sent)) !== JSON.stringify(dropShipped(patch, NOTHING, NOTHING));
+
+const problemOf = ({ patch, unshipped }: typeof draftPatch.$inferSelect) =>
+  unshipped !== null && stillStages(patch, unshipped.patch) ? unshipped.why : null;
+
 const stagingOf = (namespace: string, row: typeof draftPatch.$inferSelect | undefined): Staging =>
   row === undefined
-    ? { namespace, patch: emptyPatch(namespace), sources: {}, revision: 0, updatedAt: null, author: null }
-    : { namespace, patch: row.patch, sources: sourcesIn(row.patch, row.sources), revision: row.revision, updatedAt: row.updatedAt.toISOString(), author: row.author };
+    ? { namespace, patch: emptyPatch(namespace), sources: {}, revision: 0, updatedAt: null, author: null, problem: null }
+    : { namespace, patch: row.patch, sources: sourcesIn(row.patch, row.sources), revision: row.revision, updatedAt: row.updatedAt.toISOString(), author: row.author, problem: problemOf(row) };
 
 const ofOrganization = (organizationId: string, namespace: string) =>
   and(eq(draftPatch.organizationId, organizationId), eq(draftPatch.namespace, namespace));
@@ -142,6 +194,13 @@ export const readStaging = Effect.fn("Drafts.readStaging")(function* (organizati
   const [row] = yield* drizzle.select().from(draftPatch)
     .where(and(ofOrganization(organizationId, namespace), eq(draftPatch.kind, "staging"))).limit(1);
   return stagingOf(namespace, row);
+});
+
+/** Drop the reason `row` holds once none of its changes are staged, so staging one again starts clean. One noted since stays. */
+const forgetReasonIn = Effect.fn("Drafts.forgetReason")(function* ({ id, revision, unshipped }: typeof draftPatch.$inferSelect) {
+  const { drizzle } = yield* Database;
+  yield* drizzle.update(draftPatch).set({ unshipped: null })
+    .where(and(eq(draftPatch.id, id), eq(draftPatch.revision, revision), sql`${draftPatch.unshipped} = ${JSON.stringify(unshipped)}::jsonb`));
 });
 
 /**
@@ -162,7 +221,10 @@ export const saveStaging = Effect.fn("Drafts.saveStaging")(function* (
       .set({ patch, author, sources, revision: sql`${draftPatch.revision} + 1`, updatedAt: sql`now()` })
       .where(and(ofOrganization(organizationId, namespace), eq(draftPatch.kind, "staging"), eq(draftPatch.revision, revision)))
       .returning();
-  if (row !== undefined) return { saved: true, staging: stagingOf(namespace, row) } satisfies Saved;
+  if (row !== undefined) {
+    if (row.unshipped !== null && problemOf(row) === null) yield* forgetReasonIn(row);
+    return { saved: true, staging: stagingOf(namespace, row) } satisfies Saved;
+  }
   return { saved: false, current: yield* readStaging(organizationId, namespace) } satisfies Saved;
 });
 
@@ -206,6 +268,27 @@ export const dropShippedStaging = Effect.fn("Drafts.dropShipped")(function* (org
     const saved = yield* saveStaging(organizationId, namespace, left, current.revision, current.author ?? { kind: "import" });
     if (saved.saved) return;
   }
+});
+
+/** Keep why a Deploy left `shipped` staged. One whose changes left staging while it ran keeps nothing. */
+export const noteUnshipped = Effect.fn("Drafts.noteUnshipped")(function* (organizationId: string, namespace: string, shipped: string, why: string) {
+  const { drizzle } = yield* Database;
+  const sent = yield* Effect.option(parsePatch(shipped, namespace));
+  if (sent._tag === "None") return;
+  for (let attempt = 1; attempt <= EDIT_ATTEMPTS; attempt += 1) {
+    const { patch, revision } = yield* readStaging(organizationId, namespace);
+    if (!stillStages(patch, sent.value)) return;
+    const noted = yield* drizzle.update(draftPatch).set({ unshipped: { patch: sent.value, why } })
+      .where(and(ofOrganization(organizationId, namespace), eq(draftPatch.kind, "staging"), eq(draftPatch.revision, revision)))
+      .returning({ id: draftPatch.id });
+    if (noted.length > 0) return;
+  }
+});
+
+/** Forget why the last Deploy left its changes staged, as they are tried again. */
+export const forgetUnshipped = Effect.fn("Drafts.forgetUnshipped")(function* (organizationId: string, namespace: string) {
+  const { drizzle } = yield* Database;
+  yield* drizzle.update(draftPatch).set({ unshipped: null }).where(and(ofOrganization(organizationId, namespace), eq(draftPatch.kind, "staging")));
 });
 
 /** Stage a new Service `name` that builds from `source`. */

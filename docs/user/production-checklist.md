@@ -38,8 +38,8 @@ list. Each item links to the page that does it.
 
 ## What Ployz doesn't do yet
 
-- **No automatic failover.** If a server dies, the services that ran only there stop, and a
-  database on it is down until the server is back. See
+- **No automatic failover.** If a server dies, what ran only there stops until you deploy
+  it elsewhere, and its databases stop until the server is back. See
   [When a server goes down](services/scaling.md#when-a-server-goes-down).
 - **No automatic rollbacks.** A failed deploy doesn't undo itself. Your servers keep the last 10
   versions of each service: roll one back with **Roll back to this** in the environment's

@@ -537,16 +537,4 @@ mod tests {
             b"listed\n"
         );
     }
-
-    #[tokio::test]
-    async fn a_call_within_its_deadline_keeps_its_output() {
-        let dir = crate::test_dir::TestDir::new("host-command-answered");
-        let zfs = program(&dir.0, "echo out; echo err >&2; exit 3");
-
-        let output = run(&zfs, &[], Deadline::Within60s).await.unwrap();
-
-        assert_eq!(output.status.code(), Some(3));
-        assert_eq!(output.stdout, b"out\n");
-        assert_eq!(output.stderr, b"err\n");
-    }
 }

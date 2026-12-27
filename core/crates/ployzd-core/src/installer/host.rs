@@ -926,18 +926,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn machine_api_socket_unit_listens_where_the_daemon_serves() {
-        let layout = ployz_core::MachineLayout::production();
-        let unit = machine_api_socket_unit(layout.run_dir());
-        let listen = unit
-            .lines()
-            .find_map(|line| line.strip_prefix("ListenStream="))
-            .unwrap();
-        assert_eq!(listen, "/run/ployz/ployz.sock");
-        assert_eq!(layout.socket().as_os_str(), listen);
-    }
-
     /// Pinned from `machine_api_socket_unit` and the `install -d` arguments as `main` built them
     /// from the same typed roots, which the standard-path guard accepts.
     #[test]

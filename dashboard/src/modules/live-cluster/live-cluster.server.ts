@@ -10,7 +10,8 @@ import { trustedPasskeys } from "#/modules/passkeys/passkeys.server";
 import { landsIn } from "#/modules/policy/decide";
 import { loadOrganizationConnections, SERVER_REACH_TIMEOUT_MS } from "#/modules/runtime/connections.server";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
-import { Ployz, pinImageDigests } from "#/modules/runtime/ployz.server";
+import { ServerLacks } from "#/modules/runtime/daemon-compat";
+import { Ployz, pinImageDigests, refusalWords, rpcErrorCode, sdkFailureMessage } from "#/modules/runtime/ployz.server";
 import { publicRegistries, registryHost } from "./registry-host.server";
 import { readOrganizationSealingKey } from "#/modules/sealing/sealing-key.server";
 import { Database } from "#/server/database.server";
@@ -20,7 +21,7 @@ type Org = { readonly organizationSlug: string };
 
 /**
  * What this browser needs to ask the Servers to trust its key for one visit: the Cluster, each Member a Key step names,
- * and each Server's Management Identity to dial. None of it is what the browser later signs: it reads every spec from
+ * and each Server's Management Identity to dial, those that just answered Cloud first. None of it is what the browser later signs: it reads every spec from
  * the Servers itself.
  */
 export const browserTerms = Effect.fn("LiveCluster.terms")(function* (actor: Actor, input: Org) {
@@ -32,9 +33,11 @@ export const browserTerms = Effect.fn("LiveCluster.terms")(function* (actor: Act
   const servers = rows.flatMap((row) => row.identity === null ? [] : [{ id: row.id, name: row.name ?? row.id, identity: row.identity }]);
   if (servers.length === 0) return { kind: "no_servers" } as const;
   const cluster = (yield* readOrganizationSealingKey(organization.id))?.publicKey ?? null;
-  const members = ((yield* trustedPasskeys(organization.id)) ?? []).flatMap(({ member }) => member ?? []);
+  const members = ((yield* trustedPasskeys(organization.id, { skipOffline: true })) ?? []).flatMap(({ member }) => member ?? []);
   if (cluster === null || members.length === 0) return { kind: "unreachable" } as const;
-  return { kind: "ready", cluster, members, servers } as const;
+  const answered = new Set<string>(members.map((member) => member.id));
+  const named = [...servers.filter((server) => answered.has(server.id)), ...servers.filter((server) => !answered.has(server.id))];
+  return { kind: "ready", cluster, members, servers: named } as const;
 });
 
 /** A Key step that trusts a browser's key and nothing else: Cloud relays only that through here. */
@@ -95,19 +98,38 @@ export const dropRanStaging = Effect.fn("LiveCluster.dropRan")(function* (actor:
   return yield* readStaging(organization.id, namespace);
 }, Effect.scoped);
 
+/** The digest `tag` names, read by a Server with the login the Servers keep. */
+export const pinPrivate = Effect.fn("LiveCluster.pinPrivate")(function* (organizationId: string, tag: string) {
+  const refuse = (message: string) => new Conflict({ message, userFacing: true });
+  const opened = yield* (yield* OrganizationRuntime).open(organizationId);
+  if (opened.status !== "connected") return yield* refuse(`Your servers didn't answer, and ${tag} needs a login.`);
+  const read = yield* opened.connected.resolveImage(tag).pipe(
+    Effect.catch((error) => Effect.gen(function* () {
+      if (!(error instanceof ServerLacks)) return yield* refuse(refusalWords(error));
+      const listed = yield* Effect.option(opened.connected.listMachines());
+      return yield* refuse(sdkFailureMessage(error, Option.isSome(listed) ? listed.value.machines.map(({ machine }) => machine) : []));
+    })),
+  );
+  if (read === "no_login") return yield* refuse(`${tag} needs a login. Add one in Organization settings.`);
+  if (read === "unread") return yield* refuse(`${registryHost(tag)} gave no image for ${tag} with the saved login. Check the tag, or save the login again.`);
+  return [{ tag, image: `${tag}@${read.digest}` }];
+}, Effect.scoped);
+
 /**
  * The digest each tag runs as now, read from its registry. Cloud picks it, so the browser checks each is its tag by
  * digest and the person reads the whole reference before signing.
  */
 export const pinTags = Effect.fn("LiveCluster.pin")(function* (actor: Actor, input: Org & { readonly tags: ReadonlyArray<string> }) {
-  yield* requireAccess(actor, input.organizationSlug, "changes:deploy");
+  const { organization } = yield* requireAccess(actor, input.organizationSlug, "changes:deploy");
   yield* publicRegistries(input.tags);
-  const hosts = [...new Set(input.tags.map(registryHost))].join(", ");
   // The registry's own words stay in Cloud's log: they can carry what a private host answered.
-  return yield* pinImageDigests(input.tags).pipe(
-    Effect.tapError((error) => Effect.logWarning("Pinning image digests failed.", error.cause)),
-    Effect.mapError(() => new Conflict({ message: `Couldn't read an image's digest from ${hosts}.`, userFacing: true })),
-  );
+  const pins = yield* Effect.forEach(input.tags, (tag) => pinImageDigests([tag]).pipe(
+    Effect.catch((error) => rpcErrorCode(error) === "unauthenticated" ? pinPrivate(organization.id, tag)
+      : Effect.logWarning("Pinning image digests failed.", error.cause).pipe(
+        Effect.andThen(Effect.fail(new Conflict({ message: `Couldn't read ${tag}'s digest from ${registryHost(tag)}.`, userFacing: true }))),
+      )),
+  ), { concurrency: "unbounded" });
+  return pins.flat();
 });
 
 const SignedPlan = Schema.Struct({ specs: Schema.Array(Schema.Unknown), versions: Schema.Array(Schema.Unknown) });

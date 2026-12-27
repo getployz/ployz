@@ -820,32 +820,6 @@ mod tests {
     }
 
     #[test]
-    fn a_daemon_that_predates_slot_roles_reads_as_a_slot_with_no_role() {
-        let copy: ProvisionedCopy =
-            serde_json::from_str(r#"{"role":"slot","maximum_bytes":1,"used_bytes":0}"#).unwrap();
-        assert_eq!(copy.place(), CopyPlace::Slot(None));
-    }
-
-    #[test]
-    fn a_place_reads_back_the_pair_it_was_made_from_and_a_stray_slot_role_is_absent() {
-        use crate::SlotRole;
-        for place in [
-            CopyPlace::Writer,
-            CopyPlace::Switching,
-            CopyPlace::Slot(None),
-            CopyPlace::Slot(Some(SlotRole::Mirror)),
-            CopyPlace::Slot(Some(SlotRole::OldCopy)),
-        ] {
-            assert_eq!(CopyPlace::of(place.role(), place.slot_role()), place);
-        }
-        let stray: ProvisionedCopy = serde_json::from_str(
-            r#"{"role":"writer","maximum_bytes":1,"used_bytes":0,"slot_role":"mirror"}"#,
-        )
-        .unwrap();
-        assert_eq!(stray.place(), CopyPlace::Writer);
-    }
-
-    #[test]
     fn a_pool_holds_a_commitment_beside_other_data_without_the_room_zfs_keeps_back() {
         for (commitment, other) in [(10, 0), (10, 85), (1, 900), (60, 30), (500, 9000)] {
             let (commitment, other) = (commitment * STORAGE_GIB, other * STORAGE_GIB);

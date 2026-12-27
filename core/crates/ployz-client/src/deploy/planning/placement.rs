@@ -1965,8 +1965,27 @@ fn governed_count(
         .len()
 }
 
-/// A host port the current Container holds forces stop-first over any order but
-/// `rolling`; a stateful Volume picks stop-first only when no order is given.
+/// Whether `requested` mounts other data than `current` where it mounts a managed Volume. A
+/// Volume adopted where it is keeps its data.
+fn changes_data(current: &ServiceContainer, requested: &RequestedServiceSpec) -> bool {
+    let running = current.as_observation().resolved_spec.volume_graph();
+    let wanted = requested.volume_graph();
+    (wanted.mounts().iter()).any(|mount| {
+        let new = &wanted.volume_for(mount).source;
+        (running.mounts().iter())
+            .filter(|old| old.target == mount.target)
+            .map(|old| &running.volume_for(old).source)
+            .filter(|old| old.managed_docker_volume_name().is_some())
+            .any(|old| {
+                new.docker_volume_name() != old.docker_volume_name()
+                    || (old.birth().is_some() && old.birth() != new.birth())
+            })
+    })
+}
+
+/// A host port the current Container holds, or other data for it to mount, forces stop-first
+/// over any order but `rolling`; a stateful Volume picks stop-first only when no order is
+/// given.
 fn determine_update_order(
     current: Option<&ServiceContainer>,
     requested: &RequestedServiceSpec,
@@ -1984,9 +2003,10 @@ fn determine_update_order(
                     .any(|new| host_ports_conflict(old, new))
             })
     });
+    let changes_data = current.is_some_and(|current| changes_data(current, requested));
     match requested.update.order {
         Some(order) if order.stops_first() => order,
-        _ if holds_host_port => UpdateOrder::StopFirst,
+        _ if holds_host_port || changes_data => UpdateOrder::StopFirst,
         Some(order) => order,
         None if requested.volume_graph().mounted_volumes().any(|volume| {
             matches!(

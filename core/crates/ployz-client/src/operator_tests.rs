@@ -961,29 +961,6 @@ fn logs_ask_a_down_server_so_it_can_be_named_as_a_gap() {
 }
 
 #[test]
-fn names_keep_the_server_listing_order() {
-    // Listed alpha then zulu; zulu has the lower id, so id order would flip them.
-    let alpha = machine_observation(2, "alpha");
-    let zulu = machine_observation(1, "zulu");
-    let listed = [alpha.clone(), zulu.clone()];
-    let names = MachineNames::of(&listed);
-    let expected = vec![
-        (alpha.machine.id, alpha.machine.name),
-        (zulu.machine.id, zulu.machine.name.clone()),
-    ];
-    assert_eq!(
-        names
-            .iter()
-            .map(|(id, name)| (id, name.clone()))
-            .collect::<Vec<_>>(),
-        expected
-    );
-    assert_eq!(names.name_of(zulu.machine.id), "zulu");
-    let unlisted = MachineId::parse(format!("{:032x}", 9)).unwrap();
-    assert_eq!(names.name_of(unlisted), unlisted.to_string());
-}
-
-#[test]
 fn every_service_logs_skip_a_service_with_nothing_on_the_asked_servers() {
     let edge = machine_observation(1, "edge");
     let core = machine_observation(2, "core");

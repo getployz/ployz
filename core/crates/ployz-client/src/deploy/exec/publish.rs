@@ -351,7 +351,7 @@ pub(super) async fn publish_group<C: MachineOperations>(
     // until that Server lists the new copies, the rest there need not.
     let checked = join_all(checks.into_iter().map(|(machine_id, copies)| {
         let mut listed = false;
-        let (ids, gapped) = (&ids, &gapped);
+        let (ids, gapped, running_old) = (&ids, &gapped, &running_old);
         async move {
             let mut checked = Checked::default();
             for copy in copies {
@@ -429,6 +429,19 @@ pub(super) async fn publish_group<C: MachineOperations>(
                     listed = true;
                 }
                 if let Some(routing) = routing {
+                    let may_serve_gaps = running_old.contains(&copy.container_id);
+                    if !may_serve_gaps {
+                        let within = Instant::now() + cleanup::ROUTE_WITHIN;
+                        let out =
+                            cleanup::send_out_retrying_last_in(client, &copy, cancellation, within);
+                        if matches!(out.await, Ok(Ok(_))) {
+                            checked.gone.push(cleanup::Copy {
+                                rotation: CopyRotation::Out,
+                                ..copy
+                            });
+                            continue;
+                        }
+                    }
                     // The copy stays, so its Service's stopping_old never ends.
                     drop(progress.step(StepName::StoppingOld, Some(&service.name)));
                     leave_for_gaps(client, progress, shared, &copy, routing, cancellation).await;

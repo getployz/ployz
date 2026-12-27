@@ -27,6 +27,7 @@ CONTRACT_SCRIPTS = {
     "quorum-lint.py", "verify-drift.py", "test-verify-drift.py", "bytes-lint.py", "test-bytes-lint.py",
     "comment-lint.py", "test-comment-lint.py", "comment-baseline.json",
     "action-pins.py", "test-action-pins.py",
+    "checks.py",
 }
 
 

@@ -3,7 +3,7 @@ import type { Machine } from "@ployz/sdk/browser";
 import { environmentId } from "@ployz/sdk/config";
 import { containerFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import { describe, expect, it } from "vitest";
-import { firstCopiesOf, pinSpecs, prepare } from "./deploy-plan";
+import { checkedOf, firstCopiesOf, needsLook, pinSpecs, prepare, ranOf, type Review } from "./deploy-plan";
 import { Fleet, readNamespace } from "./live-cluster";
 
 const DIGEST = `sha256:${"a".repeat(64)}`;
@@ -105,5 +105,63 @@ describe("prepare", () => {
     expect(prepare(drafting("web"), await reads(known), []).kind).toBe("ready");
     expect(prepare(drafting("api"), await reads(known), [])).toMatchObject({ kind: "conflicts", conflicts: [{ kind: { conflict: "unread" } }] });
     expect(prepare(drafting("web"), await reads(known.slice(0, 1)), []).kind).toBe("conflicts");
+  });
+});
+
+describe("ranOf", () => {
+  const WEB = "a".repeat(32) as ServiceId;
+  const GONE = "b".repeat(32) as ServiceId;
+  const reads = (image: string, silent = false) => {
+    const containers = [{
+      ...containerFixture("1".repeat(32), "a".repeat(64)), namespace: "shop--prod", rotation: "in",
+      runtime: { state: "running", health: "not_configured" }, resolved_spec: { ...spec(image), service_id: WEB },
+    }];
+    const machine = { call: async (command: string) => command === "list_containers" ? { containers } : {} } as Machine;
+    const off = { id: "two", name: "two", region: null, machine: null, problem: "It didn't answer." };
+    return readNamespace(new Fleet([{ id: "one", name: "one", region: null, machine, problem: null }, ...(silent ? [off] : [])], null), "shop--prod");
+  };
+  const toImage = (to: string): Patch => ({ namespace: "shop--prod", services: { [WEB]: { edit: { name: "web", edits: [{ image: { from: "web:1", to } }] } } } });
+  const started: Patch = { namespace: "shop--prod", new: [spec("web:2")] };
+  const removed: Patch = { namespace: "shop--prod", services: { [GONE]: { remove: { name: "old" } } } };
+
+  it.each([["an edit", toImage("web:2")], ["a new Service alone", started], ["a removal alone", removed]])(
+    "answers %s every Server runs, and nothing while a Server is silent", async (_, staged) => {
+      expect(ranOf(staged, await reads("web:2"))).toMatchObject(staged);
+      expect(ranOf(staged, await reads("web:2", true))).toBeNull();
+    });
+
+  it("answers again for a later read, and for what is staged after it on the same read", async () => {
+    const staged = toImage("web:2");
+    expect(ranOf(staged, await reads("web:1"))).toBeNull();
+    const live = await reads("web:2");
+    expect(ranOf(staged, live)).toEqual(staged);
+    expect(ranOf(toImage("web:3"), live)).toBeNull();
+    expect(ranOf(staged, live)).toEqual(staged);
+  });
+});
+
+describe("needsLook", () => {
+  const WEB = "a".repeat(32) as ServiceId;
+  const signs: Patch = { namespace: "shop--prod", services: { [WEB]: { edit: { name: "web", edits: [{ command: { from: [], to: ["serve"] } }] } } } };
+  const ready = { kind: "ready", lines: [], files: [], specs: [spec("nginx:1.29")], removals: [], tags: [] } as const;
+  const plain: Review = { signs, staged: signs, prepared: ready, warnings: [], silent: [], running: new Set(["web"]) };
+  const pinned = pinSpecs([], []);
+  const off = (...held: string[]) => [{ name: "two", held: new Set(held) }];
+
+  it("asks for the passkey at once only when nothing is wrong", () => {
+    expect(needsLook(plain, checkedOf(plain, pinned, []))).toBe(false);
+    expect(needsLook(plain, checkedOf(plain, pinned, off("b".repeat(32))))).toBe(false);
+  });
+
+  it.each<[string, Partial<Review>, Parameters<typeof checkedOf>[1], Parameters<typeof checkedOf>[2]]>([
+    ["a conflict", { prepared: { kind: "conflicts", conflicts: [] } }, pinned, []],
+    ["nothing left to deploy", { prepared: { kind: "nothing" } }, pinned, []],
+    ["another Service's secret", { warnings: [[{ kind: "said", text: "web will be able to read db's TOKEN." }]] }, pinned, []],
+    ["a tag that can't be read", {}, { ok: false, why: "Couldn't read it." }, []],
+    ["a silent Server that runs it", {}, pinned, off(WEB)],
+    ["a removal alone, which no passkey confirms", { prepared: { ...ready, specs: [], removals: ["web"] } }, pinned, []],
+  ])("shows Details first for %s", (_name, change, pins, known) => {
+    const review = { ...plain, ...change };
+    expect(needsLook(review, checkedOf(review, pins, known))).toBe(true);
   });
 });

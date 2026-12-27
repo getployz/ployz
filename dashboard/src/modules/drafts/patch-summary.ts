@@ -5,7 +5,7 @@ import { projectJsonValue } from "#/lib/json";
 import { configText } from "#/modules/live-cluster/settings-values";
 import { sourceLine, sourceOf, type StagedSource, type StagedSources } from "./staged-source";
 
-const FIELD_NAMES = {
+export const FIELD_NAMES = {
   image: "image",
   command: "start command",
   entrypoint: "entrypoint",
@@ -46,7 +46,7 @@ const escaped = (character: string) => Array.from({ length: character.length }, 
 const quoted = (text: string) => JSON.stringify(text).replace(UNSEEN, escaped);
 
 /** `text` as it is, or quoted when a person could take it for another value, a word of ours or a line of its own. */
-const plain = (text: string) =>
+export const plain = (text: string) =>
   text === "" || text.trimEnd() !== text || text.startsWith('"') || text.search(UNSEEN) !== -1 || OURS.test(text) ? quoted(text) : text;
 const shownText = (text: string) => verbatim(text.startsWith(" ") ? quoted(text) : plain(text));
 
@@ -96,6 +96,10 @@ const shownJson = (value: JsonValue, whole: boolean): Shown => {
       : shownJson(part, whole)),
   ]), "}");
 };
+
+/** Whether `value` holds a Sealed part. */
+export const holdsSecret = (value: EnvValue | null) =>
+  value !== null && !isText(value) && ("sealed" in value || value.template.some((part) => !isText(part)));
 
 const textOf = (shown: Shown) => shown.map((piece) => piece.kind === "text" || piece.kind === "said" ? piece.text : "").join("");
 

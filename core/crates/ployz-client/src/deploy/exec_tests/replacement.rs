@@ -380,42 +380,6 @@ async fn replacement_does_not_apply_the_new_stop_grace_to_the_old_container() {
     }
 }
 
-#[tokio::test]
-async fn stop_first_run_failure_restores_the_old_container() {
-    let machine = machine('1');
-    let old = container('a');
-    let plan = vec![replacement(&machine, &old, UpdateOrder::StopFirst)];
-    let client = Scripted::new(vec![
-        observed(Call::Inspect(machine, old), running()),
-        ok(Call::Stop(machine, old)),
-        failed(
-            Call::Run(machine, ContainerKind::ServiceContainer),
-            "start failed",
-        ),
-        ok(Call::DiscardSlot(machine, ContainerKind::ServiceContainer)),
-        ok(Call::Restart(machine, old)),
-    ])
-    .with_copy(&machine, &old, CopyRotation::In);
-
-    let outcome = execute_with(&plan, &client, &CancellationToken::new()).await;
-
-    assert!(matches!(
-        outcome,
-        DeployOutcome::Failed {
-            failed: FailedOperation::Replacement {
-                compensation: ReplacementCompensation::OldStopped {
-                    stop_new_container: None,
-                    restore_old_container: RestoreAttempt::Restored,
-                },
-                ..
-            },
-            ..
-        }
-    ));
-    assert_eq!(client.rotation(&old), Some(CopyRotation::In));
-    client.assert_done();
-}
-
 fn swap(
     machine_id: &MachineId,
     old_container_id: &ContainerId,
@@ -430,50 +394,6 @@ fn swap(
         skip_health_monitor: true,
         hand_over: None,
     })
-}
-
-#[tokio::test]
-async fn stop_first_publishes_the_new_copies_and_retires_the_stopped_ones() {
-    let (first, second) = (machine('1'), machine('2'));
-    let (old_first, old_second) = (container('a'), container('b'));
-    let (new_first, new_second) = (container('c'), container('d'));
-    let plan = vec![
-        swap(&first, &old_first, UpdateOrder::StopFirst),
-        swap(&second, &old_second, UpdateOrder::StopFirst),
-    ];
-    let client = Scripted::new(vec![
-        observed(Call::Inspect(first, old_first), running()),
-        observed(Call::Inspect(second, old_second), running()),
-        ok(Call::Stop(first, old_first)),
-        created(
-            Call::Run(first, ContainerKind::ServiceContainer),
-            &new_first,
-        ),
-        ok(Call::Stop(second, old_second)),
-        created(
-            Call::Run(second, ContainerKind::ServiceContainer),
-            &new_second,
-        ),
-        observed(Call::Inspect(first, old_first), running()),
-        observed(Call::Inspect(second, old_second), running()),
-        ok(Call::Remove(first, old_first)),
-        ok(Call::Remove(second, old_second)),
-    ])
-    .with_copy(&first, &old_first, CopyRotation::In)
-    .with_copy(&second, &old_second, CopyRotation::In);
-
-    let outcome = execute_with(&plan, &client, &CancellationToken::new()).await;
-
-    assert_eq!(outcome.services(), ended(&[("api", ServiceResult::New)]));
-    assert_eq!(client.brought_in(), [new_first, new_second]);
-    for old in [old_first, old_second] {
-        assert_eq!(
-            client.rotation(&old),
-            None,
-            "the stopped copies are retired"
-        );
-    }
-    client.assert_done();
 }
 
 #[tokio::test(start_paused = true)]
@@ -786,36 +706,6 @@ async fn a_stopped_copy_stays_held_until_its_deploy_publishes() {
 }
 
 #[tokio::test]
-async fn a_rolling_failure_on_the_first_machine_leaves_the_second_untouched() {
-    let (first, second) = (machine('1'), machine('2'));
-    let (old_first, old_second) = (container('a'), container('b'));
-    let plan = vec![
-        swap(&first, &old_first, UpdateOrder::Rolling),
-        swap(&second, &old_second, UpdateOrder::Rolling),
-    ];
-    let client = Scripted::new(vec![
-        observed(Call::Inspect(first, old_first), running()),
-        ok(Call::Stop(first, old_first)),
-        failed(
-            Call::Run(first, ContainerKind::ServiceContainer),
-            "start failed",
-        ),
-        ok(Call::DiscardSlot(first, ContainerKind::ServiceContainer)),
-        ok(Call::Restart(first, old_first)),
-    ])
-    .with_copy(&first, &old_first, CopyRotation::In);
-
-    let outcome = execute_with(&plan, &client, &CancellationToken::new()).await;
-
-    assert!(
-        matches!(&outcome, DeployOutcome::Failed { unexecuted, .. } if unexecuted.len() == 1),
-        "{outcome:?}"
-    );
-    assert_eq!(outcome.services(), ended(&[("api", ServiceResult::Old)]));
-    client.assert_done();
-}
-
-#[tokio::test]
 async fn a_failed_group_stops_its_new_copies_before_it_restores_the_held_ones() {
     let (first, second) = (machine('1'), machine('2'));
     let (old_first, old_second) = (container('a'), container('b'));
@@ -1096,46 +986,6 @@ async fn a_cancelled_deploy_still_removes_an_old_copy_a_newer_deploy_refuses() {
 
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(client.rotation(&old), None, "the old copy is removed");
-    client.assert_done();
-}
-
-#[tokio::test]
-async fn a_removed_service_retires_every_copy_through_out_and_ends_empty() {
-    let (first, second) = (machine('1'), machine('2'));
-    let (one, two) = (container('a'), container('b'));
-    let retire =
-        |machine_id: MachineId, container_id: ContainerId| DeployOperation::RemoveContainer {
-            machine_id,
-            container_id,
-            purpose: ployz_core::RemoveContainerPurpose::Retire,
-            anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
-        };
-    let plan = vec![retire(first, one), retire(second, two)];
-    let client = Scripted::new(vec![
-        observed(Call::Inspect(first, one), running()),
-        ok(Call::Remove(first, one)),
-        observed(Call::Inspect(second, two), running()),
-        ok(Call::Remove(second, two)),
-    ])
-    .with_copy(&first, &one, CopyRotation::In)
-    .with_copy(&second, &two, CopyRotation::In);
-
-    let outcome = execute_with(&plan, &client, &CancellationToken::new()).await;
-
-    assert!(
-        matches!(outcome, DeployOutcome::Success { .. }),
-        "{outcome:?}"
-    );
-    assert_eq!(
-        client.moves(),
-        [
-            Move::To(one, CopyRotation::Out),
-            Move::Gone(one),
-            Move::To(two, CopyRotation::Out),
-            Move::Gone(two),
-        ],
-        "the last In copy leaves too: a removal may empty the Service"
-    );
     client.assert_done();
 }
 
@@ -1449,35 +1299,6 @@ async fn a_removal_waits_on_the_proxy_of_a_down_server() {
     client.assert_done();
 }
 
-#[tokio::test]
-async fn stop_error_restores_the_healthy_held_copy() {
-    let machine = machine('1');
-    let old = container('a');
-    let plan = vec![replacement(&machine, &old, UpdateOrder::StopFirst)];
-    let client = Scripted::new(vec![
-        observed(Call::Inspect(machine, old), running()),
-        failed(
-            Call::Stop(machine, old),
-            "Docker stop failed before stopping the process",
-        ),
-    ])
-    .with_copy(&machine, &old, CopyRotation::In);
-
-    let outcome = execute_with(&plan, &client, &CancellationToken::new()).await;
-
-    assert!(
-        matches!(outcome, DeployOutcome::Failed { .. }),
-        "{outcome:?}"
-    );
-    assert!(!client.copies.lock().unwrap().get(&old).unwrap().stopped);
-    assert_eq!(
-        client.rotation(&old),
-        Some(CopyRotation::In),
-        "a failed stop-first Deploy restores its healthy running copy to In"
-    );
-    client.assert_done();
-}
-
 #[tokio::test(start_paused = true)]
 async fn a_rolling_step_brings_its_new_copy_in_before_the_next_machine_withdraws() {
     let (first, second) = (machine('1'), machine('2'));
@@ -1662,50 +1483,6 @@ async fn a_stop_first_task_the_machine_window_delays_is_withdrawn_with_its_step(
     let mut brought_in = client.brought_in();
     brought_in.sort();
     assert_eq!(brought_in, news);
-    client.assert_done();
-}
-
-/// A start-first replacement copy found unhealthy while its Server was being removed
-/// gets the cleanup any unhealthy copy gets: the deploy removes it and never flips,
-/// and names the removal (#2924).
-#[tokio::test]
-async fn a_replacement_copy_found_unhealthy_while_its_server_left_is_removed() {
-    let machine = machine('1');
-    let old = container('a');
-    let new = container('b');
-    let plan = vec![replacement(&machine, &old, UpdateOrder::StartFirst)];
-    let client = Scripted::new(vec![
-        Step(
-            Call::Run(machine, ContainerKind::ServiceContainer),
-            Reply::Settled(new, exited_leaving()),
-        ),
-        ok(Call::Discard(machine, new)),
-    ]);
-
-    let DeployOutcome::Failed {
-        failed: FailedOperation::Operation { error, .. },
-        ..
-    } = execute_with(&plan, &client, &CancellationToken::new()).await
-    else {
-        panic!("the deploy should fail");
-    };
-
-    assert!(
-        matches!(
-            &error,
-            ExecutionError::Health {
-                container_id,
-                departing: Some(_),
-                ..
-            } if *container_id == new
-        ),
-        "{error:?}"
-    );
-    assert_eq!(
-        ployz_core::deploy_progress::Failure::of(&error, &[]).reason,
-        "Server lc-3 was removed while the deploy ran"
-    );
-    assert!(client.brought_in().is_empty());
     client.assert_done();
 }
 

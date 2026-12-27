@@ -1,30 +1,20 @@
-import type { HiddenHost, SignedLine, SignedService } from "@ployz/sdk";
+import type { HiddenHost, SignedLine } from "@ployz/sdk";
 import { TriangleAlertIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
-/** The Service a line is about, by the name the Servers run it under, with its ID. */
-function ServiceLabel({ service }: { service: SignedService }) {
-  return (
-    <span className="font-medium">
-      {service.name}{" "}
-      {service.state === "new"
-        ? <span className="text-muted-foreground">(new)</span>
-        : <span className="font-mono text-xs text-muted-foreground">{service.state === "gone" ? "not running · " : ""}{service.id}</span>}
-    </span>
-  );
-}
-
 /**
- * Every line a Deploy signs, as `ployz deploy` prints it: each field from its typed value, Sealed values only as secrets,
+ * Every line a Deploy signs for one Service, under its ID, as `ployz deploy` prints it: each field from its typed value, Sealed values only as secrets,
  * each URL's host as a URL parser reaches it, and each secret a change hands to another Service called out. Every
  * string arrives escaped, so none can move or hide text.
  */
 export function SignedLines({ lines }: { lines: ReadonlyArray<SignedLine> }) {
+  const service = lines[0]?.service;
   return (
     <ul className="flex flex-col gap-2 text-sm" aria-label="What your passkey signs">
+      {service === undefined || service.state === "new" ? null
+        : <li className="font-mono text-xs text-muted-foreground">{service.state === "gone" ? "not running · " : ""}{service.id}</li>}
       {lines.map((line, index) => (
         <li key={index} className="flex min-w-0 flex-col gap-0.5">
-          <ServiceLabel service={line.service} />
           <Line line={line} />
         </li>
       ))}
@@ -80,7 +70,7 @@ function Keys({ keys }: { keys: ReadonlyArray<string> }) {
   return <span className="font-mono text-xs">{keys.join(", ")}</span>;
 }
 
-function Warning({ children }: { children: ReactNode }) {
+export function Warning({ children }: { children: ReactNode }) {
   return (
     <span className="flex items-start gap-1.5 text-warning">
       <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0" />

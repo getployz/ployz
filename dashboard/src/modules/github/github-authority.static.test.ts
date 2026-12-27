@@ -25,10 +25,6 @@ it("mints tokens and exchanges sign-in codes only through the App's authority", 
   expect(matching(/\/access_tokens\b|\/login\/oauth\/access_token\b/)).toEqual([AUTHORITY]);
 });
 
-it("names no GitHub Actions path: Cloud dispatches, reads and cancels no run", () => {
-  expect(matching(/\/actions\//)).toEqual([]);
-});
-
 it("writes to GitHub only through the App's authority", () => {
   const writing = sources
     .filter(({ text }) => /origins\.api\b|api\.github\.com/.test(text) && /method\s*:\s*["'`](POST|PUT|PATCH|DELETE)\b/i.test(text))

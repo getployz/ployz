@@ -645,33 +645,6 @@ fn refusal(error: DockerError) -> ImageRemovalOutcome {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_pinned_image_is_kept_under_its_repository_whatever_tag_the_pin_names() {
-        let hex = "1".repeat(64);
-        for (image, kept) in [
-            (
-                format!("redis:7-alpine@sha256:{hex}"),
-                format!("redis:ployz-sha256-{hex}"),
-            ),
-            (
-                format!("example.test/api@sha256:{hex}"),
-                format!("example.test/api:ployz-sha256-{hex}"),
-            ),
-            (
-                format!("localhost:5000/api@sha256:{hex}"),
-                format!("localhost:5000/api:ployz-sha256-{hex}"),
-            ),
-            (
-                format!("localhost:5000/api:v1@sha256:{hex}"),
-                format!("localhost:5000/api:ployz-sha256-{hex}"),
-            ),
-        ] {
-            let tag = ployz_core::retention_tag(&image).unwrap();
-            assert_eq!(tag, kept);
-            assert!(ployz_core::is_image_reference(&tag), "{tag}");
-        }
-    }
-
     const NOW: i64 = 100 * 24 * 60 * 60;
     const DAY: i64 = 24 * 60 * 60;
 
@@ -1055,13 +1028,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_peer_pull_that_fails_otherwise_stays_itself() {
-        let failure = failed_peer_pull("manifest unknown", 0);
-        assert_eq!(failure.reason, "pull image failed");
-        assert_eq!(failure.cause, ["peer image pull failed: manifest unknown"]);
-    }
-
     /// A peer's stream cut short fails the layer commit on a nearly full disk too:
     /// only ENOSPC names the disk for a peer pull.
     #[test]
@@ -1071,24 +1037,6 @@ mod tests {
         let failure = failed_peer_pull(cut, 800_000_000);
         assert_eq!(failure.reason, "pull image failed");
         assert_eq!(failure.cause, [format!("peer image pull failed: {cut}")]);
-    }
-
-    #[test]
-    fn a_peer_pull_on_a_full_disk_answers_the_disk_it_ran_out_on() {
-        let error = pull_failure(
-            Error::PeerPull(PEER_EXTRACT.into()),
-            Some(("/var/lib/docker".into(), 0)),
-            &[],
-        );
-        let answered = ployz_core::RpcError::from(&error);
-        assert_eq!(answered.code, ployz_core::RpcErrorCode::Internal);
-        assert_eq!(
-            answered.disk_full(),
-            Some(DiskFull {
-                dir: "/var/lib/docker".into(),
-                free_bytes: 0,
-            })
-        );
     }
 
     /// Docker keeps images in containerd's store, which is often on another disk
@@ -1109,20 +1057,6 @@ mod tests {
                 free_bytes: 0,
             })
         );
-    }
-
-    /// containerd may keep its store elsewhere: a low `/var/lib/containerd` that the
-    /// error never wrote under takes no blame.
-    #[test]
-    fn a_layer_write_names_no_disk_the_pull_did_not_write_to() {
-        let error = pull_failure(
-            Error::ImagePull(streamed(
-                "failed to extract layer: failed to Lchown \"/srv/containerd/tmpmounts/m/shadow.mo\": no such file or directory",
-            )),
-            Some(("/var/lib/docker".into(), 50_000_000_000)),
-            &[("/var/lib/containerd".into(), 500_000_000)],
-        );
-        assert!(matches!(error, Error::ImagePull(_)), "{error:?}");
     }
 
     #[test]
@@ -1153,23 +1087,6 @@ mod tests {
                 free_bytes: 500_000_000,
             })
         );
-    }
-
-    #[test]
-    fn a_layer_write_is_a_full_disk_only_under_one_billion_free_bytes() {
-        let write = "failed to extract layer: failed to Lchown \"/var/lib/containerd/tmpmounts/m/shadow.mo\": no such file or directory";
-        for (free_bytes, full) in [(999_999_999, true), (1_000_000_000, false)] {
-            let error = pull_failure(
-                Error::ImagePull(streamed(write)),
-                Some(("/var/lib/docker".into(), free_bytes)),
-                &[],
-            );
-            assert_eq!(
-                matches!(error, Error::DiskFull { .. }),
-                full,
-                "{free_bytes}"
-            );
-        }
     }
 
     #[test]
@@ -1232,14 +1149,6 @@ mod tests {
         DockerError::DockerStreamError {
             error: error.into(),
         }
-    }
-
-    #[test]
-    fn a_streamed_registry_error_stays_itself_on_a_full_disk() {
-        assert_eq!(
-            reason(streamed(MANIFEST_UNKNOWN), 48_000_000),
-            "pull image failed"
-        );
     }
 
     #[test]

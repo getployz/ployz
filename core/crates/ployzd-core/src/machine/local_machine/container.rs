@@ -22,14 +22,15 @@ use ployz_core::{
     ContainerLimitsUpdated, ContainerLocator, ContainerNow, ContainerObservation,
     ContainerPlacementUpdated, ContainerRefusal, ContainerRefusalReason,
     ContainerRuntimeObservation, ContainerWant, CopyRotation, DeployHistory, DockerVolumeName,
-    Drain, EnsuredContainer, ImageIngestOpened, ImageIngestReason, ImagePulled, ImagesRemoved,
-    KeptVolumeRemoval, KeptVolumeRemovalOutcome, KeptVolumes, KeptVolumesRemoved,
-    ListDeployHistoryRequest, ListKeptVolumesRequest, ListServiceVersionsRequest,
-    LocalMachinePhase, MachineStorageObservation, Namespace, NewContainer, PeerPullSent,
-    PruneImagesRequest, PullImageFromMachineRequest, PullImageRequest, QualifiedService,
-    RecallVersionsRequest, RemoveKeptVolumesRequest, ReservedKind, ResolvedServiceSpec,
-    RotationTarget, RpcError, RunRotation, RunTarget, ServiceVersions, StopOptions,
-    VersionsRecalled, VolumeRemoved,
+    Drain, DropPeerSpecsRequest, EnsuredContainer, ImageIngestOpened, ImageIngestReason,
+    ImagePulled, ImagesRemoved, KeptVolumeRemoval, KeptVolumeRemovalOutcome, KeptVolumes,
+    KeptVolumesRemoved, ListDeployHistoryRequest, ListKeptVolumesRequest, ListPeerSpecsRequest,
+    ListServiceVersionsRequest, LocalMachinePhase, MachineStorageObservation, Namespace,
+    NewContainer, PeerPullSent, PeerSpecs, PeerSpecsDropped, PruneImagesRequest,
+    PullImageFromMachineRequest, PullImageRequest, QualifiedService, RecallVersionsRequest,
+    RemoveKeptVolumesRequest, ReservedKind, ResolvedServiceSpec, RotationTarget, RpcError,
+    RunRotation, RunTarget, ServiceKey, ServiceVersions, StopOptions, VersionsRecalled,
+    VolumeRemoved,
 };
 use ployz_core::{
     AnswerWhen, ContainerRun, DeploymentLogId, Gen, HealthFailure, HealthPoll, HealthVerdict,
@@ -1190,6 +1191,33 @@ impl LocalMachine {
         })
     }
 
+    /// The Service specs this Machine keeps for the other Servers.
+    ///
+    /// # Errors
+    ///
+    /// Returns when Docker is unavailable or the record can't be read.
+    pub async fn list_peer_specs(&self, _: ListPeerSpecsRequest) -> Result<PeerSpecs, Error> {
+        let specs = self.docker()?.specs();
+        Ok((specs.peer_specs().await).map_err(crate::docker::Error::from)?)
+    }
+
+    /// Drop the specs this Machine keeps for one Service of the other Servers.
+    ///
+    /// # Errors
+    ///
+    /// Returns when Docker is unavailable or the record can't be written.
+    pub async fn drop_peer_specs(
+        &self,
+        request: DropPeerSpecsRequest,
+    ) -> Result<PeerSpecsDropped, Error> {
+        let service = ServiceKey::new(request.namespace, request.service_id);
+        let dropped = (self.docker()?.specs().drop_peer_specs(service).await)
+            .map_err(crate::docker::Error::from)?;
+        Ok(PeerSpecsDropped {
+            dropped: u32::try_from(dropped).unwrap_or(u32::MAX),
+        })
+    }
+
     /// Remove the named Kept Volumes that no Container mounts, holding Machine mutation
     /// admission.
     ///
@@ -1306,13 +1334,13 @@ impl LocalMachine {
         self.finish_shared_with_caller(move |local, gone| async move {
             let request = local.pull_as(local.scope(), request)?;
             let docker = local.docker()?;
-            let credential = match &request.registry_login {
-                Some(login) => Credential::Sealed {
-                    login,
-                    sealing: docker.sealing(),
-                },
-                None => Credential::Auth(request.registry_auth.as_ref()),
-            };
+            let record = local.record();
+            let credential = Credential::of(
+                request.registry_login.as_ref(),
+                request.registry_auth.as_ref(),
+                record.image_login(&request.image),
+                docker.sealing(),
+            );
             let exposed_ports = gone
                 .run_until_cancelled(docker.images().pull_image(
                     &request.image,
@@ -2286,6 +2314,7 @@ impl LocalMachine {
                     return Ok(Made::Refused(handoff::refusal(run)));
                 }
                 let sealing = local.docker()?.sealing().clone();
+                let record = local.record();
                 let created = local
                     .create_container_admitted(CreationFacts {
                         kind: new.slot.kind,
@@ -2298,13 +2327,12 @@ impl LocalMachine {
                             (Runs::Pinned(pin), _) => ImagePull::Pinned(pin),
                             (Runs::Spec, true) => ImagePull::Prepared,
                             // A sealed login opens only if this pull reaches a registry.
-                            (Runs::Spec, false) => ImagePull::Policy(match &new.registry_login {
-                                Some(login) => Credential::Sealed {
-                                    login,
-                                    sealing: &sealing,
-                                },
-                                None => Credential::Auth(new.registry_auth.as_ref()),
-                            }),
+                            (Runs::Spec, false) => ImagePull::Policy(Credential::of(
+                                new.registry_login.as_ref(),
+                                new.registry_auth.as_ref(),
+                                record.image_login(&new.resolved_spec.container.image),
+                                &sealing,
+                            )),
                         },
                         admitted,
                         replaces: new.replaces,
@@ -3138,6 +3166,7 @@ fn create_refusal(error: Error) -> Result<ContainerRefusal, Error> {
                 LoginRefused::Uppercase(_)
                 | LoginRefused::OtherHost { .. }
                 | LoginRefused::Insecure(_)
+                | LoginRefused::Ployz(_)
                 | LoginRefused::Mirrored,
             ),
         ) => ContainerRefusalReason::ImagePullFailed,

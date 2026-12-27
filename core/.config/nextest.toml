@@ -2,8 +2,7 @@
 [[profile.default.overrides]]
 filter = """
 binary_id(ployz::integration) & (
-  test(=cloud_init::recovery::back_up_with_a_dropped_echo_retries_then_exits_without_a_code)
-  | test(=cloud_init::recovery::back_up_with_a_hanging_echo_retries_then_exits_without_a_code)
+  test(=cloud_init::recovery::back_up_with_a_hanging_echo_retries_then_exits_without_a_code)
   | test(=cloud_init::recovery::a_start_over_rerun_cloud_answers_with_the_abandoned_key_founds_nothing)
   | test(=cloud_init::recovery::a_start_over_rerun_cloud_answers_with_an_unknown_key_founds_nothing)
   | test(=cloud_init::recovery::a_start_over_rerun_after_cloud_kept_the_new_key_finishes_and_asks_for_a_rotate)
@@ -11,16 +10,15 @@ binary_id(ployz::integration) & (
 )
 | binary_id(ployzd-core) & (
   test(=observe::ship::crash::tests::a_full_outbox_drops_its_oldest_entry_and_counts_it_across_a_restart)
-  | test(=observe::ship::crash::tests::queuing_a_crash_cloud_took_again_drops_no_newer_crash)
   | test(=machine::waypost::tests::settings::a_signed_end_lands_on_every_server_when_the_settings_history_is_full)
 )
 | binary_id(ployzd-api) & test(/::admission_golden::/)
 """
 priority = 100
 
-# Each starts hundreds of Machines. Two at once on a 4-core runner make one time out.
+# Each starts hundreds of Machines. More than two at once on a 4-core runner can make one time out.
 [test-groups]
-every-coverage-case = { max-threads = 1 }
+every-coverage-case = { max-threads = 2 }
 
 [[profile.default.overrides]]
 filter = """

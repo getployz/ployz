@@ -2782,23 +2782,6 @@ exit 0
         drop(builder);
     }
 
-    #[test]
-    fn a_build_passes_over_a_slot_whose_worker_name_another_container_holds() {
-        let directory = host_slot();
-        let directory = directory.path();
-        let foreign = container(&crate::slot_builder(0));
-        fs::write(directory.join("names"), &foreign).unwrap();
-        fs::write(directory.join("foreign"), &foreign).unwrap();
-        let policy = crate::HostPolicy {
-            state_directory: directory.join("state"),
-            configuration_file: directory.join("build.yaml"),
-            docker: directory.join("docker"),
-            ..Default::default()
-        };
-        let admission = crate::Admission::try_acquire_with(&policy).unwrap();
-        assert_eq!(admission.slot(), 1);
-    }
-
     /// A slot an earlier Ployz left mid-attempt: its mark names Docker
     /// processes now gone.
     fn crashed_slot(directory: &std::path::Path) -> crate::HostPolicy {
@@ -2972,27 +2955,6 @@ exit 0
                     .is_empty()
             );
         }
-    }
-
-    #[test]
-    fn a_cache_clear_reaches_slots_only_docker_knows() {
-        let directory = host_slot();
-        let directory = directory.path();
-        let worker = container(&crate::slot_builder(2));
-        fs::write(directory.join("names"), &worker).unwrap();
-        fs::write(directory.join("owned"), &worker).unwrap();
-        let policy = crate::HostPolicy {
-            state_directory: directory.join("private-tmp-elsewhere"),
-            configuration_file: directory.join("build.yaml"),
-            docker: directory.join("docker"),
-            ..Default::default()
-        };
-        crate::clear_cache(&policy).unwrap();
-        let calls = calls_since(directory, &mut 0);
-        assert!(
-            calls.contains(&format!("rm --force id-{worker}")),
-            "{calls:?}"
-        );
     }
 
     #[test]

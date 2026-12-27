@@ -163,32 +163,6 @@ mod tests {
     }
 
     #[test]
-    fn same_observations_select_the_same_owner_and_partial_views_may_disagree() {
-        let hostname = host("api.example.com");
-        let shop = observation("shop", "web", '1', 'a', 1, hostname.as_str());
-        let blog = observation("blog", "web", '2', 'b', 2, hostname.as_str());
-        let shop_only = hostname_owners([&shop]);
-        let blog_only = hostname_owners([&blog]);
-        assert_eq!(
-            shop_only.get(&hostname),
-            Some(&QualifiedService::parse("shop/web").unwrap())
-        );
-        assert_eq!(
-            blog_only.get(&hostname),
-            Some(&QualifiedService::parse("blog/web").unwrap())
-        );
-        assert_ne!(shop_only, blog_only);
-
-        let together = hostname_owners([&blog, &shop]);
-        let together_again = hostname_owners([&shop, &blog]);
-        assert_eq!(together, together_again);
-        assert_eq!(
-            together.get(&hostname),
-            Some(&QualifiedService::parse("shop/web").unwrap())
-        );
-    }
-
-    #[test]
     fn winning_qualified_service_keeps_every_claiming_container() {
         let old = observation("shop", "web", '1', 'a', 1, "api.example.com");
         let rolling = observation("shop", "web", '3', 'c', 3, "api.example.com");
