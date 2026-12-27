@@ -14,7 +14,7 @@ import type { LiveNamespace } from "./live-cluster";
 import { handOffDeployServerFn } from "./live-cluster.functions";
 import { heldRulesQuery, lastKnownQuery } from "./live-cluster.queries";
 import { useLiveCluster } from "./live-cluster-provider";
-import { type PushReview, reviewPush } from "./push-rules";
+import { NO_RULES, type PushReview, reviewPush } from "./push-rules";
 import { firstBuildsQueryOptions, stagingQueryOptions, tagPinsQueryOptions } from "./staging.queries";
 import { stagingKey, useStaging } from "./use-staging";
 
@@ -56,7 +56,7 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
 
   /** What `specs`, landed beside the rest of `asked`, sign for deploy on push, by the rules the Servers hold now. */
   const checkPush = async ({ prepared }: Review, specs: ReadonlyArray<RequestedServiceSpec>): Promise<PushReview> => {
-    if (prepared.kind !== "ready" || live === undefined) return { ok: true, summaries: [], tooOld: [] };
+    if (prepared.kind !== "ready" || live === undefined) return NO_RULES;
     try {
       return await reviewPush(live, { ...prepared, namespace, specs }, await queryClient.fetchQuery(heldRulesQuery(fleet)));
     } catch (error) {
@@ -66,7 +66,7 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
 
   const check = async (asked: Review): Promise<Checked> => {
     const { prepared, silent } = asked;
-    if (prepared.kind !== "ready") return checkedOf(asked, { ok: true, specs: [], pins: [] }, [], { ok: true, summaries: [], tooOld: [] });
+    if (prepared.kind !== "ready") return checkedOf(asked, { ok: true, specs: [], pins: [] }, [], NO_RULES);
     const [pinned, known] = await Promise.all([
       queryClient.fetchQuery(tagPinsQueryOptions(organizationSlug, prepared.tags)).then(
         (pins) => pinSpecs(prepared.specs, pins),

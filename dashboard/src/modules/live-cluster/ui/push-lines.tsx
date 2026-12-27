@@ -6,10 +6,10 @@ import { Warning } from "./signed-lines";
 const Mono = ({ children }: { children: string }) => <span className="font-mono text-xs wrap-anywhere">{children}</span>;
 
 /** What the passkey approves of deploy on push: one line for each branch, as `ployz deploy` prints it. */
-export function PushLines({ push, added, silent }: { push: PushReview; added: ReadonlySet<string>; silent: ReadonlyArray<string> }) {
+export function PushLines({ push, added }: { push: PushReview; added: ReadonlySet<string> }) {
   if (!push.ok) return <p role="alert" className="text-destructive">{push.why}</p>;
   if (push.summaries.length === 0) return null;
-  const { tooOld } = push;
+  const { tooOld, silent } = push;
   return (
     <>
       {push.summaries.map((summary) => <PushLine key={JSON.stringify(summary.source)} summary={summary} added={added} />)}

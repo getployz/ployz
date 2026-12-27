@@ -3,6 +3,7 @@ import type { Machine } from "@ployz/sdk/browser";
 import { describe, expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { signDeploy } from "./deploy-plan";
+import { firstBuildFrom } from "./environment-model";
 import { Fleet, type LiveNamespace } from "./live-cluster";
 import { type HeldRules, readHeldRules, reviewPush } from "./push-rules";
 
@@ -64,6 +65,14 @@ describe("reviewPush", () => {
   });
 
   it("never takes a Server that fails for one that holds no rule", async () => {
+    const one = fleet([], new Error("no answer"));
+    expect(await reviewPush(live(one), { ...nothing, added: [added] }, await readHeldRules(one))).toMatchObject({ ok: true, silent: ["web-2"] });
     await expect(readHeldRules(fleet(old(), new Error("no answer")))).rejects.toThrow("Try again");
   });
+});
+
+it("reads a build that just went live as still building, and an earlier Service's as none", () => {
+  const live = { state: "live", commit: "1".repeat(40), reason: null, at: new Date(1_000_000) } as const;
+  expect(firstBuildFrom(live, 1_005_000)?.state).toBe("building");
+  expect(firstBuildFrom(live, 9_000_000)).toBeNull();
 });

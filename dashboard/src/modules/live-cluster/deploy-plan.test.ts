@@ -7,7 +7,7 @@ import { containerFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import { describe, expect, it } from "vitest";
 import { checkedOf, firstCopiesOf, needsLook, pinSpecs, prepare, ranOf, type Review, shippedNow } from "./deploy-plan";
 import { Fleet, readNamespace } from "./live-cluster";
-import type { PushReview } from "./push-rules";
+import { NO_RULES, type PushReview } from "./push-rules";
 
 const DIGEST = `sha256:${"a".repeat(64)}`;
 
@@ -165,16 +165,15 @@ describe("needsLook", () => {
   const WEB = "a".repeat(32) as ServiceId;
   const signs: Patch = { namespace: "shop--prod", services: { [WEB]: { edit: { name: "web", edits: [{ command: { from: [], to: ["serve"] } }] } } } };
   const ready = { kind: "ready", lines: [], files: [], specs: [spec("nginx:1.29")], added: [], removals: [], tags: [] } as const;
-  const noRules: PushReview = { ok: true, summaries: [], tooOld: [] };
-  const renews = { ok: true, summaries: [asTestDouble<RuleSummary>()({})], tooOld: [] } as const;
+    const renews = { ok: true, summaries: [asTestDouble<RuleSummary>()({})], tooOld: [], silent: [] } as const;
   const plain: Review = { signs, staged: signs, prepared: ready, warnings: [], silent: [], running: new Set(["web"]) };
   const pinned = pinSpecs([], []);
   const off = (...held: string[]) => [{ name: "two", held: new Set(held) }];
 
   it("asks for the passkey at once only when nothing is wrong", () => {
-    expect(needsLook(plain, checkedOf(plain, pinned, [], noRules))).toBe(false);
+    expect(needsLook(plain, checkedOf(plain, pinned, [], NO_RULES))).toBe(false);
     expect(needsLook(plain, checkedOf(plain, pinned, [], renews))).toBe(false);
-    expect(needsLook(plain, checkedOf(plain, pinned, off("b".repeat(32)), noRules))).toBe(false);
+    expect(needsLook(plain, checkedOf(plain, pinned, off("b".repeat(32)), NO_RULES))).toBe(false);
   });
 
   it.each<[string, Partial<Review>, Parameters<typeof checkedOf>[1], Parameters<typeof checkedOf>[2], PushReview?]>([
@@ -185,9 +184,9 @@ describe("needsLook", () => {
     ["a silent Server that runs it", {}, pinned, off(WEB)],
     ["a removal alone, which no passkey confirms", { prepared: { ...ready, specs: [], removals: ["web"] } }, pinned, []],
     ["a Service everyone who can push will ship to", { prepared: { ...ready, added: [asTestDouble<AddedFromGithub>()({})] } }, pinned, []],
-    ["a rule a silent Server misses", { silent: ["two"] }, pinned, [], renews],
+    ["a rule a silent Server misses", {}, pinned, [], { ...renews, silent: ["two"] }],
     ["a rule that can't be drafted", {}, pinned, [], { ok: false, why: "no" }],
-  ])("shows Details first for %s", (_name, change, pins, known, push = noRules) => {
+  ])("shows Details first for %s", (_name, change, pins, known, push = NO_RULES) => {
     const review = { ...plain, ...change };
     expect(needsLook(review, checkedOf(review, pins, known, push))).toBe(true);
   });

@@ -19,11 +19,21 @@ export type Copy = {
 
 /** How the first build of a Service staged from GitHub goes, as Cloud last recorded it. */
 export type FirstBuild = {
-  readonly state: "waiting" | "building" | "live" | "unchanged" | "failed" | "unknown";
+  readonly state: "waiting" | "building" | "failed" | "unknown";
   readonly commit: string | null;
   readonly reason: string | null;
 };
 export type FirstBuilds = Readonly<Record<string, FirstBuild>>;
+
+/** How long a build that went live still counts as building: the canvas hears of the running copy a few seconds later. */
+const SEEN_RUNNING_MS = 60_000;
+
+/** The first build of a Service still staged, from its branch's last ship, or null when that ship is an earlier Service's. */
+export function firstBuildFrom(ship: { readonly state: FirstBuild["state"] | "live" | "unchanged"; readonly commit: string | null; readonly reason: string | null; readonly at: Date | null }, now: number): FirstBuild | null {
+  const { state, commit, reason, at } = ship;
+  if (state !== "live" && state !== "unchanged") return { state, commit, reason };
+  return at !== null && now - at.getTime() < SEEN_RUNNING_MS ? { state: "building", commit, reason: null } : null;
+}
 
 const buildOf = (builds: FirstBuilds, name: string) => Object.hasOwn(builds, name) ? builds[name] ?? null : null;
 

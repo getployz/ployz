@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import { eq } from "drizzle-orm";
-import { Effect, Option, Schema } from "effect";
+import { Clock, Effect, Option, Schema } from "effect";
 import { dropShippedStaging, readStaging, parseNamespace } from "#/modules/drafts/drafts.server";
 import { readServiceShip } from "#/modules/driver/branch-ship.server";
 import { type HandOffInput, handOffSignedPlan } from "#/modules/driver/drive.server";
@@ -13,6 +13,7 @@ import { loadOrganizationConnections, SERVER_REACH_TIMEOUT_MS } from "#/modules/
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { ServerLacks } from "#/modules/runtime/daemon-compat";
 import { Ployz, pinImageDigests, refusalWords, rpcErrorCode, sdkFailureMessage } from "#/modules/runtime/ployz.server";
+import { firstBuildFrom } from "./environment-model";
 import { publicRegistries, registryHost } from "./registry-host.server";
 import { readOrganizationSealingKey } from "#/modules/sealing/sealing-key.server";
 import { Database } from "#/server/database.server";
@@ -89,9 +90,12 @@ export const firstBuilds = Effect.fn("LiveCluster.firstBuilds")(function* (actor
   const namespace = yield* parseNamespace(input.namespace);
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "project:read");
   const { sources } = yield* readStaging(organization.id, namespace);
-  const ships = yield* Effect.forEach(Object.keys(sources), (service) =>
-    Effect.map(readServiceShip(organization.id, { namespace, service }), (ship) => ship === null ? [] : [[service, { state: ship.state, commit: ship.commit, reason: ship.reason }] as const]));
-  return Object.fromEntries(ships.flat());
+  const now = yield* Clock.currentTimeMillis;
+  const builds = yield* Effect.forEach(Object.keys(sources), (service) => Effect.map(readServiceShip(organization.id, { namespace, service }), (ship) => {
+    const build = ship === null ? null : firstBuildFrom(ship, now);
+    return build === null ? [] : [[service, build] as const];
+  }));
+  return Object.fromEntries(builds.flat());
 });
 
 /**

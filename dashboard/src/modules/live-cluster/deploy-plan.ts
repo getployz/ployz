@@ -133,9 +133,9 @@ export const checkedOf = ({ signs }: Review, pinned: Pinned, known: ReadonlyArra
  * Whether Deploy shows Details before it signs. A removal alone may sign nothing, so no passkey would confirm it, and a
  * Service added from GitHub hands what it runs to everyone who can push.
  */
-export const needsLook = ({ prepared, warnings, silent }: Review, { pinned, affected, push }: Checked) =>
+export const needsLook = ({ prepared, warnings }: Review, { pinned, affected, push }: Checked) =>
   prepared.kind !== "ready" || prepared.specs.length === 0 || prepared.added.length > 0 || !pinned.ok || !push.ok
-  || warnings.length > 0 || affected !== null || (push.summaries.length > 0 && silent.length > 0);
+  || warnings.length > 0 || affected !== null || push.silent.length > 0;
 
 /** `staged` less the Services in `added`, which leave staging once their first build runs. */
 export function shippedNow(staged: Patch, added: ReadonlyArray<AddedFromGithub>): Patch {
