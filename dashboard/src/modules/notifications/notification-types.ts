@@ -10,7 +10,7 @@ export const NOTIFICATION_TYPES = {
   },
   "deploy-failed": {
     label: "Failed GitHub deploys",
-    description: "This release sends none; the setting stays for when push deploys return.",
+    description: "This release sends none. A failed push shows on its service.",
     unsubscribe: "Turn off failed deploy emails",
     emails: "failed deploy emails",
     supportsEmail: true,

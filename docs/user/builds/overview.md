@@ -1,14 +1,29 @@
 ---
 title: How builds work
-description: Why builds from GitHub aren't in this release, and how to ship your code meanwhile.
+description: Where Ployz builds your code, what it builds with, and what happens when a build fails.
 ---
 
-Ployz builds a GitHub repository only under a deploy rule your passkey signs, and nothing in this
-release signs one yet.
+A service you [add from GitHub](../deploy/github.md#add-a-service-from-a-repository) is built on
+your own servers. When you push, one of them downloads that commit from GitHub, builds it into an
+image, and hands the image to the servers that run it. You need no registry and no CI.
 
-Builds on GitHub Actions will run on the runner your repository variable `PLOYZ_RUNNER` names, or
-GitHub's own. The runner sees the service's build variables, so use one you trust.
+## What it builds with
 
-Until then, build your image in your own CI or on your computer, push it to a registry, and run it
-as a [Docker image](../deploy/docker-image.md) service. Each deploy runs the image your tag points
-to then.
+With a `Dockerfile` in the service's folder, Ployz builds that. Without one, it works out the
+language from your files and builds with Railpack. **Add from GitHub** says which it will be when you
+pick the folder.
+
+A `Dockerfile`'s base images come from their registries, and Railpack's from ghcr.io, so the server
+that builds needs to [reach them](../servers/add-a-server.md).
+
+## When a build fails
+
+The version before keeps running. Click the service on the canvas: **Deploy on push** says why the
+build failed. Push a fix, and it builds again.
+
+## Build somewhere else
+
+To build in your own CI, push the image to a registry and run it as a
+[Docker image](../deploy/docker-image.md) service.
+
+Next: [how much memory a build can use](build-resources-and-cache.md).

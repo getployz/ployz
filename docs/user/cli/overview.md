@@ -268,9 +268,8 @@ stages a service in a new environment `qa`, and `ployz deploy --env qa` starts i
 
 ## Deploy your code
 
-Build your image in your own CI, push it to a registry, set it on the service and run
-`ployz deploy`. Building straight from a GitHub repository isn't available in this release; see
-[How builds work](../builds/overview.md).
+[Add the service from GitHub](../deploy/github.md) in the dashboard, and each push ships it. Or build
+your image in your own CI, push it to a registry, set it on the service and run `ployz deploy`.
 
 `ployz github ls` lists the GitHub accounts your organization is connected to, and the link to
 connect another. `ployz github ls acme/web --branch main` lists that branch's newest commits.

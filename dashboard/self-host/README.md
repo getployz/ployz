@@ -78,9 +78,12 @@ GitHub organization:
 | Organization permissions | Members: Read-only |
 | Subscribe to events | Push |
 
-Push lets your servers build each push under an automatic deploy rule; nothing in this release
-signs one yet, see [How builds work](../../docs/user/builds/overview.md). Members lets Ployz Cloud check that
-the person connecting a GitHub organization owns it.
+Push is what makes [each push deploy](../../docs/user/deploy/github.md#deploy-on-push). Members lets
+Ployz Cloud check that the person connecting a GitHub organization owns it.
+
+> [!WARNING]
+> Give the app no other permission. It must not be able to write code: your Ployz Cloud holds its
+> key, and anyone who can push to a branch that deploys on push can read that service's secrets.
 
 Then generate a private key and a client secret on the app's page, and note its **App ID**, its
 **Client ID**, and its slug, the name in its URL `github.com/apps/<slug>`.

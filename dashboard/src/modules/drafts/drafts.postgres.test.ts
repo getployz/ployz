@@ -121,9 +121,9 @@ const github = () => fakeGithubApi({
   },
 }).service;
 
-/** Shop, whose GitHub installation 7 reads the private `acme/web`, in a Cloud that offers GitHub Services. */
-const connected = Effect.fn(function* (env: Record<string, string> = { PLOYZ_VERIFY_ADD_FROM_GITHUB: "1" }) {
-  const services = yield* storeTestCloud({ github: github(), env });
+/** Shop, whose GitHub installation 7 reads the private `acme/web`. */
+const connected = Effect.fn(function* () {
+  const services = yield* storeTestCloud({ github: github() });
   const ada = yield* Effect.gen(function* () {
     const userId = yield* seedStoreOrganization(SHOP);
     const { drizzle } = yield* Database;
@@ -172,16 +172,6 @@ describe("a new Service from GitHub", () => {
           expect((yield* stage(wrong).pipe(Effect.flip))._tag).toBe("NotFound");
         }
         expect((yield* stage({ folder: "/" })).sources["site"]).toMatchObject({ rootDir: "/", build: { buildMethod: "railpack" } });
-      }).pipe(Effect.provide(services));
-    }));
-
-  // Catches a Service nobody can deploy: nothing signs its rule yet.
-  it.live("is refused where Cloud doesn't offer it", () =>
-    Effect.gen(function* () {
-      const { services, stage } = yield* connected({});
-      yield* Effect.gen(function* () {
-        expect((yield* stage().pipe(Effect.flip))._tag).toBe("Conflict");
-        expect((yield* readStaging(SHOP, NAMESPACE)).revision).toBe(0);
       }).pipe(Effect.provide(services));
     }));
 });

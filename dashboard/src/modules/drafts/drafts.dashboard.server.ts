@@ -57,9 +57,6 @@ export const stageGithubService = Effect.fn("Drafts.stageGithub")(function* (act
 }) {
   const namespace = yield* parseNamespace(input.namespace);
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "changes:stage", landsIn(namespace));
-  if (!(yield* AppConfig).verify.addFromGithub) {
-    return yield* new Conflict({ message: "Adding a service from GitHub isn't available yet.", userFacing: true });
-  }
   const { repositoryId, installationId, branch } = input;
   const found = yield* resolveReadableRepositoryById({ organizationId: organization.id, repositoryId, installationId });
   if (found === null) {
