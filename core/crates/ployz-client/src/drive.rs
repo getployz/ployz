@@ -68,6 +68,11 @@ pub enum Drive {
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         #[ts(optional, as = "Option<BTreeMap<DockerVolumeName, MachineId>>")]
         first_copies: BTreeMap<DockerVolumeName, MachineId>,
+        /// The staged Patch the specs came from, as JSON. The Deploy is refused when landing
+        /// it on what the Servers run by now gives other specs. `None` skips that check.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        patch: Option<String>,
     },
     /// Automatic deploy rules a person signed, each handed to every Server it names. It
     /// deploys nothing, so a run that ends here leaves no Service halfway.
@@ -194,6 +199,7 @@ pub async fn drive(
             versions,
             removals,
             first_copies,
+            patch: _,
         } => {
             if specs.is_empty() && removals.is_empty() {
                 return Err(RpcError::invalid_argument(
