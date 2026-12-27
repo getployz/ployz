@@ -1,16 +1,15 @@
 ---
 title: Deploy from GitHub
-description: Add a service from a GitHub repository, ship it on every push, and turn that off.
+description: Add a service from a GitHub repository, ship it on every push, and turn that off or on.
 ---
 
 Add a service from a GitHub repository once, and every push to its Git branch goes live by itself.
-Your servers read the code from GitHub and build it. You approve this with your passkey, in the
-deploy that adds the service.
+Your servers read the code from GitHub and build it. You approve this once, with your passkey.
 
 ## Connect GitHub
 
 Open **Organization → GitHub** and connect the GitHub accounts your organization works with.
-Only an owner or admin can connect one. GitHub asks an owner of the account to install the
+Only an owner or admin can connect or disconnect one. GitHub asks an owner of the account to install the
 Ployz GitHub App, which reads your code and can't push code.
 
 ## Add a service from a repository
@@ -34,7 +33,7 @@ The first build starts right away, and the service runs once it's done. See
 ## Deploy on push
 
 A push, or a pull request merged into the branch, ships the branch's newest commit to every service
-you added from it in that environment, except stopped ones. A push to another branch deploys nothing.
+it deploys in that environment, except stopped ones. A push to another branch deploys nothing.
 
 A push changes only the code that runs. Variables, secrets, volumes, domains and a start command you
 set stay as you last deployed them, whatever the repository says. To change one, stage it and
@@ -54,27 +53,27 @@ deploys from the same branch, and what runs now keeps running. A server that is 
 stops once it's back. From the CLI, `ployz github rule ls` lists the branches and
 `ployz github rule end --branch acme/web:main` turns one off.
 
+To turn it on again, open any of those services and choose **Turn on**: one tap brings back every
+service of the branch that still runs and ships the newest commit. Adding another service from the
+branch starts only that one.
+
 ## Who owns the connection
 
 A GitHub installation belongs to the organization it is connected to, not to the person who
-installed it. Everyone in the organization can pick its repositories, and it stays connected
-when that person leaves. **Organization → GitHub** lists each connected account with its
-repositories, who connected it, and when. Only an owner or admin can connect or disconnect one;
-members see the list.
+installed it. Everyone in the organization can pick its repositories. **Organization → GitHub** lists
+each connected account with its repositories, who connected it, and when.
 
 One installation can be connected to more than one organization. To connect one you already
 installed, use the existing installation from **Organization → GitHub** of the other
 organization. Ployz connects only GitHub accounts you own: your own user account, or a GitHub
-organization where you are an owner. Collaborating on one of its repositories is not enough. When
-you own several, Ployz asks which to connect.
+organization where you are an owner. Collaborating on one of its repositories is not enough.
 
 To stop an organization from using an account, click **Disconnect** on its row, or run
-`ployz github ls` and then `ployz github disconnect <login>`. Other organizations connected to the same installation keep it, and the
-app stays installed on GitHub. To uninstall it, use **Uninstall on GitHub** after you disconnect.
+`ployz github ls` and then `ployz github disconnect <login>`. Other organizations connected to the
+same installation keep it, and the app stays installed on GitHub. To uninstall it, use **Uninstall on GitHub** after you disconnect.
 
 Suspending the app on GitHub hides its repositories from every organization until you unsuspend
-it; the connections stay. Uninstalling the app on GitHub removes it from every organization at
-once.
+it. Uninstalling the app removes it from every organization at once.
 
 ## Read a repository from the CLI
 
