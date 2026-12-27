@@ -269,8 +269,8 @@ export function passkeyCheckCode(key: PasskeyPublicKey): string;
  * passkey answers and each step body a Server is handed with it. Each spec is one the browser landed on what it read from
  * the Servers itself, with every image by digest. With `rules`, the bundle's last steps are the automatic deploy rules
  * the Deploy signs again or a Service added from GitHub ships under, each to hand to the Servers with its `templates` once
- * the person saw its `summary`. Throws an Error, before any bundle, for nothing to sign, a Service listed twice or an
- * image by tag.
+ * the person saw its `summary`; one that changes no rule may leave nothing to sign. Throws an Error, before any bundle,
+ * for no spec and no `rules`, a Service listed twice or an image by tag.
  */
 export function patchVersions(asked: {
   cluster: string;

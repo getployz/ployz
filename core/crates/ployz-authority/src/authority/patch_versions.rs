@@ -85,7 +85,7 @@ impl PatchVersionsAsked {
     /// passkey's version names no parent, as a person's key signs a whole spec.
     ///
     /// # Errors
-    /// Refuses before any bundle: nothing to sign, a Service listed twice, an image not named
+    /// Refuses before any bundle: no spec and no rules asked about, a Service listed twice, an image not named
     /// by its digest (a build's name included), a rule that can't be drafted, or a body with
     /// no canonical form.
     pub fn draft(self) -> Result<PasskeyVersions, PatchVersionsError> {
@@ -98,7 +98,7 @@ impl PatchVersionsAsked {
             )?,
             None => Vec::new(),
         };
-        if self.specs.is_empty() && signing.is_empty() {
+        if self.specs.is_empty() && self.rules.is_none() {
             return Err(PatchVersionsError::Empty);
         }
         let mut listed = Vec::new();

@@ -19,9 +19,9 @@ use ployz_core::{
     DeployLeaseAcquired, DeployLeaseId, DeployLeaseReleased, DeployLeaseRenewed, DeployOperation,
     DeployOutcome, DeploymentLogId, DockerVolumeName, EnvironmentValues, ExecutionError, Gen,
     LiveServices, MachineId, MachineObservation, Namespace, Operator, PlanOptions,
-    RequestedServiceSpec, ResolvedServiceSpec, RpcError, RpcErrorCode, SealingPublicKey,
-    SeedCopyRequest, SeedVolumeRequest, ServiceContainer, ServiceId, ServiceMode, ServiceName,
-    VolumeBirth, VolumeCopyView, VolumeOrigin,
+    ResolvedServiceSpec, RpcError, RpcErrorCode, SealingPublicKey, SeedCopyRequest,
+    SeedVolumeRequest, ServiceContainer, ServiceId, ServiceMode, ServiceName, VolumeBirth,
+    VolumeCopyView, VolumeOrigin,
 };
 use serde::Serialize;
 use thiserror::Error;
@@ -1328,7 +1328,7 @@ fn placement_seed() -> u64 {
 }
 
 /// What a Patch lands as, its plan, and what the Servers ran before it.
-type Landed<P> = (Overlay, Planned<P>, Vec<RequestedServiceSpec>);
+type Landed<P> = (Overlay, Planned<P>, Vec<ResolvedServiceSpec>);
 
 /// Land `patch` on what the Servers run now, pin its tags, and plan its Deploy. `None`
 /// when the Patch names nothing to deploy and nothing is beside it.

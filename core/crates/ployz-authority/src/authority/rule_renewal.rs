@@ -19,8 +19,8 @@ use super::{
 };
 use crate::config::ServiceBuildConfig;
 use crate::{
-    MachineId, Namespace, RequestedServiceSpec, SealedRecord, SealingPublicKey, ServiceName,
-    pending_image,
+    MachineId, Namespace, RequestedServiceSpec, ResolvedServiceSpec, SealedRecord,
+    SealingPublicKey, ServiceName, pending_image,
 };
 
 /// A signed rule with the spec each Service of it deploys as, which a Server holds together.
@@ -66,8 +66,8 @@ pub struct RulesAsked {
     pub machines: Vec<MachineId>,
     /// What the Environment's Services run now, once per distinct spec, newest first.
     #[serde(default)]
-    #[ts(optional, as = "Option<Vec<RequestedServiceSpec>>")]
-    pub running: Vec<RequestedServiceSpec>,
+    #[ts(optional, as = "Option<Vec<ResolvedServiceSpec>>")]
+    pub running: Vec<ResolvedServiceSpec>,
     /// The Services the Deploy removes.
     #[serde(default)]
     #[ts(optional, as = "Option<BTreeSet<ServiceName>>")]
@@ -226,7 +226,7 @@ impl RulesAsked {
             }
             let lands = landing.iter().find(|spec| spec.name == *name);
             let spec = templated(match lands {
-                Some(spec) => spec,
+                Some(spec) => spec.clone(),
                 None => self.runs((kept, service), templates.get(name))?,
             });
             let approved = approved(service, &spec, &kept.namespace)?;
@@ -243,20 +243,22 @@ impl RulesAsked {
     /// What a covered Service the Deploy leaves alone runs. An older client may have changed
     /// it without signing the rule, so the rule's own spec counts only while a copy runs it,
     /// or none runs.
-    fn runs<'a>(
-        &'a self,
+    fn runs(
+        &self,
         (rule, service): (&AutoDeployRule, &RuleService),
-        held: Option<&'a RequestedServiceSpec>,
-    ) -> Result<&'a RequestedServiceSpec, RuleDraftError> {
+        held: Option<&RequestedServiceSpec>,
+    ) -> Result<RequestedServiceSpec, RuleDraftError> {
         let mut newest = None;
         for spec in self.running.iter().filter(|spec| spec.name == service.name) {
-            if template(spec, &rule.namespace)? == service.template {
+            let spec = spec.to_requested();
+            if template(&spec, &rule.namespace)? == service.template {
                 newest = None;
                 break;
             }
             newest = newest.or(Some(spec));
         }
-        (newest.or(held)).ok_or_else(|| RuleDraftError::NotSaved(service.name.clone()))
+        (newest.or_else(|| held.cloned()))
+            .ok_or_else(|| RuleDraftError::NotSaved(service.name.clone()))
     }
 }
 
@@ -305,8 +307,7 @@ fn approved(
 
 /// `spec` as a rule's Server holds it: each push fills the image, and its Volumes go by the
 /// names it declares, since a spec's wire carries no scope.
-fn templated(spec: &RequestedServiceSpec) -> RequestedServiceSpec {
-    let mut spec = spec.clone();
+fn templated(mut spec: RequestedServiceSpec) -> RequestedServiceSpec {
     spec.container.image = pending_image(&spec.name);
     spec.mount_graph.unscope();
     spec
@@ -344,7 +345,10 @@ fn basis(
             })
             .collect(),
         images: Vec::new(),
-        target: added.iter().map(|added| templated(&added.spec)).collect(),
+        target: added
+            .iter()
+            .map(|added| templated(added.spec.clone()))
+            .collect(),
         volumes: PlannedVolumes::new(),
         minted: Births::new(),
     }

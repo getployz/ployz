@@ -6,7 +6,9 @@ use ployz_core::authority::{
     Signer, SignerKey, Timestamp,
 };
 use ployz_core::patch::{Base, Overlay};
-use ployz_core::{MachineId, Namespace, RequestedServiceSpec, RuleId, SealingPublicKey};
+use ployz_core::{
+    MachineId, Namespace, RequestedServiceSpec, ResolvedServiceSpec, RuleId, SealingPublicKey,
+};
 
 use crate::connect::Client;
 use crate::drive::rules::{MOST_RULES, RuleHandedOut, held};
@@ -24,7 +26,7 @@ pub struct SignedRule {
 pub(crate) struct Landing<'a> {
     pub(crate) namespace: &'a Namespace,
     /// What the Servers run now, once per distinct spec, newest first.
-    pub(crate) running: Vec<RequestedServiceSpec>,
+    pub(crate) running: Vec<ResolvedServiceSpec>,
     pub(crate) overlay: &'a Overlay,
     pub(crate) added: Vec<AddedFromGithub>,
 }
@@ -56,11 +58,11 @@ impl Landing<'_> {
     }
 }
 
-/// Each distinct spec `base` runs, as a rule's own specs are written.
-pub(crate) fn running(base: &Base) -> Vec<RequestedServiceSpec> {
+/// Each distinct spec `base` runs.
+pub(crate) fn running(base: &Base) -> Vec<ResolvedServiceSpec> {
     (base.services())
         .flat_map(|(.., specs)| specs)
-        .map(ployz_core::ResolvedServiceSpec::to_requested)
+        .cloned()
         .collect()
 }
 

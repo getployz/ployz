@@ -155,7 +155,10 @@ fn a_changed_setting_signs_the_covering_rule_again_and_keeps_the_neighbour() {
 #[test]
 fn a_neighbour_an_older_client_changed_keeps_the_settings_it_runs() {
     let mut asked = asked(vec![held(&shop())]);
-    asked.running = vec![spec("api", "older client")];
+    let mut api = serde_json::to_value(spec("api", "older client")).unwrap();
+    api["service_id"] = json!("a".repeat(32));
+    api["update"] = json!({"order": "start_first"});
+    asked.running = vec![serde_json::from_value(api).unwrap()];
     let [next] = sign(&asked, &[spec("web", "changed")]).try_into().unwrap();
     assert_eq!(greets(&next, "api"), "older client");
 }
