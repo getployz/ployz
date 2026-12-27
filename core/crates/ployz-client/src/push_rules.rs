@@ -130,13 +130,12 @@ pub async fn review(
         added,
     };
     let cluster = cluster(client).await?;
-    // A summary names no signer, so none has to be at hand to read one.
-    let signer = SignerKey::from(Signer::from_seed(&[0; 32]).public());
-    Ok(
-        (landing.draft(cluster, machines, held, signer)?.into_iter())
-            .map(|rule| rule.summary)
-            .collect(),
-    )
+    let absent_from_summaries = SignerKey::from(Signer::from_seed(&[0; 32]).public());
+    Ok((landing
+        .draft(cluster, machines, held, absent_from_summaries)?
+        .into_iter())
+    .map(|rule| rule.summary)
+    .collect())
 }
 
 /// Sign the rules `added` ship under and hand them to every Server. The Services start with

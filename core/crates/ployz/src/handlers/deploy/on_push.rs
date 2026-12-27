@@ -157,7 +157,6 @@ pub(super) async fn first_builds(
     for build in &mut builds {
         while under_way(build.ship.state) && tokio::time::Instant::now() < until {
             tokio::time::sleep(POLL).await;
-            // One unanswered read isn't how the build ended.
             let Ok(Some(now)) =
                 (authoring
                     .staging
@@ -189,9 +188,7 @@ fn failed(reason: String) -> Ship {
 
 /// ` at 1a2b3c4`, when the build's commit is known.
 fn at(ship: &Ship) -> String {
-    (ship.commit.as_ref())
-        .and_then(|commit| commit.get(..7))
-        .map_or_else(String::new, |commit| format!(" {commit}"))
+    (ship.commit.as_ref()).map_or_else(String::new, |commit| format!(" at {}", commit.short()))
 }
 
 /// Say how each first build ended.
@@ -209,11 +206,11 @@ pub(super) fn tell(builds: &[FirstBuild]) {
             ShipState::Waiting | ShipState::Building => {
                 ui::warn(format!("{service} is still building in Ployz Cloud."));
             }
-            ShipState::Failed | ShipState::Unknown if reason.is_empty() => {
-                ui::warn(format!("{service} didn't go live."));
+            ShipState::Failed => {
+                ui::warn(format!("{service} didn't go live. {reason}").trim_end());
             }
-            ShipState::Failed | ShipState::Unknown => {
-                ui::warn(format!("{service} didn't go live. {reason}"));
+            ShipState::Unknown => {
+                ui::warn(format!("{service} may not be live. {reason}").trim_end());
             }
         }
     }

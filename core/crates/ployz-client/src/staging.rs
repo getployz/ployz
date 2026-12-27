@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use std::sync::Arc;
 
-use ployz_core::authority::ServiceSource;
+use ployz_core::authority::{CommitSha, ServiceSource};
 use ployz_core::patch::{Patch, PatchError};
 use ployz_core::{Namespace, RpcErrorCode, SealingPublicKey, ServiceName};
 use reqwest::Method;
@@ -65,7 +65,7 @@ struct Saved {
 pub struct Ship {
     pub state: ShipState,
     #[serde(default)]
-    pub commit: Option<String>,
+    pub commit: Option<CommitSha>,
     /// Why it didn't go live, or what to know though it did.
     #[serde(default)]
     pub reason: Option<String>,
