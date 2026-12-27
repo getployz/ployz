@@ -8,12 +8,12 @@ import { toErrorMessage } from "#/lib/error-message";
 import { listNames } from "#/lib/plural";
 import { shortSha } from "#/lib/short-sha";
 import { cn } from "#/lib/utils";
+import { isBuiltImage } from "#/modules/drafts/staged-source";
 import { organizationStateQueryOptions } from "#/modules/organization/organization-state.queries";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import { problemOf } from "#/modules/passkeys/passkey-statement";
 import { formatRelativeTime } from "#/utils/relative-time";
 import { DeployContext } from "../deploy-context";
-import { built } from "../deploy-plan";
 import { type BranchRule, signEnd } from "../deploy-on-push";
 import { pushedServicesQueryOptions } from "../deploy-on-push.queries";
 import type { LastPush } from "../deploy-on-push.server";
@@ -195,7 +195,7 @@ export function ServiceDeployOnPush({ namespace, service, tap }: { namespace: st
   const { offered, every, rules, settled, unread, lastOf } = useBranchRules(namespace);
   const covering = rules.filter((rule) => rule.services.includes(service));
   const installed = useLiveNamespace(namespace).data?.installed ?? [];
-  const ended = endedFor(every, service, new Set(installed.filter(({ container }) => built(container.image)).map(({ name }) => name)));
+  const ended = endedFor(every, service, new Set(installed.filter(({ container }) => isBuiltImage(container.image)).map(({ name }) => name)));
   if (!offered || (covering.length === 0 && ended === null && !unread)) return null;
   return (
     <section className="flex flex-col gap-2">

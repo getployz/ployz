@@ -7,7 +7,7 @@
 import type { Patch, PatchConflict, RequestedServiceSpec, RuleInstall, SignedLine, Signed, StagedFile } from "@ployz/sdk";
 import type { AddedFromGithub, RulesAsked, RuleSummary } from "@ployz/sdk/authority";
 import { alreadyRuns, overlayPatch, signedLines, stagedFiles } from "@ployz/sdk/config";
-import { engineSources, pendingImage, type StagedSources } from "#/modules/drafts/staged-source";
+import { engineSources, isBuiltImage, pendingImage, type StagedSources } from "#/modules/drafts/staged-source";
 import { silentServers, secretWarnings, type LastKnown } from "./deploy-summary";
 import type { LiveNamespace } from "./live-cluster";
 import { discardedFrom, type PushReview, signingNow } from "./push-rules";
@@ -16,9 +16,6 @@ const DIGEST = /@sha256:[0-9a-f]{64}$/u;
 
 /** Whether `image` names its content, as a Server pulls it. */
 export const byDigest = (image: string) => DIGEST.test(image);
-
-/** Whether `image` is one a Server built, as `ployz_core::is_built_image` reads it. */
-export const built = (image: string) => image.startsWith("ployz-build/");
 
 /** Whether `pin` is `tag` pinned to a digest, as `ployz_core::authority::deploy::pins_tag` reads it. */
 export const pinsTag = (tag: string, pin: string) => pin.startsWith(`${tag}@`) && byDigest(pin) && pin.length === tag.length + 72;
@@ -74,7 +71,7 @@ export function prepare(staged: Patch, live: LiveNamespace, sealedHere: Iterable
     else added.push({ spec, source });
   }
   if (specs.length === 0 && added.length === 0 && landed.removals.length === 0) return { kind: "nothing" };
-  const tags = [...new Set(specs.map((spec) => spec.container.image).filter((image) => !byDigest(image) && !built(image)))];
+  const tags = [...new Set(specs.map((spec) => spec.container.image).filter((image) => !byDigest(image) && !isBuiltImage(image)))];
   return {
     kind: "ready", lines: signedLines(staged, live.installed, live.complete, sealedHere, live.stopped, live.replaced),
     files: stagedFiles(staged, live.installed, live.complete), specs, added, turnsOn: null, removals: landed.removals, tags };
@@ -100,7 +97,7 @@ export function pinSpecs(specs: ReadonlyArray<RequestedServiceSpec>, pins: Reado
       continue;
     }
     // A build's name alone would run whatever a later push put under it.
-    if (built(image)) return { ok: false, why: `${spec.name} has no GitHub branch to build from here. Discard it and add it from GitHub again. Nothing was signed.` };
+    if (isBuiltImage(image)) return { ok: false, why: `${spec.name} has no GitHub branch to build from here. Discard it and add it from GitHub again. Nothing was signed.` };
     const pin = byTag.get(image);
     if (pin === undefined) return { ok: false, why: `No digest was read for ${image}. Nothing was signed.` };
     pinned.push({ ...spec, container: { ...spec.container, image: pin } });
