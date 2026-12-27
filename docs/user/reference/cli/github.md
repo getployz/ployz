@@ -102,7 +102,7 @@ Examples:
 
 ## ployz github rule ls
 
-List each branch that deploys an Environment's Services on push, as the Servers hold it, and each one turned off.
+List each branch that deploys an Environment's Services on push, as the Servers hold it, and each one turned off. A branch is off once every Server it deploys on said so.
 
 ```sh
 ployz github rule ls [OPTIONS]
