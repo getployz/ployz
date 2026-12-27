@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS version_runs (
     PRIMARY KEY (namespace, name, version)
 );
 CREATE INDEX IF NOT EXISTS version_runs_version ON version_runs (version);
+CREATE INDEX IF NOT EXISTS version_runs_name_in ON version_runs (namespace, name, in_created_at);
+CREATE INDEX IF NOT EXISTS version_runs_service_in ON version_runs (namespace, service_id, in_created_at);
 ";
 
 /// The versions among `signed` that sign `digest`, leaving out the parents they edit.
@@ -252,7 +254,9 @@ pub(super) fn applied(
 
 /// What this Machine remembers of each version `request` names, in its order. The Service's
 /// other versions count under its name or its ID, so a rename keeps them. A copy that is Out
-/// holds no version: only its removal follows, however long a silent Server delays that.
+/// holds no version: only its removal follows, however long a silent Server delays that. Each
+/// newest copy is one seek, as an `OR` over the name and the IDs reads every run in the
+/// Namespace.
 pub(super) fn recall(
     connection: &Connection,
     request: &RecallVersionsRequest,
@@ -261,9 +265,14 @@ pub(super) fn recall(
         "SELECT (SELECT MAX(last_run) FROM version_runs WHERE version = ?1), \
          EXISTS (SELECT 1 FROM copy_versions, json_each(copy_versions.versions) AS made WHERE made.value = ?1 \
           AND copy_versions.id NOT IN (SELECT id FROM rotations WHERE rotation = '\"out\"')), \
-         (SELECT MAX(in_created_at) FROM version_runs WHERE version != ?1 AND namespace = ?2 \
-          AND (name = ?3 OR service_id = ?4 \
-               OR service_id IN (SELECT service_id FROM version_runs WHERE version = ?1)))",
+         (SELECT MAX(newest) FROM \
+          (SELECT MAX(in_created_at) AS newest FROM version_runs \
+           WHERE version != ?1 AND namespace = ?2 AND name = ?3 \
+           UNION ALL \
+           SELECT (SELECT MAX(in_created_at) FROM version_runs \
+                   WHERE version != ?1 AND namespace = ?2 AND service_id = service.id) \
+           FROM (SELECT ?4 AS id UNION SELECT service_id FROM version_runs WHERE version = ?1) \
+           AS service))",
     )?;
     let memories = request.versions.iter().map(|version| {
         memory.query_row(

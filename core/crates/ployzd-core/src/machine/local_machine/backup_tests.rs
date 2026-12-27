@@ -542,3 +542,95 @@ async fn a_server_keeps_the_bucket_it_installed_after_the_approving_device_is_re
         Err(Error::SettingConflict(_))
     ));
 }
+
+#[tokio::test]
+async fn an_unreadable_backup_or_catalog_hides_and_shifts_no_other_in_the_listing() {
+    use ployz_core::backup::{Catalog, CatalogEntry, Manifest, ManifestDigest, Tier};
+    use uuid::Uuid;
+
+    let bucket = Bucket::in_memory();
+    let keys = SealingKey::generate().backup_keys();
+    let [first, unopenable, empty, last] =
+        [1, 2, 3, 4].map(|byte| VolumeOrigin::from_bytes([byte; 32]));
+    let manifest_key = |volume, upload| {
+        crate::bucket::attempt_prefix(volume, upload, Uuid::from_u128(upload.into()))
+            .join("manifest")
+    };
+    for (volume, uploads, bounds) in [
+        (first, 4, 100),
+        (unopenable, 4, 200),
+        (empty, 0, 300),
+        (last, 4, 400),
+    ] {
+        let mut listed = Vec::new();
+        for upload in 0..uploads {
+            let manifest = Manifest {
+                volume,
+                upload,
+                tier: Tier::Monthly,
+                snapped: 1_765_000_000 + upload / 2,
+                attempt: Uuid::from_u128(upload.into()),
+                guid: upload + 1,
+                base: None,
+                record: RecordDigest::of_body("{}"),
+                bound: bounds + upload,
+                chunks: vec![1],
+            };
+            let sealed = keys.seal(&manifest).unwrap();
+            listed.push(CatalogEntry {
+                upload,
+                attempt: manifest.attempt,
+                manifest: ManifestDigest::of(&sealed),
+                tier: manifest.tier,
+                snapped: manifest.snapped,
+                guid: manifest.guid,
+                base: None,
+            });
+            bucket
+                .put(&manifest_key(volume, upload), sealed)
+                .await
+                .unwrap();
+        }
+        let catalog = Catalog {
+            volume,
+            next: uploads,
+            listed,
+            pending: Vec::new(),
+        };
+        let sealed = keys.seal(&catalog).unwrap();
+        bucket
+            .put(&crate::bucket::catalog_key(volume), sealed)
+            .await
+            .unwrap();
+    }
+    bucket.delete(&manifest_key(first, 0)).await.unwrap();
+    bucket
+        .put(&manifest_key(first, 2), b"corrupt".to_vec())
+        .await
+        .unwrap();
+    bucket
+        .put(&crate::bucket::catalog_key(unopenable), b"corrupt".to_vec())
+        .await
+        .unwrap();
+
+    let listed: Vec<_> = listed_volumes(&bucket, &keys)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|BucketVolume { volume, backups }| {
+            let backups: Vec<_> = backups
+                .iter()
+                .map(|backup| (backup.upload, backup.bound))
+                .collect();
+            (volume, backups)
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (first, vec![(3, 103), (1, 101)]),
+            (empty, vec![]),
+            (last, vec![(2, 402), (3, 403), (0, 400), (1, 401)]),
+        ]
+    );
+}

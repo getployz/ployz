@@ -69,7 +69,7 @@ KINDS = {
     "ployzd": Kind("ployzd", ("ployzd",), ("ployzd",), "dev-debug0-strip-v1", machine=True),
     "ployz": Kind("ployz", ("ployz",), ("ployz",), "dev-debug0-strip-v1"),
 }
-WORKSPACE = ("Cargo.toml", "Cargo.lock", ".cargo", "rust-toolchain.toml")
+WORKSPACE = ("Cargo.toml", "Cargo.lock", ".cargo", "rust-toolchain.toml", "vendor")
 # Files outside core/ a crate's build script embeds, keyed by crate.
 EMBEDDED = {
     "ployz-agent-tools": ("../docs/user",),

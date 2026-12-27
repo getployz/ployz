@@ -42,7 +42,7 @@ def select(paths, event):
 
 def after_merge(paths):
     cargo_changed = any(
-        path.startswith("core/.cargo/") or (path.startswith("core/") and Path(path).name in {"Cargo.toml", "Cargo.lock"})
+        path.startswith(("core/.cargo/", "core/vendor/")) or (path.startswith("core/") and Path(path).name in {"Cargo.toml", "Cargo.lock"})
         for path in paths
     )
     if cargo_changed and not release_inputs_changed(paths):

@@ -177,7 +177,11 @@ async fn each_ready_start_waits_for_the_switch_before_it_completes() {
     let mut frames = Vec::new();
     while let Ok(event) = rx.try_recv() {
         if let DeployEvent::Progress { rows, .. } = event {
-            frames.push(rows.into_iter().map(|row| row.status).collect::<Vec<_>>());
+            frames.push(
+                rows.iter()
+                    .map(|row| row.status.clone())
+                    .collect::<Vec<_>>(),
+            );
         }
     }
     let switch = frames

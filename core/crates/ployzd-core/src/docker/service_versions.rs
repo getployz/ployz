@@ -376,6 +376,47 @@ mod tests {
         assert_eq!(signed, [kept.digest]);
     }
 
+    /// A version stays replaced across a rename: a newer copy counts under the name asked
+    /// about, under the Service ID asked about, or under the ID the version itself ran as.
+    #[tokio::test]
+    async fn a_newer_copy_replaces_a_version_under_its_name_or_either_id() {
+        let service = |minor, name: &str, id: &str| {
+            let mut spec = serde_json::to_value(spec(minor)).unwrap();
+            spec["name"] = json!(name);
+            spec["service_id"] = json!(id.repeat(32));
+            serde_json::from_value::<ResolvedServiceSpec>(spec).unwrap()
+        };
+        let app = app();
+        for (newer, asked, replaced) in [
+            (("web", "c"), ("web", "d"), true),
+            (("api", "c"), ("site", "c"), true),
+            (("api", "b"), ("site", "d"), true),
+            (("api", "c"), ("web", "b"), false),
+        ] {
+            let store = store().await;
+            let (old, new) = (service(1, "web", "b"), service(2, newer.0, newer.1));
+            let version = kept(&old);
+            for (id, spec, kept) in [(1, &old, &version), (2, &new, &kept(&new))] {
+                let copy = store.test_made(id, (&app, spec), Some(kept)).await;
+                store.test_went_in(&copy).await;
+            }
+            let asked_as = service(1, asked.0, asked.1);
+            let request = RecallVersionsRequest {
+                namespace: app.clone(),
+                service: asked_as.name,
+                service_id: asked_as.service_id,
+                versions: vec![VersionId::of(version.signed.first().unwrap())],
+                rule: None,
+            };
+            let memories = store.recall_versions(request).await.unwrap();
+            let [memory] = memories.as_slice() else {
+                panic!("one memory: {memories:?}");
+            };
+            assert!(memory.last_run.is_some());
+            assert_eq!(memory.overtaken.is_some(), replaced, "{newer:?} {asked:?}");
+        }
+    }
+
     /// Whatever an earlier release did here, before this one or after a downgrade, the ledger
     /// catches up at the start: a version it kept ran, a copy it left is held and one it
     /// removed is not, and the next copy to go In replaces those with no copy left.

@@ -24,6 +24,8 @@ mod drain_copy;
 #[cfg(test)]
 mod harness;
 #[cfg(test)]
+mod held_rows;
+#[cfg(test)]
 mod join_consumption;
 #[cfg(test)]
 mod machine_order;
