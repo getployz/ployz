@@ -7,8 +7,8 @@ use futures_util::{StreamExt, stream};
 use ployz_build::remote::{SourceAuthority, SourceBuild};
 use ployz_core::{
     BUILD_REPOSITORY_PREFIX, BUILD_SOURCE_HELD_RULE_CAPABILITY, EnvironmentValues, GithubToken,
-    HoldRuleRequest, ListRulesRequest, MachineId, MachineName, MachineTarget, Namespace,
-    RequestedServiceSpec, RpcError, RuleId, RuleInstall, ServiceName,
+    HoldRuleRequest, ListRulesRequest, MachineFailure, MachineId, MachineName, MachineObservation,
+    MachineTarget, Namespace, RequestedServiceSpec, RpcError, RuleId, RuleInstall, ServiceName,
     authority::{
         AutoDeployRule, BuildStage, CommitSha, KeptRule, RuleEvidence, RuleProof, Signed,
         rule::RuleEvent,
@@ -59,6 +59,8 @@ pub struct PushRule {
     pub rule: RuleId,
     pub namespace: Namespace,
     pub source: RuleBranch,
+    /// `owner/name`, as the person who signed the rule read it.
+    pub repository: String,
     pub services: Vec<ServiceName>,
 }
 
@@ -182,17 +184,22 @@ struct Listed {
     holders: BTreeSet<MachineId>,
 }
 
-/// The live rules any answering Server holds, newest generation of each, with the Servers
-/// that answered with exactly it.
-async fn listed(client: &mut Client) -> Result<Vec<Listed>, RpcError> {
+/// What each Server answered when asked for its rules, in Cluster order.
+pub(super) struct Answers {
+    pub(super) machines: Vec<MachineObservation>,
+    pub(super) held: Vec<(MachineId, Vec<RuleInstall>)>,
+    pub(super) failures: Vec<MachineFailure<RpcError>>,
+}
+
+/// Ask every Server for the rules it holds, refusing when none answers.
+pub(super) async fn ask_all(client: &mut Client) -> Result<Answers, RpcError> {
     let machines = client.machines().await.map_err(crate::connect::rpc_error)?;
-    let mut rules: BTreeMap<RuleId, Listed> = BTreeMap::new();
-    let mut answered = false;
-    let mut answers_in_cluster_order = stream::iter(machines)
+    let ids: Vec<MachineId> = machines.iter().map(|machine| machine.machine.id).collect();
+    let mut answers_in_cluster_order = stream::iter(ids)
         .map(|machine| {
             let mut client = client.clone();
             async move {
-                let target = MachineTarget::from(&machine.machine.id);
+                let target = MachineTarget::from(&machine);
                 let call = Call::read()
                     .to(&target)
                     .budget(crate::connect::target_read_timeout());
@@ -203,23 +210,43 @@ async fn listed(client: &mut Client) -> Result<Vec<Listed>, RpcError> {
             }
         })
         .buffered(READ_AT_ONCE);
-    while let Some((machine, answer)) = answers_in_cluster_order.next().await {
-        let held = match answer {
-            Ok(held) => held,
+    let (mut held, mut failures) = (Vec::new(), Vec::new());
+    while let Some((machine_id, answer)) = answers_in_cluster_order.next().await {
+        match answer {
+            Ok(answer) => held.push((machine_id, answer.rules)),
             Err(error) => {
-                tracing::warn!(%error, machine = %machine.machine.id, "could not list a Server's rules");
-                continue;
+                tracing::warn!(%error, machine = %machine_id, "could not list a Server's rules");
+                let error = crate::connect::rpc_error(error);
+                failures.push(MachineFailure { machine_id, error });
             }
-        };
-        answered = true;
-        for install in held.rules {
+        }
+    }
+    drop(answers_in_cluster_order);
+    if held.is_empty() {
+        return Err(RpcError::unavailable(
+            "No Server answered when asked for its automatic deploy rules.",
+        ));
+    }
+    Ok(Answers {
+        machines,
+        held,
+        failures,
+    })
+}
+
+/// The live rules any answering Server holds, newest generation of each, with the Servers
+/// that answered with exactly it.
+async fn listed(client: &mut Client) -> Result<Vec<Listed>, RpcError> {
+    let mut rules: BTreeMap<RuleId, Listed> = BTreeMap::new();
+    for (machine, installs) in ask_all(client).await?.held {
+        for install in installs {
             let Ok(body) = install.rule.open() else {
                 continue;
             };
             let listed = Listed {
                 signed: install.rule,
                 templates: install.templates,
-                holders: BTreeSet::from([machine.machine.id]),
+                holders: BTreeSet::from([machine]),
                 body,
             };
             match rules.entry(listed.body.rule) {
@@ -231,16 +258,11 @@ async fn listed(client: &mut Client) -> Result<Vec<Listed>, RpcError> {
                     if listed.body.generation > known.body.generation {
                         *known = listed;
                     } else if listed.signed == known.signed {
-                        known.holders.insert(machine.machine.id);
+                        known.holders.insert(machine);
                     }
                 }
             }
         }
-    }
-    if !answered {
-        return Err(RpcError::unavailable(
-            "No Server answered when asked for its automatic deploy rules.",
-        ));
     }
     Ok(rules
         .into_values()
@@ -249,7 +271,7 @@ async fn listed(client: &mut Client) -> Result<Vec<Listed>, RpcError> {
 }
 
 /// The branch whose pushes `rule` deploys, if it deploys any.
-fn pushed_from(rule: &AutoDeployRule) -> Option<RuleBranch> {
+pub(super) fn pushed_from(rule: &AutoDeployRule) -> Option<RuleBranch> {
     let source = rule.source.github()?;
     (source.events.contains(&RuleEvent::Push)).then(|| RuleBranch {
         repository_id: source.repository_id,
@@ -265,6 +287,7 @@ pub(super) async fn push_rules(client: &mut Client) -> Result<Vec<PushRule>, Rpc
             Some(PushRule {
                 rule: body.rule,
                 source: pushed_from(&body)?,
+                repository: body.source.github()?.repository.clone(),
                 services: (body.services.iter())
                     .map(|service| service.name.clone())
                     .collect(),

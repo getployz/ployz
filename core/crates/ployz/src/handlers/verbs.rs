@@ -597,14 +597,14 @@ pub(crate) const GITHUB_RULE_LS: Verb = Verb::cloud(
     "github rule ls",
     Never,
     github_rule::ls_command,
-    Run::Result(unavailable::result),
+    Run::Result(github_rule::ls),
 )
 .docs("reference/cli/github.md");
 pub(crate) const GITHUB_RULE_END: Verb = Verb::cloud(
     "github rule end",
     Never,
     github_rule::end_command,
-    Run::Result(unavailable::result),
+    Run::Result(github_rule::end),
 )
 .docs("reference/cli/github.md");
 pub(crate) const GITHUB_TREE: Verb = Verb::cloud(
