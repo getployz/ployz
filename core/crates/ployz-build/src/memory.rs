@@ -48,6 +48,9 @@ pub(crate) fn explain(
     limit: Option<u64>,
     error: BuildError,
 ) -> BuildError {
+    if !blamable(&error) {
+        return error;
+    }
     let docker = docker.releasing();
     let host_ran_out = match docker.run(
         "read the build's memory events",
@@ -72,8 +75,31 @@ pub(crate) fn explain(
     }
 }
 
+/// [`explain`] for a helper container `id`, whose own end is all the evidence there is.
+pub(crate) fn explain_helper(
+    docker: &Docker<'_>,
+    id: &str,
+    limit: Option<u64>,
+    error: BuildError,
+) -> BuildError {
+    if blamable(&error) && killed(docker, id) {
+        BuildError::OutOfMemory {
+            limit,
+            host_ran_out: false,
+            cause: Box::new(error),
+        }
+    } else {
+        error
+    }
+}
+
+/// A cancelled or timed out Build ended for that reason, whatever the kernel killed.
+const fn blamable(error: &BuildError) -> bool {
+    matches!(error, BuildError::Docker { .. } | BuildError::Step { .. })
+}
+
 /// Whether Docker saw the kernel kill a process of container `id` for memory.
-pub(crate) fn killed(docker: &Docker<'_>, id: &str) -> bool {
+fn killed(docker: &Docker<'_>, id: &str) -> bool {
     docker
         .releasing()
         .run(

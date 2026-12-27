@@ -387,10 +387,7 @@ impl<'a> Builder<'a> {
                 .docker
                 .run_started("the build", &borrowed, Streams::Inherited, started)
                 .map(|_| ())
-                .map_err(|error| match error {
-                    BuildError::Docker { .. } => self.explain(error),
-                    error => error,
-                });
+                .map_err(|error| self.explain(error));
         };
         // Structured progress: every consumer sees BuildKit's own step tree.
         // The flag and its parser live together so they cannot drift apart;

@@ -301,15 +301,8 @@ fn prepare_container(
                     &["start", "--attach", name],
                     Streams::Inherited,
                 )
-                .map_err(|error| match error {
-                    BuildError::Docker { .. } if crate::memory::killed(docker, name) => {
-                        BuildError::OutOfMemory {
-                            limit: resources.memory_limit(),
-                            host_ran_out: false,
-                            cause: Box::new(error),
-                        }
-                    }
-                    error => error,
+                .map_err(|error| {
+                    crate::memory::explain_helper(docker, name, resources.memory_limit(), error)
                 })?;
             docker.run(
                 "read the Railpack plan",
