@@ -355,6 +355,7 @@ fn a_joined_row_presents_its_forget_within_what_a_server_checks() {
                 .collect(),
             source_built: None,
             source_tag: None,
+            commit: None,
             kept_at: Timestamp::from_millis(kept_at).unwrap(),
         }
     };
@@ -602,6 +603,7 @@ async fn silent_servers_hold_a_read_of_kept_versions_once_and_hide_no_other_serv
         signed: vec![version(digest)],
         source_built: None,
         source_tag: None,
+        commit: None,
         kept_at: Timestamp::from_millis(1).unwrap(),
     };
     let servers = [1, 2, 3].map(machine);

@@ -5,6 +5,11 @@ import { defineEvent } from "#/modules/inngest/define-event";
 export const branchToShip = Schema.Struct({ repositoryId: githubIdSchema, branch: githubBranchNameSchema });
 export type BranchToShip = typeof branchToShip.Type;
 
+const serviceRef = Schema.Struct({ namespace: githubNonEmptyStringSchema, service: githubNonEmptyStringSchema });
+/** A branch, and the only Services its newest commit ships to; without them, every one its rules cover. */
+const branchBuild = Schema.Struct({ ...branchToShip.fields, services: Schema.optional(Schema.Array(serviceRef)) });
+export type BranchBuild = typeof branchBuild.Type;
+
 /** How long one drive's run may take before Inngest cancels it. */
 export const DRIVE_LIMIT_HOURS = 2;
 
@@ -17,6 +22,10 @@ const signedPlan = {
   firstCopies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   /** The staged Patch the plan ships, which leaves staging once every Server ran the plan under its lease. */
   shipped: Schema.optional(Schema.String),
+  /** When a person handed it over, by the database's clock in Unix milliseconds. */
+  handedAt: Schema.optional(Schema.Number),
+  /** What was deployed of the same staged fields before this plan was signed, the newest last. What they set isn't someone else's change. */
+  after: Schema.optional(Schema.Array(Schema.String)),
 };
 
 /**
@@ -33,9 +42,9 @@ export const DriveAsk = Schema.Union([
     kind: Schema.Literal("signed"),
     ...signedPlan,
     /** Branches whose newest commit ships once this plan's Deploy landed: those of the rules a Server took beside it. */
-    ships: Schema.optional(Schema.Array(branchToShip)),
+    ships: Schema.optional(Schema.Array(branchBuild)),
     /**
-     * The other branches of the rules signed beside this plan. One whose push the plan takes the place of ships again
+     * The branches of the rules signed beside this plan. What a push shipped and the plan takes the place of ships again
      * once the plan is done, because the plan names the image the person saw.
      */
     overtakes: Schema.optional(Schema.Array(branchToShip)),
@@ -47,7 +56,7 @@ export const DriveAsk = Schema.Union([
     /** The plan signed beside them; with none, what ships goes straight away. */
     plan: Schema.optional(Schema.Struct(signedPlan)),
     /** The branches of Services added from GitHub, which alone ship; without it, every branch of the rules does. */
-    builds: Schema.optional(Schema.Array(branchToShip)),
+    builds: Schema.optional(Schema.Array(branchBuild)),
   }),
   Schema.Struct({
     kind: Schema.Literal("push"),
@@ -56,8 +65,10 @@ export const DriveAsk = Schema.Union([
     repository: githubNonEmptyStringSchema,
     branch: githubBranchNameSchema,
     commit: githubExactShaSchema,
+    /** When Cloud heard of it, by the database's clock in Unix milliseconds. */
+    sentAt: Schema.optional(Schema.Number),
   }),
-  Schema.Struct({ kind: Schema.Literal("head"), ...branchToShip.fields }),
+  Schema.Struct({ kind: Schema.Literal("head"), ...branchBuild.fields }),
   Schema.Struct({ kind: Schema.Literal("follow") }),
 ]);
 export type DriveAsk = typeof DriveAsk.Type;

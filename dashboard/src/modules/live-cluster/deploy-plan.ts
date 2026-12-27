@@ -4,23 +4,26 @@
  * Service in one passkey prompt. Nothing here takes a spec from Cloud: Cloud only names each tag's digest, which must be
  * that tag by digest, and the person reads the whole reference.
  */
-import type { Patch, PatchConflict, RequestedServiceSpec, RuleInstall, SignedLine, Signed, StagedFile } from "@ployz/sdk";
-import type { AddedFromGithub, RulesAsked } from "@ployz/sdk/authority";
-import { alreadyRuns, overlayPatch, signedLines, stagedFiles } from "@ployz/sdk/config";
-import { engineSources, pendingImage, type StagedSources } from "#/modules/drafts/staged-source";
+import type { Patch, PatchConflict, RequestedServiceSpec, ResolvedServiceSpec, RuleInstall, SignedLine, Signed, StagedFile } from "@ployz/sdk";
+import type { AddedFromGithub, RulesAsked, RuleSummary } from "@ployz/sdk/authority";
+import { alreadyRuns, editsTo, overlayPatch, signedLines, stagedFiles } from "@ployz/sdk/config";
+import { hashKey } from "@tanstack/react-query";
+import { engineSources, isBuiltImage, pendingImage, type StagedSources } from "#/modules/drafts/staged-source";
 import { silentServers, secretWarnings, type LastKnown } from "./deploy-summary";
 import type { LiveNamespace } from "./live-cluster";
-import { discardedFrom, type PushReview, signingNow } from "./push-rules";
+import { discardedFrom, type PushReview, signingNow, startedBy } from "./push-rules";
+import type { KeptVersion } from "./service-versions";
 
 const DIGEST = /@sha256:[0-9a-f]{64}$/u;
 
 /** Whether `image` names its content, as a Server pulls it. */
 export const byDigest = (image: string) => DIGEST.test(image);
 
-const built = (image: string) => image.startsWith("ployz-build/");
-
 /** Whether `pin` is `tag` pinned to a digest, as `ployz_core::authority::deploy::pins_tag` reads it. */
 export const pinsTag = (tag: string, pin: string) => pin.startsWith(`${tag}@`) && byDigest(pin) && pin.length === tag.length + 72;
+
+/** A branch that deploys on push again, by the rule a person ended for it. */
+export type TurnsOn = { readonly rule: string; readonly repositoryId: number; readonly branch: string };
 
 export type Prepared =
   | { readonly kind: "nothing" }
@@ -34,6 +37,7 @@ export type Prepared =
     readonly specs: ReadonlyArray<RequestedServiceSpec>;
     /** Each new Service that builds from GitHub: a rule covers it, and its first build starts it. */
     readonly added: ReadonlyArray<AddedFromGithub>;
+    readonly turnsOn: TurnsOn | null;
     readonly removals: ReadonlyArray<string>;
     /** The tags to pin before signing. */
     readonly tags: ReadonlyArray<string>;
@@ -55,9 +59,11 @@ export function ranOf(staged: Patch, live: LiveNamespace): Patch | null {
   return ran;
 }
 
-/** `staged` landed on what this browser read, or why it can't deploy yet. */
-export function prepare(staged: Patch, live: LiveNamespace, sealedHere: Iterable<string>, sources: StagedSources = {}): Prepared {
-  const landed = overlayPatch(staged, live.installed, live.complete, copiesOf(live), live.lastRan);
+/** `staged` landed on what this browser read, or why it can't deploy yet. `handed` is what was already deployed from it. */
+export function prepare(
+  staged: Patch, live: LiveNamespace, sealedHere: Iterable<string>, sources: StagedSources = {}, handed: ReadonlyArray<Patch> = [],
+): Prepared {
+  const landed = overlayPatch(staged, live.installed, live.complete, copiesOf(live), live.lastRan, handed);
   if (landed.conflicts.length > 0) return { kind: "conflicts", conflicts: landed.conflicts };
   const builds = engineSources(sources);
   const added: AddedFromGithub[] = [];
@@ -69,11 +75,14 @@ export function prepare(staged: Patch, live: LiveNamespace, sealedHere: Iterable
     else added.push({ spec, source });
   }
   if (specs.length === 0 && added.length === 0 && landed.removals.length === 0) return { kind: "nothing" };
-  const tags = [...new Set(specs.map((spec) => spec.container.image).filter((image) => !byDigest(image) && !built(image)))];
+  const tags = [...new Set(specs.map((spec) => spec.container.image).filter((image) => !byDigest(image) && !isBuiltImage(image)))];
   return {
-    kind: "ready", lines: signedLines(staged, live.installed, live.complete, sealedHere, live.stopped, live.replaced),
-    files: stagedFiles(staged, live.installed, live.complete), specs, added, removals: landed.removals, tags };
+    kind: "ready", lines: signedLines(staged, live.installed, live.complete, sealedHere, live.stopped, live.replaced, handed),
+    files: stagedFiles(staged, live.installed, live.complete), specs, added, turnsOn: null, removals: landed.removals, tags };
 }
+
+/** Deploy on push turned on again, alone: nothing staged is signed beside it. */
+const turningOn = (turnsOn: TurnsOn): Prepared => ({ kind: "ready", lines: [], files: [], specs: [], added: [], turnsOn, removals: [], tags: [] });
 
 export type Pinned = { readonly ok: true; readonly specs: RequestedServiceSpec[]; readonly pins: ReadonlyArray<{ readonly tag: string; readonly image: string }> }
   | { readonly ok: false; readonly why: string };
@@ -92,7 +101,7 @@ export function pinSpecs(specs: ReadonlyArray<RequestedServiceSpec>, pins: Reado
       continue;
     }
     // A build's name alone would run whatever a later push put under it.
-    if (built(image)) return { ok: false, why: `${spec.name} has no GitHub branch to build from here. Discard it and add it from GitHub again. Nothing was signed.` };
+    if (isBuiltImage(image)) return { ok: false, why: `${spec.name} has no GitHub branch to build from here. Discard it and add it from GitHub again. Nothing was signed.` };
     const pin = byTag.get(image);
     if (pin === undefined) return { ok: false, why: `No digest was read for ${image}. Nothing was signed.` };
     pinned.push({ ...spec, container: { ...spec.container, image: pin } });
@@ -100,12 +109,17 @@ export function pinSpecs(specs: ReadonlyArray<RequestedServiceSpec>, pins: Reado
   return { ok: true, specs: pinned, pins: [...byTag].map(([tag, image]) => ({ tag, image })) };
 }
 
-/** Staging as it stood when a person asked to deploy it or opened Details. Later edits wait for the next Deploy. */
-export type Review = {
+/** What to sign alone: a part of staging, or deploy on push turned on again. */
+export type Part = {
   /** What is signed: every staged change, or only a part such as the new Services that make a template's Volumes. */
   readonly signs: Patch;
   /** Staging's own copy of `signs`, which leaves staging once it runs. */
   readonly staged: Patch;
+  readonly turnsOn?: TurnsOn;
+};
+
+/** Staging as it stood when a person asked to deploy it or opened Details. Later edits wait for the next Deploy. */
+export type Review = Part & {
   readonly prepared: Prepared;
   /** Each secret handed over or address hidden, in a sentence. */
   readonly warnings: ReturnType<typeof secretWarnings>;
@@ -114,29 +128,60 @@ export type Review = {
 };
 
 export function reviewOf(
-  { signs, staged }: Pick<Review, "signs" | "staged">, live: LiveNamespace, sealedHere: Iterable<string>, sources: StagedSources = {},
+  part: Part, live: LiveNamespace, sealedHere: Iterable<string>, sources: StagedSources = {}, handed: ReadonlyArray<Patch> = [],
 ): Review {
-  const prepared = prepare(signs, live, sealedHere, sources);
+  const { signs, turnsOn } = part;
+  const prepared = turnsOn === undefined ? prepare(signs, live, sealedHere, sources, handed) : turningOn(turnsOn);
   const silent = live.unanswered.map(({ name }) => name);
   return {
-    signs, staged, prepared, silent, running: new Set(live.installed.map((spec) => spec.name)),
+    ...part, prepared, silent, running: new Set(live.installed.map((spec) => spec.name)),
     warnings: prepared.kind === "ready" ? secretWarnings(signs, prepared.lines, silent) : [],
   };
 }
 
-/** What had to be asked before a Review can be signed: each tag's digest, what each silent Server last held, and the rules the Servers hold. */
-export type Checked = { readonly pinned: Pinned; readonly affected: string | null; readonly push: PushReview };
+/** Each running Service `signs` gives an exact image and more, which may be a rollback that brings settings back. */
+export const rollbacksToCheck = ({ services = {} }: Patch) => Object.entries(services).flatMap(([id, change]) => {
+  if (!("edit" in change)) return [];
+  const { name, edits } = change.edit;
+  const image = edits.flatMap((edit) => "image" in edit && byDigest(edit.image.to) ? [edit.image.to] : [])[0];
+  return image === undefined || edits.length === 1 ? [] : [{ id, name, image, settings: edits.filter((edit) => !("image" in edit)) }];
+});
 
-export const checkedOf = ({ signs }: Review, pinned: Pinned, known: ReadonlyArray<LastKnown>, push: PushReview): Checked => ({ pinned, affected: silentServers(signs, known), push });
+/** Whether `rollback` brings back any setting that one of the `kept` versions of its Service had beside its image. */
+export function bringsBackSettings(
+  { image, settings }: ReturnType<typeof rollbacksToCheck>[number], running: ResolvedServiceSpec, kept: ReadonlyArray<KeptVersion>,
+) {
+  const staged = new Set(settings.map((edit) => hashKey([edit])));
+  return kept.some(({ spec }) => {
+    if (spec.container.image !== image) return false;
+    try {
+      return editsTo(running, spec).some((edit) => staged.has(hashKey([edit])));
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * What had to be asked before a Review can be signed: each tag's digest, what each silent Server last held, the rules the
+ * Servers hold, and the Services a rollback gives back the settings of a version they keep.
+ */
+export type Checked = {
+  readonly pinned: Pinned; readonly affected: string | null; readonly push: PushReview; readonly settingsBack: ReadonlyArray<string>;
+};
+
+export const checkedOf = (
+  { signs }: Review, pinned: Pinned, known: ReadonlyArray<LastKnown>, push: PushReview, settingsBack: ReadonlyArray<string> = [],
+): Checked => ({ pinned, affected: silentServers(signs, known), push, settingsBack });
 
 /**
  * Whether Deploy shows Details before it signs. A removal alone may sign nothing, so no passkey would confirm it, and a
  * Service added from GitHub hands what it runs to everyone who can push. A repository's new name is approved by eye, and
  * so is what a push no longer ships.
  */
-export const needsLook = ({ prepared, warnings }: Review, { pinned, affected, push }: Checked) =>
+export const needsLook = ({ prepared, warnings }: Review, { pinned, affected, push, settingsBack }: Checked) =>
   prepared.kind !== "ready" || prepared.specs.length === 0 || prepared.added.length > 0 || !pinned.ok || !push.ok
-  || warnings.length > 0 || affected !== null || push.silent.length > 0
+  || warnings.length > 0 || affected !== null || push.silent.length > 0 || settingsBack.length > 0
   || push.summaries.some(({ source }) => source.kind === "github" && source.renamed_from !== undefined)
   || discardedFrom(push, prepared).length > 0;
 
@@ -154,8 +199,12 @@ export function shippedNow(staged: Patch, added: ReadonlyArray<AddedFromGithub>)
   return now.length === 0 ? rest : { ...rest, new: now };
 }
 
-/** The branches `added` first builds from, each with the Services it starts. */
-export function firstBuildsOf(added: ReadonlyArray<AddedFromGithub>) {
+/** The branches a Deploy builds at once, each with the Services it starts, or those `summaries` turn on. */
+export function firstBuildsOf({ added, turnsOn }: Pick<Extract<Prepared, { kind: "ready" }>, "added" | "turnsOn">, summaries: ReadonlyArray<RuleSummary>) {
+  if (turnsOn !== null) {
+    const { repositoryId, branch } = turnsOn;
+    return [{ repositoryId, branch, services: startedBy(summaries).map(({ name }) => name) }];
+  }
   const builds = new Map<string, { repositoryId: number; branch: string; services: string[] }>();
   for (const { spec, source: { repository_id: repositoryId, branch } } of added) {
     const key = `${repositoryId} ${branch}`;

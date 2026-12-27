@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { toast } from "sonner";
 import { afterEach, expect, it, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
+import { containerFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import { Fleet } from "../live-cluster";
 import { LiveClusterContext } from "../live-cluster-provider";
 import { pushedServicesQueryOptions } from "../deploy-on-push.queries";
@@ -13,7 +14,7 @@ import { ServiceDeployOnPush } from "./deploy-on-push";
 
 const NAMESPACE = "shop--production";
 const generation = (number: number, ended: boolean) => ({ templates: {}, rule: { signatures: [], body: JSON.stringify({
-  rule: "r1", generation: number, namespace: NAMESPACE, machines: ["a"], ended, services: [{ name: "web" }, { name: "worker" }],
+  rule: "r1", generation: number, issued_at: number, namespace: NAMESPACE, machines: ["a"], ended, services: [{ name: "web" }, { name: "worker" }],
   source: { repository_id: 42, repository: "acme/web", branch: "main", events: ["push"] },
 }) } });
 
@@ -25,9 +26,13 @@ afterEach(() => {
 type Held = ReadonlyArray<ReturnType<typeof generation>>;
 
 /** The Service page on `web-1`, which the rule names, and `web-2`, which it doesn't. Cloud says every tap worked. */
-async function turnOff(after: { readonly holder: Held | null; readonly other: Held }) {
+async function turnOff(after: { readonly holder: Held | null; readonly other: Held }, runs = `ployz-build/web@sha256:${"1".repeat(64)}`) {
   let tapped = false;
-  const server = (before: Held, later: Held | null) => asTestDouble<Machine>()({ call: async () => {
+  const { resolved_spec: spec, ...copy } = containerFixture("1".repeat(32), "a".repeat(64));
+  const web = { ...copy, namespace: NAMESPACE, resolved_spec: { ...spec, name: "web", container: { ...spec.container, image: runs } } };
+  const server = (before: Held, later: Held | null) => asTestDouble<Machine>()({ call: async (command: string) => {
+    if (command === "list_containers") return { containers: [web] };
+    if (command === "list_volumes") return { volumes: [] };
     const held = tapped ? later : before;
     if (held === null) throw new Error("no answer");
     return { rules: held };
@@ -57,9 +62,16 @@ async function turnOff(after: { readonly holder: Held | null; readonly other: He
   return success;
 }
 
-it("says off, and drops the branch, once the Server that deployed it holds the end", async () => {
+it("says off, drops the branch and offers it again once the Server that deployed it holds the end", async () => {
   const success = await turnOff({ holder: [generation(2, true)], other: [] });
   await waitFor(() => expect(success).toHaveBeenCalledWith("Pushes to acme/web main no longer deploy."));
+  await screen.findByRole("button", { name: "Turn on deploy on push from acme/web main" });
+  expect(screen.queryByText(/acme\/web/u)).toBeNull();
+});
+
+it("offers no branch to a Service added anew under the name that runs an image", async () => {
+  const success = await turnOff({ holder: [generation(2, true)], other: [] }, `nginx@sha256:${"1".repeat(64)}`);
+  await waitFor(() => expect(success).toHaveBeenCalled());
   await waitFor(() => expect(screen.queryByText("Deploy on push")).toBeNull());
 });
 
@@ -71,5 +83,6 @@ it.each([
   const success = await turnOff(after);
   expect((await screen.findByRole("alert")).textContent).toBe(said);
   expect(screen.getByText(/^Each push to/u)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Turn on/u })).toBeNull();
   expect(success).not.toHaveBeenCalled();
 });

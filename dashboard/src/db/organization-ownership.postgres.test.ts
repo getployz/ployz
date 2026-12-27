@@ -56,6 +56,7 @@ const organizationOwnedWithoutChangeLog = {
   agent_interrupts: "A sidebar turn's pending question, read only by its own conversation; no view reads it, so it needs no change log.",
   region_name: "An Organization's display names for its region keys, read by the Servers pages as a Remote Read; no view reads it into the Org Store, so it needs no change log.",
   branch_ship: "How each branch's last drive went, read only by Remote MCP; no view reads it, so it needs no change log.",
+  service_pick: "Which Services a person rolled back and when, read only when a push is about to ship; no view reads it, so it needs no change log.",
   uptime_alert: "The uptime alert outbox, read only by the alert sender; no view reads it, so it needs no change log.",
   uptime_result: "Probe results, read as a Remote Read; growing history that would flood the change log.",
   uptime_result_hourly: "Hourly probe rollups, read as a Remote Read; growing history that would flood the change log.",

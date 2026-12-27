@@ -33,8 +33,8 @@ export function placeOf(namespace: string): Place;
 /** The ID a Sealed value and a key's place name `namespace`'s Environment by, the same on every client. */
 export function environmentId(namespace: string): string;
 
-/** Land `patch` on the specs of every copy the Servers that answered run in its Namespace, the way `ployz deploy` does. `complete` says every Server answered. `copies` are the copies `installed` came from, stopped ones too: a target is settled only once enough of them serve, and never without them. `lastRan` is what the Servers that didn't answer last ran, or null when nobody knows: a new Service deploys past them unless one ran its name or a hostname of it. A conflict names an edit whose base a Server moved, copies that run different specs, or a Service no Server runs; nothing deploys while one stands. */
-export function overlayPatch(patch: Patch, installed: ReadonlyArray<ResolvedServiceSpec>, complete: boolean, copies: ReadonlyArray<ContainerObservation>, lastRan?: PatchLastRan | null): PatchOverlay;
+/** Land `patch` on the specs of every copy the Servers that answered run in its Namespace, the way `ployz deploy` does. `complete` says every Server answered. `copies` are the copies `installed` came from, stopped ones too: a target is settled only once enough of them serve, and never without them. `lastRan` is what the Servers that didn't answer last ran, or null when nobody knows: a new Service deploys past them unless one ran its name or a hostname of it. `handed` are the Patches already deployed from this staging, the newest last: a value one of them set is what the next edit of its field counts from, landed yet or not. A conflict names an edit whose base someone else moved, copies that run different specs, or a Service no Server runs; nothing deploys while one stands. */
+export function overlayPatch(patch: Patch, installed: ReadonlyArray<ResolvedServiceSpec>, complete: boolean, copies: ReadonlyArray<ContainerObservation>, lastRan?: PatchLastRan | null, handed?: ReadonlyArray<Patch>): PatchOverlay;
 
 /** What the Servers `silent` last ran, by the `runtime_changes` frames of one that answered, up to its `ready`; null when it can't tell. */
 export function lastRan(changes: ReadonlyArray<unknown>, silent: ReadonlyArray<string>, namespace: string): PatchLastRan | null;
@@ -60,8 +60,8 @@ export function patchFragment(patch: Patch): string;
 /** The Patch a link's fragment carries. Throws an Error that says the link is damaged. */
 export function patchFromFragment(fragment: string): Patch;
 
-/** What a person reads before their passkey signs `patch` landed on `installed`, every line as `ployz deploy` words it: each field signed, Sealed values only as secrets, each URL's real host, and each secret a change hands to another Service. `sealedHere` holds the {@link sealedDigest} of each value this browser sealed, and `stopped` the specs of copies that stopped while another copy of their Service runs: a line names their Service when a change opens a secret of theirs. `replaced` holds the specs of older copies that still run beside the newest version. */
-export function signedLines(patch: Patch, installed: ReadonlyArray<ResolvedServiceSpec>, complete: boolean, sealedHere: Iterable<string>, stopped?: ReadonlyArray<ResolvedServiceSpec>, replaced?: ReadonlyArray<ResolvedServiceSpec>): SignedLine[];
+/** What a person reads before their passkey signs `patch` landed on `installed`, every line as `ployz deploy` words it: each field signed, Sealed values only as secrets, each URL's real host, and each secret a change hands to another Service. `sealedHere` holds the {@link sealedDigest} of each value this browser sealed, and `stopped` the specs of copies that stopped while another copy of their Service runs: a line names their Service when a change opens a secret of theirs. `replaced` holds the specs of older copies that still run beside the newest version. `handed` is as in {@link overlayPatch}. */
+export function signedLines(patch: Patch, installed: ReadonlyArray<ResolvedServiceSpec>, complete: boolean, sealedHere: Iterable<string>, stopped?: ReadonlyArray<ResolvedServiceSpec>, replaced?: ReadonlyArray<ResolvedServiceSpec>, handed?: ReadonlyArray<Patch>): SignedLine[];
 
 /** Every config file `patch` writes, whole and escaped, as `ployz deploy` prints it before signing: the lines between a long file's ends. */
 export function stagedFiles(patch: Patch, installed: ReadonlyArray<ResolvedServiceSpec>, complete: boolean): StagedFile[];
@@ -69,7 +69,7 @@ export function stagedFiles(patch: Patch, installed: ReadonlyArray<ResolvedServi
 /** The digest {@link signedLines} knows a Sealed value this browser sealed by. */
 export function sealedDigest(value: EnvValue): string;
 
-/** `patch`, staging as it stands now, less each change `staged` held that `shipped` deployed; a field someone staged again since keeps its change. */
+/** `patch`, staging as it stands now, less each change `staged` held that `shipped` deployed; a field someone staged again since keeps its new value, which then counts from the one that deployed. */
 export function dropShipped(patch: Patch, staged: Patch, shipped: Patch): Patch;
 
 /** A new Managed Volume's birth, which the Service spec that mounts it signs: first written on `first_on`, its nonce this browser's 16 random bytes, as `ployz service add --volume` mints one. */

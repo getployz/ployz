@@ -5,7 +5,10 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use ployz_build::remote::{Input, SourceAuthority};
+use ployz_build::{
+    BuiltImage,
+    remote::{Event, Input, Outcome, RuleBuilt, SourceAuthority, SourceBuild},
+};
 use ployz_core::{
     BridgeEndpointCapacity, ContainerList, ContainerObservation, ContainerRuntimeObservation,
     ContainerWant, DeployLeaseAcquired, DeployLeaseId, DeploymentLogId, HeldRules,
@@ -13,7 +16,10 @@ use ployz_core::{
     MachineObservation, MembershipObservation, Namespace, OpaquePayload, PeerSpec, PeerSpecs, Row,
     RowOp, RpcError, RpcRequestBody, RpcResponse, RuleInstall, RunTarget, RuntimeChange, ServiceId,
     ServiceMode, ServiceName, TelemetryObservation,
-    authority::{AutoDeployRule, CommitSha, Signed, Signer, Timestamp},
+    authority::{
+        AttestKey, AutoDeployRule, BuildClaim, BuildStage, BuiltImageDigest, CommitAuthority,
+        CommitSha, PolicyDigest, Signed, Signer, Timestamp,
+    },
     op,
 };
 use tokio_util::sync::CancellationToken;
@@ -34,6 +40,8 @@ struct Shop {
     forgot: bool,
     /// What `s1` keeps of what other Servers ran.
     kept: Vec<PeerSpec>,
+    /// What `s1` runs once a build is done. Without it, every build fails.
+    after_build: Option<Vec<ContainerObservation>>,
     /// The generation each build was asked under.
     built: Mutex<Vec<u64>>,
     /// The IDs copies were started under.
@@ -102,7 +110,10 @@ impl Shop {
             }
             RpcRequestBody::PullImage(_) => RpcResponse::from(ployz_core::ImagePulled::default()),
             RpcRequestBody::ListContainers(_) => RpcResponse::from(ContainerList {
-                containers: self.runs.clone(),
+                containers: match &self.after_build {
+                    Some(runs) if !self.built().is_empty() => runs.clone(),
+                    Some(_) | None => self.runs.clone(),
+                },
             }),
             RpcRequestBody::ListRules(_) => {
                 let mut rules = self.rules.lock().unwrap();
@@ -161,12 +172,17 @@ impl Shop {
                 async move {
                     let first = rpc.get_mut().message().await?.unwrap();
                     if let Ok(Input::Source(build)) = ployz_build::remote::decode(&first) {
-                        let SourceAuthority::Rule { rule, .. } = build.authority else {
+                        let SourceAuthority::Rule { rule, .. } = &build.authority else {
                             panic!("a push builds under a rule");
                         };
-                        let generation = rule.open().unwrap().generation;
-                        shop.built.lock().unwrap().push(generation);
-                        return Err(Status::unavailable("the build failed"));
+                        let rule = rule.open().unwrap();
+                        shop.built.lock().unwrap().push(rule.generation);
+                        if shop.after_build.is_none() {
+                            return Err(Status::unavailable("the build failed"));
+                        }
+                        let events: Vec<_> =
+                            (finished(up, &build, &rule).into_iter()).map(Ok).collect();
+                        return Ok(Response::new(tokio_stream::iter(events)));
                     }
                     let ops = (shop.last_ran.iter().cloned())
                         .map(|copy| RowOp::Put(Row::Container(copy)))
@@ -193,12 +209,13 @@ impl Shop {
                         RuntimeChange::Ready,
                     ]
                     .map(|change| OpaquePayload::from_json(&change).unwrap());
-                    Ok(Response::new(tokio_stream::iter(changes.map(Ok))))
+                    let changes: Vec<_> = changes.into_iter().map(Ok).collect();
+                    Ok(Response::new(tokio_stream::iter(changes)))
                 }
             },
         )
         .await;
-        drive(&mut client, asked, &CancellationToken::new())
+        Box::pin(drive(&mut client, asked, &CancellationToken::new()))
             .await
             .unwrap()
             .deploys
@@ -209,6 +226,58 @@ impl Shop {
     }
 }
 
+/// The digest every build answers with.
+const BUILT: &str = "sha256:4444444444444444444444444444444444444444444444444444444444444444";
+
+/// What a Server streams for a build that succeeds.
+fn finished(
+    on: ployz_core::MachineId,
+    build: &SourceBuild,
+    rule: &AutoDeployRule,
+) -> Vec<OpaquePayload> {
+    let covered = rule.service(&build.service).unwrap();
+    let built = RuleBuilt {
+        claim: BuildClaim {
+            cluster: rule.cluster,
+            rule: rule.rule,
+            generation: rule.generation,
+            service: build.service.clone(),
+            policy: PolicyDigest::of(covered.policy.as_ref().unwrap()).unwrap(),
+            commit: commit(),
+            authority: CommitAuthority::Head,
+            stage: BuildStage::Built {
+                image: BuiltImageDigest::parse(BUILT).unwrap(),
+                attest: AttestKey::from_bytes([1; 32]),
+            },
+        },
+        verified: serde_json::from_value(serde_json::json!("0".repeat(64))).unwrap(),
+    };
+    let image = BuiltImage {
+        reference: BUILT.into(),
+        tags: Vec::new(),
+        platforms: vec!["linux/amd64".into()],
+        location: String::new(),
+    };
+    [
+        Event::Admitted {
+            machine_id: on,
+            active_timeout: std::time::Duration::from_mins(1),
+        },
+        Event::Finished(Outcome::RuleBuilt {
+            machine_id: on,
+            image,
+            built: Box::new(built),
+        }),
+    ]
+    .iter()
+    .map(|event| ployz_build::remote::encode(event).unwrap())
+    .collect()
+}
+
+fn commit() -> CommitSha {
+    CommitSha::parse(&"c".repeat(40)).unwrap()
+}
+
 fn app() -> Namespace {
     Namespace::parse("app").unwrap()
 }
@@ -217,14 +286,19 @@ fn api() -> ServiceName {
     ServiceName::parse("api").unwrap()
 }
 
+fn web() -> ServiceName {
+    ServiceName::parse("web").unwrap()
+}
+
 /// A push to the branch [`covering`] deploys, while `staged` is staged in its Environment.
 fn push(staged: Option<&[ServiceName]>) -> Drive {
     Drive::Push {
         repository_id: 7,
         branch: "main".into(),
-        commit: CommitSha::parse(&"c".repeat(40)).unwrap(),
+        commit: commit(),
         reader: None,
         staged: staged.map(|names| BTreeMap::from([(app(), names.iter().cloned().collect())])),
+        only: None,
     }
 }
 
@@ -259,6 +333,8 @@ async fn a_service_whose_server_is_off_starts_elsewhere_under_its_own_id() {
             versions: Vec::new(),
             removals: Vec::new(),
             first_copies: BTreeMap::new(),
+            patch: None,
+            after: Vec::new(),
         })
         .await;
     assert_eq!(
@@ -266,6 +342,134 @@ async fn a_service_whose_server_is_off_starts_elsewhere_under_its_own_id() {
         BTreeSet::from([service_id('a')]),
         "{deploys:?}"
     );
+}
+
+/// A signed spec is whole, so one worked out before another Deploy landed would take that
+/// Deploy's settings back out. The person who signed is told instead, and nothing starts.
+#[tokio::test(start_paused = true)]
+async fn a_signed_change_never_takes_back_a_setting_deployed_since() {
+    use ployz_core::{
+        RequestedServiceSpec, RestartPolicy,
+        patch::{Base, Change, Edit, Patch, overlay},
+    };
+    let [up, _] = servers();
+    let read = || {
+        requested(ServiceMode::Replicated {
+            replicas: std::num::NonZeroU32::MIN,
+        })
+    };
+    let slower: fn(&mut RequestedServiceSpec) = |spec| spec.container.stop_timeout_secs = Some(30);
+    let twice: fn(&mut RequestedServiceSpec) = |spec| {
+        spec.mode = ServiceMode::Replicated {
+            replicas: std::num::NonZeroU32::new(2).unwrap(),
+        };
+    };
+    let another: fn(&mut RequestedServiceSpec) =
+        |spec| spec.container.stop_signal = Some("SIGINT".into());
+    let as_read: fn(&mut RequestedServiceSpec) = |_| {};
+    let mut patch = Patch::empty(app());
+    patch.stage(
+        service_id('a'),
+        api(),
+        Edit::Restart(Change {
+            from: read().container.restart,
+            to: RestartPolicy::Always,
+        }),
+    );
+    let set_before: fn(&mut RequestedServiceSpec) =
+        |spec| spec.container.restart = RestartPolicy::No;
+    let mut before = Patch::empty(app());
+    let mut own = read();
+    set_before(&mut own);
+    before.stage(
+        service_id('a'),
+        api(),
+        Edit::Restart(Change {
+            from: read().container.restart,
+            to: own.container.restart,
+        }),
+    );
+    let told = vec![before.to_json()];
+    for (case, signed_on, runs, after, ships) in [
+        ("nothing deployed since", as_read, as_read, &[][..], true),
+        (
+            "the change before it landed first",
+            slower,
+            slower,
+            &[],
+            true,
+        ),
+        ("a limit deployed since", as_read, slower, &[], false),
+        (
+            "the same setting's earlier value landed first",
+            as_read,
+            set_before,
+            &told,
+            true,
+        ),
+        (
+            "someone else set the same setting since",
+            as_read,
+            set_before,
+            &[],
+            false,
+        ),
+        (
+            "a scale deployed since, which no version covers",
+            as_read,
+            twice,
+            &told,
+            false,
+        ),
+        (
+            "another change taken back since",
+            another,
+            as_read,
+            &[],
+            false,
+        ),
+    ] {
+        let mut running = read();
+        runs(&mut running);
+        let mut copy = running_on(&up, 'c');
+        copy.try_update(|parts| {
+            parts.resolved_spec = running
+                .to_resolved(service_id('a'), Default::default())
+                .unwrap();
+        })
+        .unwrap();
+        let shop = Arc::new(Shop {
+            runs: vec![copy],
+            ..Shop::default()
+        });
+        let mut signed = read();
+        signed_on(&mut signed);
+        let signed = (signed.to_resolved(service_id('a'), Default::default())).unwrap();
+        let signed = overlay(&patch, &Base::of([&signed], true))
+            .targets
+            .remove(0);
+        // As a browser hands it over, its tag pinned.
+        let mut signed = serde_json::to_value(&signed).unwrap()["spec"].take();
+        signed["container"]["image"] =
+            format!("ghcr.io/getployz/api:1@sha256:{}", "2".repeat(64)).into();
+        let deploys = shop
+            .drive(Drive::Signed {
+                namespace: app(),
+                specs: vec![serde_json::from_value(signed).unwrap()],
+                versions: Vec::new(),
+                removals: Vec::new(),
+                first_copies: BTreeMap::new(),
+                patch: Some(patch.to_json()),
+                after: after.to_vec(),
+            })
+            .await;
+        let started = !shop.started.lock().unwrap().is_empty();
+        assert_eq!(started, ships, "{case}: {deploys:?}");
+        let [DriveDeploy { ended, .. }] = &deploys[..] else {
+            panic!("one deploy: {deploys:?}");
+        };
+        assert_eq!(!matches!(ended, Ended::Refused { .. }), ships, "{case}");
+    }
 }
 
 /// The Servers refuse what was built under settings a person has replaced since, and nobody
@@ -404,4 +608,109 @@ async fn a_push_leaves_alone_only_what_a_person_stopped_or_discarded() {
             deploy.ended
         );
     }
+}
+
+/// [`covering`]'s rule with a second Service, `web`.
+fn covering_two() -> RuleInstall {
+    let mut install = signed_again(|rule| {
+        let mut second = rule.services[0].clone();
+        second.name = web();
+        rule.services.push(second);
+    });
+    let mut template = install.templates[&api()].clone();
+    template.name = web();
+    install.templates.insert(web(), template);
+    install
+}
+
+/// A copy of `name` on `s1` that runs the image `image` with `setting`.
+fn runs(name: ServiceName, image: char, setting: &str) -> ContainerObservation {
+    let [up, _] = servers();
+    let hex = if name == api() { 'a' } else { 'b' };
+    let mut copy = running_on(&up, hex);
+    copy.try_update(|parts| {
+        let spec = &mut parts.resolved_spec;
+        spec.name = name.clone();
+        spec.service_id = service_id(hex);
+        spec.container.image = format!("nginx@sha256:{}", image.to_string().repeat(64));
+        (spec.container.environment).insert("SETTING".into(), setting.into());
+    })
+    .unwrap();
+    copy
+}
+
+/// A person who rolls a Service back while a push builds stays on what they picked. Anything
+/// else of the branch ships, and so does a Service whose settings alone changed.
+#[tokio::test(start_paused = true)]
+async fn a_push_leaves_alone_a_service_rolled_back_while_it_built() {
+    let before = || vec![runs(api(), '1', "old"), runs(web(), '1', "old")];
+    for (case, after, left, first) in [
+        ("nothing changed", before(), vec![], 'a'),
+        (
+            "a setting changed",
+            vec![runs(api(), '1', "new"), runs(web(), '1', "old")],
+            vec![],
+            'a',
+        ),
+        (
+            "api was rolled back",
+            vec![runs(api(), '2', "old"), runs(web(), '1', "old")],
+            vec![api()],
+            'b',
+        ),
+    ] {
+        let shop = Arc::new(Shop {
+            runs: before(),
+            after_build: Some(after),
+            ..Shop::ruled([covering_two()])
+        });
+        let deploys = shop.drive(push(None)).await;
+        let left = (left.into_iter()).map(|name| (name, LeftOut::RolledBack));
+        assert_eq!(deploys[0].left_out, left.collect(), "{case}: {deploys:?}");
+        assert_eq!(
+            shop.started.lock().unwrap().first(),
+            Some(&service_id(first)),
+            "{case}: {deploys:?}"
+        );
+    }
+}
+
+/// A new Service's first build starts that Service, not a newer commit of its neighbours.
+#[tokio::test(start_paused = true)]
+async fn a_drive_for_some_services_leaves_the_rest_of_their_branch_alone() {
+    let only = |names: &[ServiceName]| {
+        let Drive::Push {
+            repository_id,
+            branch,
+            commit,
+            ..
+        } = push(None)
+        else {
+            unreachable!("a push");
+        };
+        Drive::Push {
+            repository_id,
+            branch,
+            commit,
+            reader: None,
+            staged: None,
+            only: Some(BTreeMap::from([(app(), names.iter().cloned().collect())])),
+        }
+    };
+    let shop = || {
+        Arc::new(Shop {
+            runs: vec![runs(api(), '1', "old")],
+            after_build: Some(vec![runs(api(), '1', "old")]),
+            ..Shop::ruled([covering_two()])
+        })
+    };
+    let first_build = shop();
+    let deploys = first_build.drive(only(&[web()])).await;
+    assert_eq!(first_build.built().len(), 1);
+    assert_eq!(first_build.started.lock().unwrap().len(), 1, "{deploys:?}");
+    assert!(!(first_build.started.lock().unwrap()).contains(&service_id('a')));
+
+    let nothing = shop();
+    assert!(nothing.drive(only(&[])).await.is_empty());
+    assert!(nothing.built().is_empty());
 }

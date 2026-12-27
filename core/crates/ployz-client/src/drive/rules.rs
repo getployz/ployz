@@ -24,7 +24,7 @@ use super::{DriveDeploy, Ended};
 use crate::cluster::Call;
 use crate::connect::Client;
 use crate::deploy::{Approvals, RuleProofs};
-use crate::patch::Sighting;
+use crate::patch::{Observed, Sighting};
 
 pub(super) struct Push {
     pub(super) repository_id: u64,
@@ -32,6 +32,15 @@ pub(super) struct Push {
     pub(super) commit: CommitSha,
     pub(super) reader: Option<GithubToken>,
     pub(super) staged: Option<BTreeMap<Namespace, BTreeSet<ServiceName>>>,
+    pub(super) only: Option<BTreeMap<Namespace, BTreeSet<ServiceName>>>,
+}
+
+impl Push {
+    fn ships(&self, namespace: &Namespace, service: &ServiceName) -> bool {
+        (self.only.as_ref()).is_none_or(|only| {
+            (only.get(namespace)).is_some_and(|services| services.contains(service))
+        })
+    }
 }
 
 /// Why a push left a Service of its rule as it was.
@@ -42,6 +51,54 @@ pub enum LeftOut {
     Stopped,
     /// It was discarded before a build ever shipped it.
     Discarded,
+    /// A person picked the image it runs, as a rollback does, after the push began.
+    RolledBack,
+}
+
+/// The images a push may replace in one Environment: what each Service ran when the push
+/// began, and what the push itself has built since. One that runs any other was given it by a
+/// person meanwhile, and only a later push takes it off.
+pub(super) struct Ran {
+    replaceable: BTreeMap<ServiceName, BTreeSet<String>>,
+    picked: BTreeSet<ServiceName>,
+}
+
+impl Ran {
+    fn at(began: Option<&Observed>, rule: &AutoDeployRule) -> Self {
+        let ran = |service: &ServiceName| {
+            let image = began?.newest_image(&rule.namespace, service)?;
+            Some((service.clone(), BTreeSet::from([image.to_owned()])))
+        };
+        Self {
+            replaceable: (rule.services.iter())
+                .filter_map(|service| ran(&service.name))
+                .collect(),
+            picked: BTreeSet::new(),
+        }
+    }
+
+    fn rolled_back(&self) -> impl Iterator<Item = (ServiceName, LeftOut)> {
+        (self.picked.iter()).map(|service| (service.clone(), LeftOut::RolledBack))
+    }
+
+    /// Take each Service a person picked the image of out of `ships`. What can't be told ships.
+    pub(super) async fn leave_picked(
+        &mut self,
+        client: &mut Client,
+        namespace: &Namespace,
+        ships: &mut BTreeSet<ServiceName>,
+    ) {
+        let Ok(live) = crate::patch::read_live(client).await else {
+            return;
+        };
+        for (service, images) in &self.replaceable {
+            if (live.newest_image(namespace, service)).is_some_and(|now| !images.contains(now))
+                && ships.remove(service)
+            {
+                self.picked.insert(service.clone());
+            }
+        }
+    }
 }
 
 /// Every rule a client drafts the next generation from.
@@ -379,16 +436,32 @@ pub(super) async fn push(
     cancellation: &CancellationToken,
 ) -> Result<Vec<DriveDeploy>, RpcError> {
     let mut runs = Vec::new();
-    for mut rule in listed(client).await? {
+    let mut asking = client.clone();
+    let (rules, began) = tokio::join!(listed(client), crate::patch::read_live(&mut asking));
+    let began = began.ok();
+    for mut rule in rules? {
+        let namespace = rule.body.namespace.clone();
         if !pushed_from(&rule.body).is_some_and(|source| {
             source.repository_id == push.repository_id && source.branch == push.branch
-        }) {
+        }) || !(rule.body.services.iter()).any(|service| push.ships(&namespace, &service.name))
+        {
             continue;
         }
+        let mut ran = Ran::at(began.as_ref(), &rule.body);
         let mut attempt = 1;
         let run = loop {
-            let left_out = left_out(client, &rule.body, push.staged.as_ref()).await;
-            let ended = built(client, (&rule, &left_out), push, cancellation).await;
+            let mut left_out = left_out(client, &rule.body, push.staged.as_ref()).await;
+            left_out.retain(|service, _| push.ships(&namespace, service));
+            left_out.extend(ran.rolled_back());
+            let ended = Box::pin(built(
+                client,
+                (&rule, &left_out),
+                push,
+                &mut ran,
+                cancellation,
+            ))
+            .await;
+            left_out.extend(ran.rolled_back());
             let run = DriveDeploy {
                 namespace: rule.body.namespace.clone(),
                 rule: Some(rule.body.rule),
@@ -453,15 +526,17 @@ async fn left_out(
 }
 
 /// Have one rule Server build each Service of `rule` that builds, then deploy every Service
-/// of the rule at that build, each carrying the proof the build Server issued. Those in
-/// `left_out` stay as they are.
+/// of the rule at that build, each carrying the proof the build Server issued. Those `push`
+/// doesn't ship, in `left_out`, or picked since `ran` was read stay as they are.
 async fn built(
     client: &mut Client,
     (rule, left_out): (&Listed, &BTreeMap<ServiceName, LeftOut>),
     push: &Push,
+    ran: &mut Ran,
     cancellation: &CancellationToken,
 ) -> Ended {
     let ships: Vec<_> = (rule.body.services.iter())
+        .filter(|service| push.ships(&rule.body.namespace, &service.name))
         .filter(|service| !left_out.contains_key(&service.name))
         .collect();
     if ships.is_empty() {
@@ -537,6 +612,9 @@ async fn built(
     let specs = (ships.into_iter())
         .filter_map(|service| {
             let image = images.get(service.image_from.as_ref().unwrap_or(&service.name))?;
+            if let Some(replaceable) = ran.replaceable.get_mut(&service.name) {
+                replaceable.insert(image.clone());
+            }
             let mut spec = rule.templates.get(&service.name)?.clone();
             spec.container.image.clone_from(image);
             Some(spec)
@@ -547,6 +625,8 @@ async fn built(
         client,
         &rule.body.namespace,
         (specs, Vec::new(), std::collections::BTreeMap::new()),
+        Some(ran),
+        None,
         approvals,
         cancellation,
     )
@@ -639,6 +719,8 @@ pub(super) async fn follow(
                     client,
                     &rule.body.namespace,
                     (specs, Vec::new(), std::collections::BTreeMap::new()),
+                    None,
+                    None,
                     approvals,
                     cancellation,
                 )
@@ -972,6 +1054,8 @@ mod tests {
             versions: Vec::new(),
             removals: Vec::new(),
             first_copies: BTreeMap::new(),
+            patch: None,
+            after: Vec::new(),
         };
         let rules = |rules| Drive::Rules { rules };
         for (ask, why) in [
@@ -1036,6 +1120,8 @@ mod tests {
             versions: Vec::new(),
             removals: Vec::new(),
             first_copies: BTreeMap::new(),
+            patch: None,
+            after: Vec::new(),
         };
         let report = drive(&mut client, scaled_down, &CancellationToken::new())
             .await

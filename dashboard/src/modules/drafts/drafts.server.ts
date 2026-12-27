@@ -1,12 +1,15 @@
 import "@tanstack/react-start/server-only";
+import { isDeepStrictEqual } from "node:util";
 import type { Patch, PatchEdit, RequestedServiceSpec } from "@ployz/sdk";
 import { dropShipped, environmentId, patchFromFragment, stagePatch } from "@ployz/sdk/config";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { Effect, Schema } from "effect";
 import { namesAnotherService, plainOverSecret } from "#/modules/drafts/proposed-changes";
 import { pendingImage, type StagedSource, type StagedSources, sourcesIn } from "#/modules/drafts/staged-source";
+import { sharedWith } from "#/modules/drafts/staged-fields";
 import { type DraftAuthor, draftPatch, type ImportSkip } from "#/modules/drafts/tables";
 import { type Caller, throughAgent } from "#/modules/identity/actor";
+import { stagedCount } from "#/modules/live-cluster/environment-model";
 import { Database } from "#/server/database.server";
 import { Conflict, NotFound, Validation } from "#/server/public-error";
 
@@ -25,6 +28,8 @@ export type Staging = {
   readonly author: DraftAuthor | null;
   /** Why the last Deploy left what it tried to ship staged, while some of that still is. */
   readonly problem: string | null;
+  /** What was already deployed of the fields staged now, the newest last: a field staged again counts from its value. */
+  readonly handed: ReadonlyArray<Patch>;
 };
 
 export type Proposal = {
@@ -172,19 +177,20 @@ export const authorOf = (caller: Caller): DraftAuthor =>
     ? { kind: "agent", userId: caller.userId, client: caller.credential.kind === "oauth" ? caller.credential.client : caller.agent?.name ?? null }
     : { kind: "person", userId: caller.userId };
 
-const NOTHING: Patch = { namespace: "nothing" };
-
 /** Whether `patch` still stages an edit or a removal `sent` tried to ship, or a new Service by a name it did. */
 const stillStages = (patch: Patch, sent: Patch) =>
-  alreadyAdded(sent, patch) !== null || JSON.stringify(dropShipped(patch, sent, sent)) !== JSON.stringify(dropShipped(patch, NOTHING, NOTHING));
+  alreadyAdded(sent, patch) !== null || stagedCount(dropShipped(patch, sent, sent)) < stagedCount(patch);
 
 const problemOf = ({ patch, unshipped }: typeof draftPatch.$inferSelect) =>
   unshipped !== null && stillStages(patch, unshipped.patch) ? unshipped.why : null;
 
+const handedOf = ({ patch, handed }: Pick<typeof draftPatch.$inferSelect, "patch" | "handed">) =>
+  handed.flatMap((sent) => sharedWith(sent, patch) ?? []);
+
 const stagingOf = (namespace: string, row: typeof draftPatch.$inferSelect | undefined): Staging =>
   row === undefined
-    ? { namespace, patch: emptyPatch(namespace), sources: {}, revision: 0, updatedAt: null, author: null, problem: null }
-    : { namespace, patch: row.patch, sources: sourcesIn(row.patch, row.sources), revision: row.revision, updatedAt: row.updatedAt.toISOString(), author: row.author, problem: problemOf(row) };
+    ? { namespace, patch: emptyPatch(namespace), sources: {}, revision: 0, updatedAt: null, author: null, problem: null, handed: [] }
+    : { namespace, patch: row.patch, sources: sourcesIn(row.patch, row.sources), revision: row.revision, updatedAt: row.updatedAt.toISOString(), author: row.author, problem: problemOf(row), handed: handedOf(row) };
 
 const ofOrganization = (organizationId: string, namespace: string) =>
   and(eq(draftPatch.organizationId, organizationId), eq(draftPatch.namespace, namespace));
@@ -201,6 +207,16 @@ const forgetReasonIn = Effect.fn("Drafts.forgetReason")(function* ({ id, revisio
   const { drizzle } = yield* Database;
   yield* drizzle.update(draftPatch).set({ unshipped: null })
     .where(and(eq(draftPatch.id, id), eq(draftPatch.revision, revision), sql`${draftPatch.unshipped} = ${JSON.stringify(unshipped)}::jsonb`));
+});
+
+/**
+ * Drop what `row` says was deployed of fields no longer staged: staged again later, one counts from what runs, so
+ * someone else's change to it since still shows.
+ */
+const forgetHandedIn = Effect.fn("Drafts.forgetHanded")(function* (row: typeof draftPatch.$inferSelect) {
+  const { drizzle } = yield* Database;
+  yield* drizzle.update(draftPatch).set({ handed: handedOf(row) })
+    .where(and(eq(draftPatch.id, row.id), eq(draftPatch.revision, row.revision), sql`${draftPatch.handed} = ${JSON.stringify(row.handed)}::jsonb`));
 });
 
 /**
@@ -223,6 +239,7 @@ export const saveStaging = Effect.fn("Drafts.saveStaging")(function* (
       .returning();
   if (row !== undefined) {
     if (row.unshipped !== null && problemOf(row) === null) yield* forgetReasonIn(row);
+    if (!isDeepStrictEqual(handedOf(row), row.handed)) yield* forgetHandedIn(row);
     return { saved: true, staging: stagingOf(namespace, row) } satisfies Saved;
   }
   return { saved: false, current: yield* readStaging(organizationId, namespace) } satisfies Saved;
@@ -285,10 +302,23 @@ export const noteUnshipped = Effect.fn("Drafts.noteUnshipped")(function* (organi
   }
 });
 
-/** Forget why the last Deploy left its changes staged, as they are tried again. */
-export const forgetUnshipped = Effect.fn("Drafts.forgetUnshipped")(function* (organizationId: string, namespace: string) {
+/** The most Deploys of the same staged fields kept: a person who sets one again seconds apart makes a few. */
+const MAX_HANDED = 8;
+
+/**
+ * Note that `shipped` is being deployed from the Environment's staging, and forget why the last Deploy left it staged.
+ * Answers what was deployed before it of the same fields, the newest last.
+ */
+export const handOffStaging = Effect.fn("Drafts.handOff")(function* (organizationId: string, namespace: string, shipped: string) {
+  const sent = yield* Effect.option(parsePatch(shipped, namespace));
+  if (sent._tag === "None") return [];
   const { drizzle } = yield* Database;
-  yield* drizzle.update(draftPatch).set({ unshipped: null }).where(and(ofOrganization(organizationId, namespace), eq(draftPatch.kind, "staging")));
+  const staging = and(ofOrganization(organizationId, namespace), eq(draftPatch.kind, "staging"));
+  const [row] = yield* drizzle.select().from(draftPatch).where(staging).for("update");
+  if (row === undefined) return [];
+  const before = handedOf(row).filter((one) => !isDeepStrictEqual(one, sharedWith(sent.value, one)));
+  yield* drizzle.update(draftPatch).set({ unshipped: null, handed: [...before, sent.value].slice(-MAX_HANDED) }).where(staging);
+  return before.flatMap((one) => sharedWith(one, sent.value) ?? []);
 });
 
 /** Stage a new Service `name` that builds from `source`. */

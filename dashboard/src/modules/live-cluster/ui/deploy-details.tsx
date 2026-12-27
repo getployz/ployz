@@ -12,6 +12,7 @@ import { CanvasInspectorHeader } from "#/routes/_protected/cloud/$organizationSl
 import { type Checked, firstCopiesOf, type Review } from "../deploy-plan";
 import { type ServiceSummary, summarizeDeploy } from "../deploy-summary";
 import { useServerName } from "../live-cluster-provider";
+import { startedBy } from "../push-rules";
 import type { Deploy } from "../use-deploy";
 import { ConfigContents } from "./config-contents";
 import { PushLines } from "./push-lines";
@@ -29,7 +30,7 @@ function conflictWords(conflict: PatchConflict, unanswered: string): string {
       const named = isVarField(field) ? `variable ${field.var.key}`
         : isConfigField(field) ? `config file ${field.config.name}`
         : isVolumeField(field) ? `volume at ${field.volume.target}` : field.replaceAll("_", " ");
-      return `Its ${named} changed on the servers since this was staged.`;
+      return `Its ${named} changed on the servers since this was staged. Discard changes to ${conflict.service}, then set them again.`;
     }
     case "mixed": return `Its copies run ${conflict.kind.versions} different specs.`;
     case "gone": return "No server runs it any longer.";
@@ -62,9 +63,10 @@ export function DeployDetails({ namespace, deploy }: { namespace: string; deploy
   if (shown === null) return null;
   const { prepared, warnings, silent } = shown;
   const { pending } = deploy;
+  const turnsOn = prepared.kind === "ready" ? prepared.turnsOn : null;
   return (
     <div className="flex h-full flex-col">
-      <CanvasInspectorHeader params={params}><h2 className="truncate text-base font-semibold">Staged changes</h2></CanvasInspectorHeader>
+      <CanvasInspectorHeader params={params}><h2 className="truncate text-base font-semibold">{turnsOn === null ? "Staged changes" : "Turn on deploy on push"}</h2></CanvasInspectorHeader>
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 text-sm">
         {prepared.kind === "nothing" ? <p className="text-muted-foreground">Every server that answered already runs this.</p> : null}
         {prepared.kind === "conflicts" ? (
@@ -77,9 +79,13 @@ export function DeployDetails({ namespace, deploy }: { namespace: string; deploy
         {checked === null || checked.pinned.ok ? null : <p role="alert" className="text-destructive">{checked.pinned.why}</p>}
         {warnings.map((words, index) => <Warning key={index}>{pieces(words)}</Warning>)}
         {checked === null || checked.affected === null ? null : <Warning>{checked.affected}</Warning>}
+        {checked === null || checked.settingsBack.length === 0 ? null : (
+          <p>Rolling back {new Intl.ListFormat("en").format(checked.settingsBack)} also brings back the settings {checked.settingsBack.length === 1 ? "it" : "they"} had then.</p>
+        )}
         {checked === null || prepared.kind !== "ready" ? null
           : <PushLines push={checked.push} landing={prepared} />}
-        {prepared.kind === "ready" ? (
+        {turnsOn === null ? null : <TurnsOnLines checked={checked} branch={turnsOn.branch} />}
+        {prepared.kind === "ready" && turnsOn === null ? (
           <ul className="flex flex-col gap-2" aria-label="Changes">
             {summarizeDeploy(shown.signs, prepared.lines).map((summary) => (
               <ServiceChange key={summary.key} namespace={namespace} review={shown} checked={checked} summary={summary} />
@@ -100,6 +106,22 @@ export function DeployDetails({ namespace, deploy }: { namespace: string; deploy
   );
 }
 
+const coveredBy = (checked: Checked | null) => checked?.push.ok === true ? checked.push.summaries.flatMap(({ services }) => services) : [];
+
+/** What a branch turned on again ships now, and how each of its Services builds. */
+function TurnsOnLines({ checked, branch }: { checked: Checked | null; branch: string }) {
+  const services = checked?.push.ok === true ? startedBy(checked.push.summaries) : [];
+  if (services.length === 0) return null;
+  return (
+    <>
+      <p>Deploys the newest commit on <span className="font-mono text-xs wrap-anywhere">{branch}</span> now.</p>
+      <ul className="flex flex-col gap-2" aria-label="Services">
+        {services.map(({ name, builds }) => <li key={name} className="wrap-anywhere"><span className="font-medium">{name}</span>: {builds}</li>)}
+      </ul>
+    </>
+  );
+}
+
 /** One Service's line, which opens onto everything signed for it. */
 function ServiceChange({ namespace, review: { prepared, running }, checked, summary: { service, removed, changes, lines } }: {
   namespace: string;
@@ -110,8 +132,7 @@ function ServiceChange({ namespace, review: { prepared, running }, checked, summ
   const serverName = useServerName();
   if (prepared.kind !== "ready") return null;
   const specs = prepared.specs.filter((spec) => spec.name === service);
-  const builds = checked?.push.ok === true
-    ? checked.push.summaries.flatMap(({ services }) => services).find(({ name }) => name === service && prepared.added.some(({ spec }) => spec.name === name))?.builds : undefined;
+  const builds = prepared.added.some(({ spec }) => spec.name === service) ? coveredBy(checked).find(({ name }) => name === service)?.builds : undefined;
   const pinned = checked?.pinned.ok === true ? checked.pinned.specs.filter((spec) => spec.name === service) : [];
   return (
     <li>

@@ -64,6 +64,6 @@ it.live("hands the rules a person signed on to the Servers, and the first build 
       removals: [], firstCopies: {}, shipped: JSON.stringify({ namespace: "shop--prod" }), builds: [{ repositoryId: 42, branch: "main", services: ["web"] }],
     }));
     expect(inngest.send).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ ask: expect.objectContaining({
-      kind: "signed_rules", rules: [rule], builds: [{ repositoryId: 42, branch: "main" }], plan: expect.objectContaining({ specs: [{ name: "db" }] }),
+      kind: "signed_rules", rules: [rule], builds: [{ repositoryId: 42, branch: "main", services: [{ namespace: "shop--prod", service: "web" }] }], plan: expect.objectContaining({ specs: [{ name: "db" }] }),
     }) }) }));
   }), 30_000);

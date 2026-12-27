@@ -164,7 +164,7 @@ fn the_summary_shows_what_the_body_pins() {
     let web = &summary.services[0];
     assert_eq!(
         web.builds,
-        "Dockerfile Dockerfile, context ., platforms linux/amd64, with the Actions cache, \
+        "Dockerfile, context ., platforms linux/amd64, with the Actions cache, \
          build args PLAIN=one, build secrets SECRET"
     );
     assert!(
@@ -213,7 +213,7 @@ fn every_drafted_build_setting_shows() {
         (
             "/root_dir",
             json!("apps/web"),
-            "Dockerfile Dockerfile, context apps/web,",
+            "Dockerfile, context apps/web,",
         ),
         (
             "/build/dockerfilePath",

@@ -127,10 +127,10 @@ export function withDomain(ports: ReadonlyArray<PortPublication>, hostname: stri
 
 /**
  * The staging that applies `change` to the ports `latest` stages for `service` now, rather than to what a view showed,
- * so an edit made elsewhere since stays. Refuses a Service that left staging since.
+ * so an edit made elsewhere since stays. Ports staged when shown and not now went live since. Refuses a Service that left staging since.
  */
 export function portsAction(
-  latest: Patch, service: Pick<CanvasService, "id" | "name"> & { spec: { ports: PortPublication[] } }, change: (ports: ReadonlyArray<PortPublication>) => PortPublication[],
+  latest: Patch, service: Pick<CanvasService, "id" | "name" | "edits"> & { spec: { ports: PortPublication[] } }, change: (ports: ReadonlyArray<PortPublication>) => PortPublication[],
 ): StageAction {
   const gone = new Error(`${service.name} changed elsewhere. Check its domains and try again.`);
   if (service.id === null) {
@@ -141,6 +141,6 @@ export function portsAction(
   const staged = Object.entries(latest.services ?? {}).find(([id]) => id === service.id)?.[1];
   if (staged !== undefined && "remove" in staged) throw gone;
   const was = staged === undefined ? undefined : stagedValue(staged.edit.edits, "ports");
-  const from = was?.from ?? service.spec.ports;
+  const from = was?.from ?? stagedValue(service.edits, "ports")?.to ?? service.spec.ports;
   return { stage: { service_id: service.id, name: service.name, edit: { ports: { from, to: change(was?.to ?? from) } } } };
 }

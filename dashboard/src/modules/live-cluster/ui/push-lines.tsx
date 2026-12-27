@@ -1,16 +1,17 @@
 import type { RuleSummary } from "@ployz/sdk/authority";
 import { listNames } from "#/lib/plural";
-import { discardedFrom, type PushReview } from "../push-rules";
+import type { Prepared } from "../deploy-plan";
+import { discardedFrom, type PushReview, startedBy } from "../push-rules";
 import { Warning } from "./signed-lines";
 
 const Mono = ({ children }: { children: string }) => <span className="font-mono text-xs wrap-anywhere">{children}</span>;
 
 /** What the passkey approves of deploy on push: one line for each branch, as `ployz deploy` prints it. */
-export function PushLines({ push, landing }: { push: PushReview; landing: Parameters<typeof discardedFrom>[1] }) {
+export function PushLines({ push, landing }: { push: PushReview; landing: Extract<Prepared, { kind: "ready" }> }) {
   if (!push.ok) return <p role="alert" className="text-destructive">{push.why}</p>;
   if (push.summaries.length === 0) return null;
   const { tooOld, silent } = push;
-  const added = new Set(landing.added.map(({ spec }) => spec.name));
+  const added = new Set(landing.turnsOn === null ? landing.added.map(({ spec }) => spec.name) : startedBy(push.summaries).map(({ name }) => name));
   const discarded = discardedFrom(push, landing);
   return (
     <>
@@ -32,11 +33,11 @@ function PushLine({ summary: { source, ended, services, withdrawn = [] }, added,
   const gone = withdrawn.filter((name) => discarded.includes(name));
   return (
     <p>
-      Deploy on push: <Mono>{`${repository} ${branch}`}</Mono> → {services.map(({ name }) => name).join(", ")}
+      Deploy on push: <Mono>{`${repository} ${branch}`}</Mono> → {services.map(({ name }) => name).join(", ")}.
       {services.some(({ name }) => added.has(name))
-        ? <>. Anyone who can push to <Mono>{branch}</Mono> can ship to {services.length === 1 ? "it" : "them"}.</> : null}
-      {was === undefined ? null : <>. <Mono>{repository}</Mono> was <Mono>{was}</Mono> on GitHub.</>}
-      {gone.length === 0 ? null : <>. It ends for {listNames(gone)}, which {gone.length === 1 ? "was" : "were"} discarded.</>}
+        ? <> Anyone who can push to <Mono>{branch}</Mono> can ship to {services.length === 1 ? "it" : "them"}.</> : null}
+      {was === undefined ? null : <> <Mono>{repository}</Mono> was <Mono>{was}</Mono> on GitHub.</>}
+      {gone.length === 0 ? null : <> It ends for {listNames(gone)}, which {gone.length === 1 ? "was" : "were"} discarded.</>}
     </p>
   );
 }

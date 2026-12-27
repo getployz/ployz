@@ -468,8 +468,9 @@ impl Observed {
             .any(|spec| spec.service_id == id || spec.name == *name)
     }
 
-    /// What the Servers show of `name` in `namespace`.
-    pub(crate) fn sighting(&self, namespace: &Namespace, name: &ServiceName) -> Sighting {
+    /// Every copy of `name` in `namespace`, the newest first, with those a Server that didn't
+    /// answer was last seen to have.
+    fn copies_of(&self, namespace: &Namespace, name: &ServiceName) -> Vec<&ContainerObservation> {
         let silent = self.silent();
         let last_seen = (self.rows.iter())
             .flat_map(|rows| rows.containers())
@@ -480,6 +481,18 @@ impl Observed {
             .filter(|copy| copy.resolved_spec.name == *name)
             .collect();
         copies.sort_by_key(|copy| copy.newest_first());
+        copies
+    }
+
+    /// The image the newest copy of `name` in `namespace` was made from.
+    pub(crate) fn newest_image(&self, namespace: &Namespace, name: &ServiceName) -> Option<&str> {
+        let copies = self.copies_of(namespace, name);
+        (copies.first()).map(|copy| copy.resolved_spec.container.image.as_str())
+    }
+
+    /// What the Servers show of `name` in `namespace`.
+    pub(crate) fn sighting(&self, namespace: &Namespace, name: &ServiceName) -> Sighting {
+        let copies = self.copies_of(namespace, name);
         let Some(newest) = copies.first() else {
             return match self.last_ran(namespace) {
                 None => Sighting::Unknown,
@@ -623,6 +636,15 @@ pub async fn read_live(client: &mut Client) -> Result<Observed, RpcError> {
 /// As [`read_live`].
 pub async fn read_live_within(client: &mut Client, budget: Duration) -> Result<Observed, RpcError> {
     let machines = client.machines().await.map_err(crate::connect::rpc_error)?;
+    read_live_on(client, machines, budget).await
+}
+
+/// [`read_live_within`], of the Servers already listed as `machines`.
+pub(crate) async fn read_live_on(
+    client: &Client,
+    machines: Vec<MachineObservation>,
+    budget: Duration,
+) -> Result<Observed, RpcError> {
     let live = client
         .live_services_until(&machines, EnvironmentValues::Included, budget, |_| false)
         .await

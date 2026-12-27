@@ -8,11 +8,14 @@ import { toErrorMessage } from "#/lib/error-message";
 import { approve } from "#/modules/passkeys/passkey-approval";
 import { problemOf } from "#/modules/passkeys/passkey-statement";
 import { inspectorExit } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorHeader";
-import { type Checked, checkedOf, firstBuildsOf, firstCopiesOf, needsLook, type Pinned, pinSpecs, type Review, reviewOf, shippedNow, signDeploy, stillAsShown } from "./deploy-plan";
+import {
+  bringsBackSettings, type Checked, checkedOf, firstBuildsOf, firstCopiesOf, needsLook, type Part, type Pinned, pinSpecs, type Review, reviewOf, rollbacksToCheck,
+  shippedNow, signDeploy, stillAsShown, type TurnsOn,
+} from "./deploy-plan";
 import { stagedCount } from "./environment-model";
 import type { LiveNamespace } from "./live-cluster";
 import { handOffDeployServerFn } from "./live-cluster.functions";
-import { heldRulesQuery, lastKnownQuery, liveNamespaceQuery, repositoryNamesQuery } from "./live-cluster.queries";
+import { branchRulesQuery, heldRulesQuery, lastKnownQuery, liveNamespaceQuery, repositoryNamesQuery, serviceVersionsQuery } from "./live-cluster.queries";
 import { useLiveCluster } from "./live-cluster-provider";
 import { discardedFrom, NO_RULES, type PushReview, reviewPush } from "./push-rules";
 import { firstBuildsQueryOptions, stagingQueryOptions, tagPinsQueryOptions } from "./staging.queries";
@@ -20,9 +23,6 @@ import { stagingKey, useStaging } from "./use-staging";
 
 /** Whether a passkey prompt may open now: Safari allows one only soon after a click. */
 const clickStillCounts = () => navigator.userActivation?.isActive !== false;
-
-/** A part of staging to sign alone, and staging's own copy of it. */
-export type Part = { readonly signs: Patch; readonly staged: Patch };
 
 /**
  * The one Deploy of an Environment. It asks for the passkey at once, or opens Details when there is something to see
@@ -48,7 +48,10 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
   const pending = useIsMutating({ mutationKey }) > 0;
   const count = stagedCount(patch);
 
-  const review = (of: Part | null = part) => live === undefined ? null : reviewOf(of ?? { signs: patch, staged: patch }, live, sealed, sources);
+  const reviewOver = (of: Part, read: LiveNamespace) => reviewOf(of, read, sealed, sources, staging.data?.handed);
+  const review = (of: Part | null = part) => live === undefined ? null : reviewOver(of ?? { signs: patch, staged: patch }, live);
+  const readNow = () => queryClient.fetchQuery({ ...liveNamespaceQuery(fleet, namespace), staleTime: 0 });
+  const overWhatJustLanded = async (asked: Review) => asked.prepared.kind === "conflicts" ? reviewOver(asked, await readNow()) : asked;
 
   /** What `specs`, landed beside the rest of `asked`, sign for deploy on push, by the rules the Servers hold now. */
   const checkPush = async ({ prepared }: Review, specs: ReadonlyArray<RequestedServiceSpec>): Promise<PushReview> => {
@@ -61,30 +64,40 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
       ]);
       const reviewed = (now: LiveNamespace) => reviewPush(now, { ...prepared, namespace, specs, staging, repositories }, rules);
       const push = await reviewed(live);
-      const wentLiveSinceRead = () => queryClient.fetchQuery({ ...liveNamespaceQuery(fleet, namespace), staleTime: 0 });
-      return discardedFrom(push, prepared).length === 0 ? push : await reviewed(await wentLiveSinceRead());
+      return discardedFrom(push, prepared).length === 0 ? push : await reviewed(await readNow());
     } catch (error) {
       return { ok: false, why: toErrorMessage(error, "Couldn't read which branches deploy on push.") };
     }
   };
 
+  const settingsBack = async (signs: Patch) => {
+    const names = await Promise.all(rollbacksToCheck(signs).map(async (rollback) => {
+      const running = live?.installed.find((spec) => spec.service_id === rollback.id);
+      if (running === undefined) return [];
+      return bringsBackSettings(rollback, running, await queryClient.fetchQuery(serviceVersionsQuery(fleet, rollback.id))) ? [rollback.name] : [];
+    }));
+    return names.flat();
+  };
+
   const check = async (asked: Review): Promise<Checked> => {
-    const { prepared, silent } = asked;
+    const { prepared, silent, signs } = asked;
     if (prepared.kind !== "ready") return checkedOf(asked, { ok: true, specs: [], pins: [] }, [], NO_RULES);
-    const [pinned, known] = await Promise.all([
+    const [pinned, known, back] = await Promise.all([
       queryClient.fetchQuery(tagPinsQueryOptions(organizationSlug, prepared.tags)).then(
         (pins) => pinSpecs(prepared.specs, pins),
         (error): Pinned => ({ ok: false, why: toErrorMessage(error, "Couldn't read each image's digest.") }),
       ),
       silent.length === 0 ? [] : queryClient.fetchQuery(lastKnownQuery(fleet, silent)),
+      settingsBack(signs),
     ]);
-    return checkedOf(asked, pinned, known, await checkPush(asked, pinned.ok ? pinned.specs : []));
+    return checkedOf(asked, pinned, known, await checkPush(asked, pinned.ok ? pinned.specs : []), back);
   };
 
   const deploy = useMutation({
     mutationKey,
     /** `seen` is what Details showed beside `asked`. Without it, Details opens for anything worth a look. */
-    mutationFn: async ({ asked, seen }: { asked: Review; seen?: Checked }) => {
+    mutationFn: async ({ asked: clicked, seen }: { asked: Review; seen?: Checked }) => {
+      const asked = seen === undefined ? await overWhatJustLanded(clicked) : clicked;
       const checked = seen ?? await check(asked);
       const { prepared } = asked;
       if (prepared.kind !== "ready" || !checked.pinned.ok || (seen === undefined && needsLook(asked, checked))) return "look";
@@ -102,11 +115,11 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
       await handOffDeployServerFn({ data: {
         organizationSlug, namespace, key: crypto.randomUUID().replaceAll("-", ""), plan: JSON.stringify({ specs, ...signed }),
         removals: [...prepared.removals], firstCopies: firstCopiesOf(namespace, prepared.specs, asked.running),
-        shipped: JSON.stringify(shippedNow(asked.staged, prepared.added)), builds: firstBuildsOf(prepared.added),
+        shipped: JSON.stringify(shippedNow(asked.staged, prepared.added)), builds: firstBuildsOf(prepared, push.summaries),
       } });
       return "handed";
     },
-    onSuccess: (outcome, { seen }) => {
+    onSuccess: (outcome, { asked, seen }) => {
       if (outcome === "look") {
         setLooks((count) => count + 1);
         return void openDetails();
@@ -115,6 +128,8 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
       void queryClient.invalidateQueries({ queryKey: ["live-namespace", namespace] });
       void queryClient.invalidateQueries({ queryKey: stagingQueryOptions(organizationSlug, namespace).queryKey });
       void queryClient.invalidateQueries({ queryKey: firstBuildsQueryOptions(organizationSlug, namespace, true).queryKey });
+      if (asked.prepared.kind === "ready" && asked.prepared.turnsOn !== null) void queryClient.invalidateQueries({ queryKey: branchRulesQuery(fleet, namespace).queryKey });
+      setPart(null);
       if (seen !== undefined) void navigate(inspectorExit(params));
     },
   });
@@ -123,7 +138,7 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
   const deploying = () => queryClient.isMutating({ mutationKey }) > 0;
   const openDetails = () => navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, search: { details: true }, resetScroll: false });
 
-  const gone = staging.data !== undefined && count === 0;
+  const gone = staging.data !== undefined && count === 0 && part?.turnsOn === undefined;
   useEffect(() => {
     if (!gone) return;
     reset();
@@ -149,6 +164,7 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
       const prepared = review(null)?.prepared;
       void queryClient.prefetchQuery(heldRulesQuery(fleet));
       void queryClient.prefetchQuery(repositoryNamesQuery(organizationSlug));
+      for (const { id } of rollbacksToCheck(patch)) void queryClient.prefetchQuery(serviceVersionsQuery(fleet, id));
       if (prepared?.kind === "ready") void queryClient.prefetchQuery(tagPinsQueryOptions(organizationSlug, prepared.tags));
     },
     start: (of: Part | null = null) => {
@@ -159,6 +175,12 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
     },
     sign: (asked: Review, seen: Checked) => {
       if (!deploying()) mutate({ asked, seen });
+    },
+    turnOn: (turnsOn: TurnsOn) => {
+      setPart({ signs: { namespace }, staged: { namespace }, turnsOn });
+      setLooks((count) => count + 1);
+      reset();
+      void openDetails();
     },
     openDetails: () => {
       setPart(null);

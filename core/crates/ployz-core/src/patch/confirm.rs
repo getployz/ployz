@@ -284,7 +284,7 @@ pub fn signed_lines(patch: &Patch, base: &Base, sealed_here: &BTreeSet<String>) 
             }
             ServiceChange::Edit { edits, .. } => edits,
         };
-        for edit in edits {
+        for edit in &base.counted_from_newest(*id, edits) {
             for (path, from, to) in edit_shown(edit, &secret) {
                 lines.push(field(&service, path, Some(from), to));
             }
