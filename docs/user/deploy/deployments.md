@@ -31,10 +31,11 @@ agent or a link offers: **Stage** takes one into the draft. An agent never stage
 2. Click **Deploy** and approve with your passkey. If something needs a look, such as a conflict or
    a service that will be able to read another's secrets, **Deploy** opens **Details** first.
 
-Your servers then run it, even if you close the tab: Ployz Cloud does only what you signed. A
+Your servers then run it, even if you close the tab. Ployz Cloud does only what you signed. A
 change leaves the draft once every server that needs it runs it, whoever deployed it. If a deploy is
-refused or stops, its changes stay staged and the bottom bar says why. That includes one you signed
-before another deploy changed the same service: deploy again, and both changes run.
+refused or stops, its changes stay staged and the bottom bar says why. If another deploy changed the
+service first, deploy again and both changes run. For the same setting, discard yours and set it
+again.
 
 ### What a deploy ships
 
@@ -51,8 +52,8 @@ their data.
 ## Discard changes
 
 **Discard changes to web**, in a service's panel, drops that service's staged changes. **Discard**
-in the bottom bar drops every staged change in the environment, including ones someone else
-staged. A service you never deployed goes with it.
+in the bottom bar drops every staged change in the environment, other people's included. A service
+you never deployed goes with it.
 
 In the CLI, `ployz discard` drops every staged change and `ployz discard web` drops web's.
 

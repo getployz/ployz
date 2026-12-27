@@ -20,7 +20,7 @@ The model in `core/crates/ployz-verify/src/deploy_lease.rs` explores every inter
 - **Each driver** (`Leases::acquire`) takes its Machines in `MachineId` order, waits while another run holds one, and skips one it can't reach. It sends its steps under each Machine's lease, then releases. It reports a Machine done only when every step landed and the release answered `held_throughout: true` (`Leases::release`).
 - **A Create** names the copy it replaces, and the Machine answers a resend from the slot it already filled.
 - **A first copy** of a Managed Volume lists every candidate under its lease and needs every candidate leased (`Leases::first_copy`) and every listing answered.
-- **A signed spec** is whole: the settings a person read, with their own added. Under its leases the driver lands that one change again on what runs, and refuses unless that makes the signed spec (`still_lands` in drive.rs).
+- **A signed spec** is whole: the settings a person read, with their own added. Under its leases the driver lands that one change again on what runs, and refuses unless that makes the signed spec (`still_lands` in drive.rs). A value an earlier Deploy of the same staging set (`after`) counts as the driver's own, which the model leaves out: its drivers each set another setting.
 
 Around them, drivers stall, resume, die and rerun as a new run, and lose a reply and resend. A Machine crashes and boots, an operator breaks a lease, and in a split each driver reaches one Server.
 
