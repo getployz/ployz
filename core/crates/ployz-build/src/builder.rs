@@ -90,7 +90,7 @@ impl<'a> Builder<'a> {
             spec: String::new(),
             worker: std::sync::OnceLock::new(),
             cgroup: std::sync::OnceLock::new(),
-            memory_limit: resources.memory_limit(),
+            memory_limit: resources.memory_limit_bytes(),
             memory_events: std::sync::OnceLock::new(),
         };
         // Mark before any Docker mutation so a killed daemon cannot silently
@@ -199,12 +199,15 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
-    /// Say a failed solve ran out of memory when the kernel killed part of it for that.
-    fn explain(&self, error: BuildError) -> BuildError {
+    fn blame_memory_if_killed(&self, error: BuildError) -> BuildError {
         match (self.worker.get(), self.memory_events.get()) {
-            (Some(worker), Some(before)) => {
-                crate::memory::explain(self.docker, worker, *before, self.memory_limit, error)
-            }
+            (Some(worker), Some(before)) => crate::memory::blame_memory_if_killed_since(
+                self.docker,
+                worker,
+                *before,
+                self.memory_limit,
+                error,
+            ),
             _ => error,
         }
     }
@@ -387,7 +390,7 @@ impl<'a> Builder<'a> {
                 .docker
                 .run_started("the build", &borrowed, Streams::Inherited, started)
                 .map(|_| ())
-                .map_err(|error| self.explain(error));
+                .map_err(|error| self.blame_memory_if_killed(error));
         };
         // Structured progress: every consumer sees BuildKit's own step tree.
         // The flag and its parser live together so they cannot drift apart;
@@ -416,7 +419,7 @@ impl<'a> Builder<'a> {
         match result {
             Ok(_) => Ok(()),
             Err(error @ BuildError::Docker { .. }) => {
-                Err(self.explain(parser.failure().unwrap_or(error)))
+                Err(self.blame_memory_if_killed(parser.failure().unwrap_or(error)))
             }
             Err(error) => Err(error),
         }

@@ -1,5 +1,3 @@
-//! Builds die before anything else on the host when memory runs out, and say so.
-
 use crate::{BuildError, Docker, Streams};
 
 /// Raises every worker process to the kernel's first pick when the host runs out of
@@ -7,7 +5,6 @@ use crate::{BuildError, Docker, Streams};
 const YIELD_MEMORY: &str = "for score in /proc/[0-9]*/oom_score_adj; do echo 1000 2>/dev/null > $score; done; cat /sys/fs/cgroup/memory.events || :";
 const READ_EVENTS: &str = "cat /sys/fs/cgroup/memory.events";
 
-/// The kernel's running counts for a worker and every step it ran.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct MemoryEvents {
     limit_hits: u64,
@@ -28,7 +25,6 @@ impl MemoryEvents {
     }
 }
 
-/// Make the running worker `id` yield to every other process on the host.
 pub(crate) fn yield_to_services(docker: &Docker<'_>, id: &str) -> Result<MemoryEvents, BuildError> {
     docker
         .run(
@@ -39,33 +35,31 @@ pub(crate) fn yield_to_services(docker: &Docker<'_>, id: &str) -> Result<MemoryE
         .map(|events| MemoryEvents::parse(&events))
 }
 
-/// `error` as [`BuildError::OutOfMemory`] when the kernel killed a process of worker `id`
-/// for memory since `before`; otherwise `error` itself.
-pub(crate) fn explain(
+pub(crate) fn blame_memory_if_killed_since(
     docker: &Docker<'_>,
-    id: &str,
-    before: MemoryEvents,
+    worker: &str,
+    events_at_start: MemoryEvents,
     limit: Option<u64>,
     error: BuildError,
 ) -> BuildError {
-    if !blamable(&error) {
+    if !is_docker_or_step_failure(&error) {
         return error;
     }
     let docker = docker.releasing();
+    let killed_before_this_build = events_at_start.kills > 0;
     let host_ran_out = match docker.run(
         "read the build's memory events",
-        &["exec", id, "sh", "-c", READ_EVENTS],
+        &["exec", worker, "sh", "-c", READ_EVENTS],
         Streams::Captured,
     ) {
         Ok(events) => {
             let events = MemoryEvents::parse(&events);
-            if events.kills <= before.kills {
+            if events.kills <= events_at_start.kills {
                 return error;
             }
-            events.limit_hits <= before.limit_hits
+            events.limit_hits <= events_at_start.limit_hits
         }
-        // Docker's own flag never clears, so it proves nothing after an earlier kill.
-        Err(_) if before.kills == 0 && killed(&docker, id) => false,
+        Err(_) if !killed_before_this_build && docker_saw_oom_kill(&docker, worker) => false,
         Err(_) => return error,
     };
     BuildError::OutOfMemory {
@@ -75,14 +69,13 @@ pub(crate) fn explain(
     }
 }
 
-/// [`explain`] for a helper container `id`, whose own end is all the evidence there is.
-pub(crate) fn explain_helper(
+pub(crate) fn blame_memory_if_container_killed(
     docker: &Docker<'_>,
-    id: &str,
+    container: &str,
     limit: Option<u64>,
     error: BuildError,
 ) -> BuildError {
-    if blamable(&error) && killed(docker, id) {
+    if is_docker_or_step_failure(&error) && docker_saw_oom_kill(docker, container) {
         BuildError::OutOfMemory {
             limit,
             host_ran_out: false,
@@ -93,18 +86,16 @@ pub(crate) fn explain_helper(
     }
 }
 
-/// A cancelled or timed out Build ended for that reason, whatever the kernel killed.
-const fn blamable(error: &BuildError) -> bool {
+const fn is_docker_or_step_failure(error: &BuildError) -> bool {
     matches!(error, BuildError::Docker { .. } | BuildError::Step { .. })
 }
 
-/// Whether Docker saw the kernel kill a process of container `id` for memory.
-fn killed(docker: &Docker<'_>, id: &str) -> bool {
+fn docker_saw_oom_kill(docker: &Docker<'_>, container: &str) -> bool {
     docker
         .releasing()
         .run(
             "inspect a build container's end",
-            &["inspect", "--format", "{{.State.OOMKilled}}", id],
+            &["inspect", "--format", "{{.State.OOMKilled}}", container],
             Streams::Captured,
         )
         .is_ok_and(|killed| killed.trim() == "true")

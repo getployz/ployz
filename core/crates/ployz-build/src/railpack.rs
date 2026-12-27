@@ -302,7 +302,12 @@ fn prepare_container(
                     Streams::Inherited,
                 )
                 .map_err(|error| {
-                    crate::memory::explain_helper(docker, name, resources.memory_limit(), error)
+                    crate::memory::blame_memory_if_container_killed(
+                        docker,
+                        name,
+                        resources.memory_limit_bytes(),
+                        error,
+                    )
                 })?;
             docker.run(
                 "read the Railpack plan",

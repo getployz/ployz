@@ -7,7 +7,6 @@ use std::{collections::BTreeMap, fs, path::Path};
 /// Without a configured GC target, keep this share of the Docker root free.
 const DEFAULT_MIN_FREE_PERCENT: u64 = 20;
 
-/// The share of a Machine's memory one Build may use when `memory_bytes` is unset.
 const DEFAULT_MEMORY_PERCENT: u64 = 75;
 
 /// Cache cap when none is configured. BuildKit evicts one record whenever a
@@ -95,8 +94,7 @@ impl Resources {
         self.default_memory_bytes = Some(machine_bytes / 100 * DEFAULT_MEMORY_PERCENT);
     }
 
-    /// The most memory in bytes one Build may use.
-    pub(crate) fn memory_limit(&self) -> Option<u64> {
+    pub(crate) fn memory_limit_bytes(&self) -> Option<u64> {
         self.memory_bytes.or(self.default_memory_bytes)
     }
 
@@ -129,7 +127,7 @@ impl Resources {
                 format!("cpu-quota={:.0}", cores * 100_000.0),
             ]);
         }
-        if let Some(bytes) = self.memory_limit() {
+        if let Some(bytes) = self.memory_limit_bytes() {
             arguments.extend([
                 "--driver-opt".into(),
                 format!("memory={bytes}"),
@@ -150,7 +148,7 @@ impl Resources {
                 format!("{:.0}", cores * 100_000.0),
             ]);
         }
-        if let Some(bytes) = self.memory_limit() {
+        if let Some(bytes) = self.memory_limit_bytes() {
             arguments.extend([
                 "--memory".into(),
                 bytes.to_string(),
@@ -468,7 +466,7 @@ mod tests {
         let limit = |yaml: &[u8]| {
             let mut resources = Resources::parse(yaml).unwrap();
             resources.default_memory(8_000_000_000);
-            resources.memory_limit()
+            resources.memory_limit_bytes()
         };
         assert_eq!(limit(b"{}"), Some(6_000_000_000));
         assert_eq!(limit(b"memory_bytes: 7000000000"), Some(7_000_000_000));
