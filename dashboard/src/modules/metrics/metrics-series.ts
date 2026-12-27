@@ -13,12 +13,18 @@ const SECOND_MS = 1000;
 const MIN_STEP_MS = 10 * SECOND_MS;
 const TARGET_BUCKETS = 300;
 const MAX_BUCKETS = 4000;
+/** The slot width of the `ten_minutes` projections in `observe/clickhouse/0007_metrics_ten_minutes.sql`. */
+export const SLOT_MS = 600 * SECOND_MS;
 
-/** The bucket width for `window`: about 300 buckets, whole multiples of the sampling period, never more than 4,000. */
+/**
+ * The bucket width for `window`: about 300 buckets, whole multiples of the sampling period, never more than 4,000.
+ * From ten minutes up it is whole slots, so the store answers from its ten-minute aggregates, not every raw sample.
+ */
 export function stepFor(window: SeriesWindow): number {
   const wanted = Math.ceil((window.to - window.from) / TARGET_BUCKETS / MIN_STEP_MS) * MIN_STEP_MS;
   const floor = Math.ceil((window.to - window.from) / MAX_BUCKETS / MIN_STEP_MS) * MIN_STEP_MS;
-  return Math.max(MIN_STEP_MS, wanted, floor);
+  const step = Math.max(MIN_STEP_MS, wanted, floor);
+  return step < SLOT_MS ? step : Math.round(step / SLOT_MS) * SLOT_MS;
 }
 
 const bySeriesAndTime = (samples: readonly SeriesSample[]) => {

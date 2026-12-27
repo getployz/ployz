@@ -2,7 +2,7 @@ import "@tanstack/react-start/server-only";
 import { Effect, Schema } from "effect";
 import { queryObserveOrg } from "#/modules/observe-store/clickhouse.server";
 import { DISK_METRIC, HOST_METRICS, SCRAPES_METRIC, SERVICE_METRICS, VOLUME_METRICS } from "./metrics-history";
-import type { SeriesWindow } from "./metrics-series";
+import { SLOT_MS, type SeriesWindow } from "./metrics-series";
 
 /** Where a read looks: the range, and the bucket width in milliseconds that `stepFor` chose. */
 export type StoreRange = { readonly window: SeriesWindow; readonly stepMs: number };
@@ -21,26 +21,70 @@ const params = (values: Readonly<Record<string, string | number>>) => new Map(Ob
 
 const names = (metrics: Readonly<Record<string, string>>) => Object.values(metrics).map((name) => `'${name}'`).join(", ");
 
-/** Seconds since the epoch of the bucket a sample falls in. The same arithmetic as `Math.floor(at / stepMs) * stepMs`. */
-const BUCKET = "intDiv(toUnixTimestamp(TimeUnix), {step:UInt32}) * {step:UInt32}";
+/**
+ * The ten-minute slot a sample falls in. The `ten_minutes` projections group by this exact expression, and ClickHouse
+ * uses them only for a query that touches `TimeUnix` through it or through an aggregate they hold.
+ */
+const SLOT = `intDiv(toUnixTimestamp64Second(TimeUnix), ${SLOT_MS / 1000})`;
+
+type TimeSql = {
+  /** Seconds since the epoch of the bucket a sample falls in. The same arithmetic as `Math.floor(at / stepMs) * stepMs`. */
+  readonly bucket: string;
+  readonly inRange: string;
+  readonly since: string;
+};
+
+const BY_SAMPLE: TimeSql = {
+  bucket: "intDiv(toUnixTimestamp(TimeUnix), {step:UInt32}) * {step:UInt32}",
+  inRange: "TimeUnix >= fromUnixTimestamp64Milli({from:Int64}) AND TimeUnix <= fromUnixTimestamp64Milli({to:Int64})",
+  since: "TimeUnix >= fromUnixTimestamp64Milli({since:Int64})",
+};
+
+const DAY_MS = 86_400_000;
+
+/**
+ * The slots of a range, and the days they can be on. The tables are partitioned by the sample's date and the projections'
+ * key starts with it, so a read skips other days whether or not a part has its projection. A date is in the server's time
+ * zone, at most a day from the UTC date, so the days have one of slack and the slots cut the edges. ClickHouse dates wrap
+ * outside 1970 to 2149, so the days stop there. The slots stay integers: ClickHouse skips no part by comparing with a float.
+ */
+const slotBound = (bound: "from" | "to" | "since") => {
+  const [operator, slack] = bound === "to" ? ["<=", "+ 1"] : [">=", "- 1"];
+  return `toDate(TimeUnix) ${operator} toDate(toUInt16(least(65535, greatest(0, floor({${bound}:Int64} / ${DAY_MS}) ${slack}))))
+      AND ${SLOT} ${operator} toInt64(floor({${bound}:Int64} / ${SLOT_MS}))`;
+};
+
+/** Whole slots: a range that starts or ends inside a slot reads all of it. */
+const BY_SLOT: TimeSql = {
+  bucket: `intDiv(${SLOT} * ${SLOT_MS / 1000}, {step:UInt32}) * {step:UInt32}`,
+  inRange: `${slotBound("from")} AND ${slotBound("to")}`,
+  since: slotBound("since"),
+};
+
+const timeSql = (stepMs: number) => stepMs % SLOT_MS === 0 ? BY_SLOT : BY_SAMPLE;
+
 /** A counter keeps its last value in the bucket, so growth between buckets is exact. A gauge keeps its mean. */
 const VALUE = "if(any(IsMonotonic), argMax(Value, TimeUnix), avg(Value))";
 /** How many samples the series took in the bucket, which `servicePoints` weighs against the Machine's scrapes. */
 const SAMPLES = "toFloat64(count())";
+/**
+ * The distinct scrapes of the Services' memory in the bucket, in the form the projection holds it. A bitmap of
+ * milliseconds takes a hundredth of the disk that `uniqExact` does, and scrapes are seconds apart.
+ */
+const SCRAPES = `toFloat64(groupBitmapIf(toUInt64(toUnixTimestamp64Milli(TimeUnix)), MetricName = '${SERVICE_METRICS.memory}'))`;
 /** When the bucket's last sample was taken, in Unix milliseconds: a counter's growth is over the time between two of these. */
 const SAMPLED_AT = "toFloat64(toUnixTimestamp64Milli(max(TimeUnix)))";
 /** The identity of one series of a counter: every attribute that fans it out. Two with different identities grow on their own. */
 const identity = (...parts: readonly string[]) => `concat(${parts.join(", '|', ")})`;
-const IN_RANGE = "TimeUnix >= fromUnixTimestamp64Milli({from:Int64}) AND TimeUnix <= fromUnixTimestamp64Milli({to:Int64})";
 
 /** One bucket earlier than the range, so the first bucket in view has a predecessor to grow from. */
 const bounds = ({ window, stepMs }: StoreRange) => ({ from: window.from - stepMs, to: window.to, step: stepMs / 1000 });
 
-const SERVICE_IN = (metrics: string) => `
+const serviceIn = (metrics: string, inRange: string) => `
       AND MetricName IN (${metrics})
       AND ResourceAttributes['ployz.namespace'] = {namespace:String}
       AND ResourceAttributes['ployz.service.name'] = {service:String}
-      AND ${IN_RANGE}`;
+      AND ${inRange}`;
 
 /**
  * A Service's rows. Beside each container's own, two kinds of row say how to read them. `SCRAPES_METRIC` rows count
@@ -50,6 +94,7 @@ const SERVICE_IN = (metrics: string) => `
  * of 0, which Docker reports on the last scrape of a stopped container, is left out so it never averages into one.
  */
 export const readServiceRows = Effect.fn("MetricsStore.serviceRows")(function* (organizationId: string, range: StoreRange, namespace: string, service: string) {
+  const { bucket, inRange } = timeSql(range.stepMs);
   const own = { ...bounds(range), namespace, service };
   const [containers, scrapes, machines] = yield* Effect.all([
     queryObserveOrg(organizationId, `
@@ -58,12 +103,12 @@ export const readServiceRows = Effect.fn("MetricsStore.serviceRows")(function* (
       ${identity("ResourceAttributes['container.id']", "Attributes['interface']", "Attributes['device_major']", "Attributes['device_minor']")} AS series,
       '' AS state, '' AS direction, '' AS device,
       Attributes['operation'] AS operation,
-      ${BUCKET} AS bucket,
+      ${bucket} AS bucket,
       ${SAMPLED_AT} AS sampledAt,
       ${SAMPLES} AS samples,
       ${VALUE} AS value
     FROM otel.otel_metrics_sum
-    WHERE OrgId = {org:String}${SERVICE_IN(names(SERVICE_METRICS))}
+    WHERE OrgId = {org:String}${serviceIn(names(SERVICE_METRICS), inRange)}
       AND NOT (MetricName = '${SERVICE_METRICS.memoryLimit}' AND Value = 0)
     GROUP BY metric, machine, series, operation, bucket
     ORDER BY bucket`, params(own), metricRow),
@@ -71,19 +116,19 @@ export const readServiceRows = Effect.fn("MetricsStore.serviceRows")(function* (
     SELECT '${SCRAPES_METRIC}' AS metric,
       ResourceAttributes['ployz.machine'] AS machine,
       '' AS series, '' AS state, '' AS direction, '' AS device, '' AS operation,
-      ${BUCKET} AS bucket,
+      ${bucket} AS bucket,
       ${SAMPLED_AT} AS sampledAt,
       toFloat64(1) AS samples,
-      toFloat64(uniqExact(TimeUnix)) AS value
+      ${SCRAPES} AS value
     FROM otel.otel_metrics_sum
-    WHERE OrgId = {org:String}${SERVICE_IN(`'${SERVICE_METRICS.memory}'`)}
+    WHERE OrgId = {org:String}${serviceIn(`'${SERVICE_METRICS.memory}'`, inRange)}
     GROUP BY machine, bucket
     ORDER BY bucket`, params(own), metricRow),
     queryObserveOrg(organizationId, `
     SELECT MetricName AS metric,
       ResourceAttributes['ployz.machine'] AS machine,
       '' AS series, '' AS state, '' AS direction, '' AS device, '' AS operation,
-      ${BUCKET} AS bucket,
+      ${bucket} AS bucket,
       ${SAMPLED_AT} AS sampledAt,
       ${SAMPLES} AS samples,
       avg(Value) AS value
@@ -92,9 +137,9 @@ export const readServiceRows = Effect.fn("MetricsStore.serviceRows")(function* (
       AND MetricName = '${HOST_METRICS.memoryTotal}'
       AND ResourceAttributes['ployz.machine'] IN (
         SELECT ResourceAttributes['ployz.machine'] FROM otel.otel_metrics_sum
-        WHERE OrgId = {org:String}${SERVICE_IN(`'${SERVICE_METRICS.memory}'`)}
+        WHERE OrgId = {org:String}${serviceIn(`'${SERVICE_METRICS.memory}'`, inRange)}
         GROUP BY ResourceAttributes['ployz.machine'])
-      AND ${IN_RANGE}
+      AND ${inRange}
     GROUP BY metric, machine, bucket
     ORDER BY bucket`, params(own), metricRow),
   ], { concurrency: "unbounded" });
@@ -111,13 +156,14 @@ const serviceUseRow = Schema.Struct({ ...metricRow.fields, namespace: Schema.Str
 export const readMachineServiceRows = Effect.fn("MetricsStore.machineServiceRows")(function* (
   organizationId: string, range: StoreRange, machine: string, namespaces: readonly string[] | null,
 ) {
+  const { bucket, inRange } = timeSql(range.stepMs);
   const listed = (namespaces ?? []).map((namespace, index) => [`readable${index}`, namespace] as const);
   const readable = namespaces === null ? "" : listed.length === 0 ? "AND 0" : `AND ResourceAttributes['ployz.namespace'] IN (${listed.map(([name]) => `{${name}:String}`).join(", ")})`;
   const where = `WHERE OrgId = {org:String}
       AND ResourceAttributes['ployz.machine'] = {machine:String}
       AND ResourceAttributes['ployz.service.name'] != ''
       ${readable}
-      AND ${IN_RANGE}`;
+      AND ${inRange}`;
   return yield* queryObserveOrg(organizationId, `
     SELECT * FROM (
       SELECT MetricName AS metric,
@@ -126,7 +172,7 @@ export const readMachineServiceRows = Effect.fn("MetricsStore.machineServiceRows
         ResourceAttributes['ployz.machine'] AS machine,
         ResourceAttributes['container.id'] AS series,
         '' AS state, '' AS direction, '' AS device, '' AS operation,
-        ${BUCKET} AS bucket,
+        ${bucket} AS bucket,
         ${SAMPLED_AT} AS sampledAt,
         ${SAMPLES} AS samples,
         ${VALUE} AS value
@@ -140,10 +186,10 @@ export const readMachineServiceRows = Effect.fn("MetricsStore.machineServiceRows
         ResourceAttributes['ployz.service.name'] AS service,
         ResourceAttributes['ployz.machine'] AS machine,
         '' AS series, '' AS state, '' AS direction, '' AS device, '' AS operation,
-        ${BUCKET} AS bucket,
+        ${bucket} AS bucket,
         ${SAMPLED_AT} AS sampledAt,
         toFloat64(1) AS samples,
-        toFloat64(uniqExact(TimeUnix)) AS value
+        ${SCRAPES} AS value
       FROM otel.otel_metrics_sum
       ${where}
         AND MetricName = '${SERVICE_METRICS.memory}'
@@ -157,13 +203,14 @@ export const readMachineServiceRows = Effect.fn("MetricsStore.machineServiceRows
  */
 export const readVolumeRows = Effect.fn("MetricsStore.volumeRows")(function* (organizationId: string, range: StoreRange, volumes: readonly string[]) {
   if (volumes.length === 0) return [];
+  const { bucket, inRange } = timeSql(range.stepMs);
   const listed = volumes.map((volume, index) => [`volume${index}`, volume] as const);
   return yield* queryObserveOrg(organizationId, `
     SELECT MetricName AS metric,
       ResourceAttributes['ployz.machine'] AS machine,
       concat(Attributes['ployz.namespace'], '_', Attributes['ployz.volume']) AS series,
       '' AS state, '' AS direction, '' AS device, '' AS operation,
-      ${BUCKET} AS bucket,
+      ${bucket} AS bucket,
       ${SAMPLED_AT} AS sampledAt,
       ${SAMPLES} AS samples,
       argMax(Value, TimeUnix) AS value
@@ -171,12 +218,13 @@ export const readVolumeRows = Effect.fn("MetricsStore.volumeRows")(function* (or
     WHERE OrgId = {org:String}
       AND MetricName IN (${names(VOLUME_METRICS)})
       AND concat(Attributes['ployz.namespace'], '_', Attributes['ployz.volume']) IN (${listed.map(([name]) => `{${name}:String}`).join(", ")})
-      AND ${IN_RANGE}
+      AND ${inRange}
     GROUP BY metric, machine, series, bucket
     ORDER BY bucket`, params({ ...bounds(range), ...Object.fromEntries(listed) }), metricRow);
 });
 
 export const readHostRows = Effect.fn("MetricsStore.hostRows")(function* (organizationId: string, range: StoreRange, machine: string) {
+  const { bucket, inRange } = timeSql(range.stepMs);
   return yield* queryObserveOrg(organizationId, `
     SELECT MetricName AS metric,
       ResourceAttributes['ployz.machine'] AS machine,
@@ -185,7 +233,7 @@ export const readHostRows = Effect.fn("MetricsStore.hostRows")(function* (organi
       Attributes['direction'] AS direction,
       Attributes['device'] AS device,
       '' AS operation,
-      ${BUCKET} AS bucket,
+      ${bucket} AS bucket,
       ${SAMPLED_AT} AS sampledAt,
       ${SAMPLES} AS samples,
       ${VALUE} AS value
@@ -193,38 +241,39 @@ export const readHostRows = Effect.fn("MetricsStore.hostRows")(function* (organi
     WHERE OrgId = {org:String}
       AND MetricName IN (${names(HOST_METRICS)})
       AND ResourceAttributes['ployz.machine'] = {machine:String}
-      AND ${IN_RANGE}
+      AND ${inRange}
     GROUP BY metric, machine, series, state, direction, device, bucket
     ORDER BY bucket`, params({ ...bounds(range), machine }), metricRow);
 });
 
 /** Each bucket's kinds come from its newest emission alone, so a part one emission left out is never filled from an older one. */
 export const readDiskRows = Effect.fn("MetricsStore.diskRows")(function* (organizationId: string, range: StoreRange, machine: string) {
+  const { bucket, inRange } = timeSql(range.stepMs);
   return yield* queryObserveOrg(organizationId, `
-    SELECT machine, kind, bucket, argMax(value, at) AS value
+    SELECT machine, kind, bucket, value
     FROM (
       SELECT ResourceAttributes['ployz.machine'] AS machine,
         Attributes['kind'] AS kind,
-        ${BUCKET} AS bucket,
-        Value AS value,
-        TimeUnix AS at,
-        max(TimeUnix) OVER (PARTITION BY bucket) AS newest
+        ${bucket} AS bucket,
+        argMax(Value, TimeUnix) AS value,
+        max(TimeUnix) AS at,
+        max(at) OVER (PARTITION BY bucket) AS newest
       FROM otel.otel_metrics_gauge
       WHERE OrgId = {org:String}
         AND MetricName = '${DISK_METRIC}'
         AND ResourceAttributes['ployz.machine'] = {machine:String}
-        AND ${IN_RANGE}
+        AND ${inRange}
+      GROUP BY machine, kind, bucket
     )
     WHERE at = newest
-    GROUP BY machine, kind, bucket
     ORDER BY bucket`, params({ ...bounds(range), machine }), diskRow);
 });
 
 /** Whose readings `latestReading` looks for: a Machine's, or a Service's on every Machine. */
 export type ReadingScope = { readonly machine: string } | { readonly namespace: string; readonly service: string };
 
-/** When the newest reading since `since` arrived, in Unix milliseconds, or null when none has. */
-export const latestReading = Effect.fn("MetricsStore.latestReading")(function* (organizationId: string, scope: ReadingScope, since: number) {
+/** When the newest reading since `since` arrived, for a range read at `stepMs`, in Unix milliseconds, or null when none has. */
+export const latestReading = Effect.fn("MetricsStore.latestReading")(function* (organizationId: string, scope: ReadingScope, since: number, stepMs: number) {
   const [row] = yield* queryObserveOrg(organizationId, `
     SELECT toUInt32(count()) AS readings, ${SAMPLED_AT} AS latest
     FROM otel.otel_metrics_sum
@@ -233,7 +282,7 @@ export const latestReading = Effect.fn("MetricsStore.latestReading")(function* (
       AND ${"machine" in scope
         ? "ResourceAttributes['ployz.machine'] = {machine:String}"
         : "ResourceAttributes['ployz.namespace'] = {namespace:String} AND ResourceAttributes['ployz.service.name'] = {service:String}"}
-      AND TimeUnix >= fromUnixTimestamp64Milli({since:Int64})`, params({ ...scope, since }), Schema.Struct({ readings: Schema.Number, latest: Schema.Number }));
+      AND ${timeSql(stepMs).since}`, params({ ...scope, since }), Schema.Struct({ readings: Schema.Number, latest: Schema.Number }));
   return row === undefined || row.readings === 0 ? null : row.latest;
 });
 
@@ -251,7 +300,7 @@ export const readServiceReadings = Effect.fn("MetricsStore.serviceReadings")(fun
   const fromRows = maxSampledAt(rows);
   const latest = fromRows !== null && fromRows >= range.window.to - 60_000
     ? fromRows
-    : (yield* latestReading(organizationId, { namespace, service }, range.window.from)) ?? fromRows;
+    : (yield* latestReading(organizationId, { namespace, service }, range.window.from, range.stepMs)) ?? fromRows;
   return { rows, latest };
 });
 
@@ -264,7 +313,7 @@ export const readHostReadings = Effect.fn("MetricsStore.hostReadings")(function*
   const fromRows = maxSampledAt(rows);
   const latest = fromRows !== null && fromRows >= at - 60_000
     ? fromRows
-    : (yield* latestReading(organizationId, { machine }, Math.min(range.window.from, at - 60_000))) ?? fromRows;
+    : (yield* latestReading(organizationId, { machine }, Math.min(range.window.from, at - 60_000), range.stepMs)) ?? fromRows;
   return { rows, disk, latest };
 });
 
@@ -276,6 +325,7 @@ const latestByMachineRow = Schema.Struct({ machine: Schema.String, readings: Sch
 export const readOrganizationHostMeterReadings = Effect.fn("MetricsStore.organizationHostMeterReadings")(function* (
   organizationId: string, range: StoreRange, at: number,
 ) {
+  const { bucket, inRange, since: sinceSql } = timeSql(range.stepMs);
   const since = Math.min(range.window.from, at - 60_000);
   const meterRowsQuery = queryObserveOrg(organizationId, `
     SELECT MetricName AS metric,
@@ -285,7 +335,7 @@ export const readOrganizationHostMeterReadings = Effect.fn("MetricsStore.organiz
       '' AS direction,
       '' AS device,
       '' AS operation,
-      ${BUCKET} AS bucket,
+      ${bucket} AS bucket,
       ${SAMPLED_AT} AS sampledAt,
       ${SAMPLES} AS samples,
       ${VALUE} AS value
@@ -293,7 +343,7 @@ export const readOrganizationHostMeterReadings = Effect.fn("MetricsStore.organiz
     WHERE OrgId = {org:String}
       AND MetricName IN (${METER_METRICS})
       AND ResourceAttributes['ployz.machine'] != ''
-      AND ${IN_RANGE}
+      AND ${inRange}
     GROUP BY metric, machine, series, state, bucket
     ORDER BY bucket`, params(bounds(range)), metricRow);
 
@@ -318,7 +368,7 @@ export const readOrganizationHostMeterReadings = Effect.fn("MetricsStore.organiz
     WHERE OrgId = {org:String}
       AND MetricName IN (${METER_METRICS})
       AND ResourceAttributes['ployz.machine'] != ''
-      AND TimeUnix >= fromUnixTimestamp64Milli({since:Int64})
+      AND ${sinceSql}
     GROUP BY machine`, params({ since }), latestByMachineRow),
   ], { concurrency: "unbounded" });
   const latestByMachine = new Map<string, number>();
