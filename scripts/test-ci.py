@@ -57,7 +57,7 @@ class CiTest(unittest.TestCase):
             with self.subTest(paths=paths):
                 self.assertEqual(ci["select"](paths, "pull_request"), expected)
         for path in [".github/workflows/ci.yml", "core/crates/new-config", "core/crates/not-a-member/src/lib.rs", "unknown.config",
-                     "core/Cargo.lock", "core/Cargo.toml", "core/crates/ployzd/Cargo.toml", "core/.cargo/config.toml"]:
+                     "core/Cargo.lock", "core/Cargo.toml", "core/crates/ployzd/Cargo.toml", "core/.cargo/config.toml", "core/vendor/netwatch/src/lib.rs"]:
             with self.subTest(path=path):
                 self.assertEqual(ci["select"]([path], "pull_request"), ci["NORMAL"])
         for path in [".github/workflows/release.yml", ".github/workflows/release-contracts.yml"]:
@@ -81,7 +81,7 @@ class CiTest(unittest.TestCase):
 
     def test_main_runs_what_cant_catch_two_prs_breaking_each_other(self):
         # A Cargo-only change leaves the release builds to main; a PR changing release inputs ran them already.
-        for path in ["core/Cargo.lock", "core/Cargo.toml", "core/crates/ployzd/Cargo.toml", "core/.cargo/config.toml"]:
+        for path in ["core/Cargo.lock", "core/Cargo.toml", "core/crates/ployzd/Cargo.toml", "core/.cargo/config.toml", "core/vendor/netwatch/src/lib.rs"]:
             with self.subTest(path=path):
                 self.assertIn("release-contracts", ci["after_merge"]([path]))
         for path in ["core/.goreleaser.yaml", "dashboard/src/app.tsx", "core/crates/ployzd/src/main.rs", "core/crates/ployz/src/main.rs"]:
