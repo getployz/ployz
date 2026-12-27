@@ -11,7 +11,6 @@
 "core/crates/ployz-authority/src/authority/private_access.rs": 3,
 "core/crates/ployz-authority/src/authority/rule_draft.rs": 9,
 "core/crates/ployz-authority/src/authority/version.rs": 1,
-"core/crates/ployz-authority/src/authority/version_draft.rs": 4,
 "core/crates/ployz-build/src/builder.rs": 50,
 "core/crates/ployz-build/src/checkout/ignore.rs": 13,
 "core/crates/ployz-build/src/checkout/inputs.rs": 12,

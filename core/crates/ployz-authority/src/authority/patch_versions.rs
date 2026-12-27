@@ -2,6 +2,8 @@
 //! one bundle per Service the Deploy starts, drafted by the client that signs, from specs it
 //! read from the Servers and landed itself.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use ts_rs::TS;
@@ -12,6 +14,8 @@ use super::{
     deploy::content_addressed,
     keys::OwnPrompt,
     proposal::{ProposalApproval, ProposalRef, ProposalStep, StepKind},
+    rule_draft::{RuleDraftError, RuleSummary},
+    rule_renewal::RulesAsked,
 };
 use crate::canonical::StepDigest;
 use crate::{Namespace, OperationId, RequestedServiceSpec, SealingPublicKey, ServiceName};
@@ -27,14 +31,20 @@ pub struct PatchVersionsAsked {
     pub operation: OperationId,
     pub issued_at: Timestamp,
     pub expires_at: Timestamp,
+    /// What the automatic deploy rules signed beside the versions are drafted from.
+    #[serde(default)]
+    pub rules: Option<RulesAsked>,
 }
 
 /// The bundle a passkey answers, and each step a Server is handed with it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
 #[ts(rename = "PasskeyVersions")]
 pub struct PasskeyVersions {
     pub bundle: String,
     pub steps: Vec<PasskeyVersionStep>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<PasskeyRuleStep>>")]
+    pub rules: Vec<PasskeyRuleStep>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
@@ -42,6 +52,15 @@ pub struct PasskeyVersions {
 pub struct PasskeyVersionStep {
     pub service: ServiceName,
     pub body: String,
+}
+
+/// An automatic deploy rule the passkey signs, with the specs a Server holds beside it.
+#[derive(Clone, Debug, PartialEq, Serialize, TS)]
+#[ts(rename = "PasskeyRuleStep")]
+pub struct PasskeyRuleStep {
+    pub body: String,
+    pub templates: BTreeMap<ServiceName, RequestedServiceSpec>,
+    pub summary: RuleSummary,
 }
 
 #[derive(Debug, Error)]
@@ -56,21 +75,32 @@ pub enum PatchVersionsError {
     Unmounted(ServiceName),
     #[error("A version has no canonical form. Nothing signed.")]
     Canonical(#[from] CanonicalError),
+    #[error(transparent)]
+    Rule(#[from] RuleDraftError),
 }
 
 impl PatchVersionsAsked {
     /// One first version of each spec, signed by the person's passkey, as one step of a
-    /// bundle in the order given. A passkey's version names no parent, as a person's key
-    /// signs a whole spec.
+    /// bundle in the order given, then each rule [`RulesAsked::draft`] asks to sign. A
+    /// passkey's version names no parent, as a person's key signs a whole spec.
     ///
     /// # Errors
-    /// Refuses before any bundle: no spec, a Service listed twice, an image not named by its
-    /// digest (a build's name included), or a body with no canonical form.
+    /// Refuses before any bundle: nothing to sign, a Service listed twice, an image not named
+    /// by its digest (a build's name included), a rule that can't be drafted, or a body with
+    /// no canonical form.
     pub fn draft(self) -> Result<PasskeyVersions, PatchVersionsError> {
-        if self.specs.is_empty() {
+        let signer = SignerKey::Passkey(OwnPrompt::Passkey);
+        let signing = match &self.rules {
+            Some(asked) => asked.draft(
+                (self.cluster, &self.namespace),
+                &self.specs,
+                (self.issued_at, signer),
+            )?,
+            None => Vec::new(),
+        };
+        if self.specs.is_empty() && signing.is_empty() {
             return Err(PatchVersionsError::Empty);
         }
-        let signer = SignerKey::Passkey(OwnPrompt::Passkey);
         let mut listed = Vec::new();
         let mut steps: Vec<PasskeyVersionStep> = Vec::new();
         for (index, spec) in (0_u32..).zip(&self.specs) {
@@ -96,6 +126,24 @@ impl PatchVersionsAsked {
                 body,
             });
         }
+        let mut rules = Vec::new();
+        for (index, mut sign) in (0_u32..).skip(steps.len()).zip(signing) {
+            sign.rule.proposal = Some(ProposalRef {
+                operation: self.operation,
+                index,
+            });
+            let body = to_canonical(&sign.rule)?;
+            listed.push(ProposalStep {
+                index,
+                kind: StepKind::Source,
+                digest: StepDigest::of(&body),
+            });
+            rules.push(PasskeyRuleStep {
+                body,
+                templates: sign.templates,
+                summary: sign.summary,
+            });
+        }
         let bundle = to_canonical(&ProposalApproval {
             cluster: self.cluster,
             environment: self.namespace,
@@ -105,7 +153,11 @@ impl PatchVersionsAsked {
             expires_at: self.expires_at,
             signer,
         })?;
-        Ok(PasskeyVersions { bundle, steps })
+        Ok(PasskeyVersions {
+            bundle,
+            steps,
+            rules,
+        })
     }
 }
 

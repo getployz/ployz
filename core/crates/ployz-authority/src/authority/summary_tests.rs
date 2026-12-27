@@ -8,8 +8,7 @@ use crate::Namespace;
 const FIRST_SIGNED: &str = "First signed version";
 use crate::authority::{
     Approved, ApprovedChange, Mounts, Timestamp,
-    birth::{Against, Before, Unknown},
-    version_draft::VersionsAsked,
+    birth::{Against, Before, Held, Unknown},
 };
 
 const POSTGRES_ID: &str = "bbfa50ed-4439-4583-816a-a4131eb8e1f0";
@@ -55,37 +54,44 @@ fn postgres(tag: &str) -> Value {
     })
 }
 
-fn asked() -> VersionsAsked {
-    asked_for(postgres("18"))
-}
-
-fn asked_for(service: Value) -> VersionsAsked {
-    serde_json::from_value(json!({
-        "cluster": (crate::SealingPublicKey::from_bytes([9; 32])),
-        "namespace": "little-finch-production",
-        "volumes": {"postgres-data": {"name": "postgres-data", "unborn": true}},
-        "first_on": "1".repeat(32),
-        "services": [service],
-        "pins": {"ghcr.io/railwayapp-templates/postgres-ssl:18": PIN},
-        "operation": "0f8fad5bd9cb469fa16570867728950e",
-        "issued_at": 100_000,
-        "expires_at": 700_000,
-        "seed": ([7_u8; 16]),
-        "against": {
-            "parents": {"postgres": {"parent": "missing", "deployed": false}},
-            "trusted": {},
-            "containers": [],
-        },
+/// A new Service as the person who signs it first reads it, its Volume born with it.
+fn first_signed(service: Value) -> ApprovedChange {
+    let namespace = Namespace::parse("little-finch-production").unwrap();
+    let mut target = [approved(service)];
+    let volumes = serde_json::from_value(json!({
+        "postgres-data": {"name": "postgres-data", "unborn": true}
     }))
-    .unwrap()
+    .unwrap();
+    let before = BTreeMap::from([(target[0].name.clone(), Before::New)]);
+    let now = Timestamp::from_millis(100_000).unwrap();
+    let minted = crate::authority::birth::mint(
+        &mut target,
+        (&namespace, &volumes, Some(&before)),
+        now,
+        |name| crate::authority::birth::nonce(&[7; 16], name),
+        |_, _| Some(crate::MachineId::parse("1".repeat(32)).unwrap()),
+    )
+    .unwrap();
+    let mounts = Mounts {
+        namespace: &namespace,
+        volumes: &volumes,
+        minted: &minted,
+        now,
+        against: Some(Against {
+            before: &before,
+            held: Some(&Held::relayed(Vec::new(), Vec::new())),
+        }),
+    };
+    let pins = BTreeMap::from([(target[0].name.clone(), PIN.to_owned())]);
+    let changes = ApprovedChange::of(&target, &namespace, (&pins, &BTreeMap::new()), &mounts);
+    let [change] = changes.unwrap().try_into().unwrap();
+    change
 }
 
 #[test]
 fn a_new_service_reads_in_words_from_the_spec_its_exact_lines_sign() {
-    let draft = asked().draft().unwrap().unwrap();
-    let [summary] = draft.summaries.as_slice() else {
-        panic!("one summary per service: {:?}", draft.summaries);
-    };
+    let change = first_signed(postgres("18"));
+    let summary = &change.summary;
     assert_eq!(summary.base, SummaryBase::New);
     assert_eq!(
         labels(summary),
@@ -110,7 +116,12 @@ fn a_new_service_reads_in_words_from_the_spec_its_exact_lines_sign() {
         ("ghcr.io/railwayapp-templates/postgres-ssl", Some("18"))
     );
     let digest = summary.image.digest.as_deref().unwrap();
-    assert!(draft.lines[0].contains(digest), "{}", draft.lines[0]);
+    let lines = ApprovedChange {
+        tag: None,
+        ..change.clone()
+    }
+    .lines();
+    assert!(lines[0].contains(digest), "{}", lines[0]);
 
     let names: Vec<&str> = summary
         .variables
@@ -149,7 +160,7 @@ fn a_new_service_reads_in_words_from_the_spec_its_exact_lines_sign() {
         )
     );
 
-    let exact = draft.lines.join("\n");
+    let exact = lines.join("\n");
     for signed in [
         POSTGRES_ID,
         "stop_timeout_secs 30",
@@ -387,9 +398,8 @@ fn a_volume_reads_with_its_access_and_subpath() {
     let mut spec = postgres("18");
     spec["mounts"][0]["read_only"] = json!(true);
     spec["mounts"][0]["subpath"] = json!("pgdata");
-    let draft = asked_for(spec).draft().unwrap().unwrap();
     assert_eq!(
-        value(&draft.summaries[0], "Volume").1,
+        value(&first_signed(spec).summary, "Volume").1,
         "/var/lib/postgresql/data, subpath pgdata, read-only, new"
     );
 }

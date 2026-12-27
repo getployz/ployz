@@ -8,7 +8,7 @@ use ployz_build::remote::{SourceAuthority, SourceBuild};
 use ployz_core::{
     BUILD_REPOSITORY_PREFIX, BUILD_SOURCE_HELD_RULE_CAPABILITY, EnvironmentValues, GithubToken,
     HoldRuleRequest, ListRulesRequest, MachineId, MachineName, MachineTarget, Namespace,
-    RequestedServiceSpec, RpcError, RuleId, RuleInstall, ServiceName,
+    RequestedServiceSpec, RpcError, RpcErrorCode, RuleId, RuleInstall, ServiceName,
     authority::{
         AutoDeployRule, BuildStage, CommitSha, KeptRule, RuleEvidence, RuleProof, Signed,
         rule::RuleEvent,
@@ -21,6 +21,7 @@ use ts_rs::TS;
 
 use super::{DriveDeploy, Ended};
 use crate::cluster::Call;
+use crate::coded::Coded as _;
 use crate::connect::Client;
 use crate::deploy::{Approvals, RuleProofs};
 
@@ -74,7 +75,7 @@ pub struct RuleMissed {
 }
 
 /// The most rules one hand-off brings, and the most Servers one rule may name.
-const MOST_RULES: usize = 16;
+pub(crate) const MOST_RULES: usize = 16;
 const MOST_SERVERS: usize = 1024;
 /// How many Servers are handed a rule at once. Only a request in flight holds its own copy
 /// of the rule.
@@ -110,7 +111,7 @@ fn parsed(installs: Vec<RuleInstall>) -> Result<Vec<(RuleInstall, AutoDeployRule
 }
 
 /// Hand each of `installs` to every Server it names that the Cluster lists.
-pub(super) async fn hand_out(
+pub(crate) async fn hand_out(
     client: &mut Client,
     installs: Vec<RuleInstall>,
 ) -> Result<Vec<RuleHandedOut>, RpcError> {
@@ -182,12 +183,29 @@ struct Listed {
     holders: BTreeSet<MachineId>,
 }
 
-/// The live rules any answering Server holds, newest generation of each, with the Servers
-/// that answered with exactly it.
+/// The live rules any answering Server holds, but preview rules.
 async fn listed(client: &mut Client) -> Result<Vec<Listed>, RpcError> {
+    Ok((newest(client).await?.into_iter())
+        .filter(|listed| !listed.body.ended && listed.body.preview.is_none())
+        .collect())
+}
+
+/// Every rule a Server holds, ended ones too, for a client to draft the next generation from.
+pub(crate) async fn held(client: &mut Client) -> Result<Vec<RuleInstall>, RpcError> {
+    Ok((newest(client).await?.into_iter())
+        .map(|listed| RuleInstall {
+            rule: listed.signed,
+            templates: listed.templates,
+        })
+        .collect())
+}
+
+/// The newest generation of each rule any answering Server holds, with the Servers that
+/// answered with exactly it. A Server too old to hold rules has none.
+async fn newest(client: &mut Client) -> Result<Vec<Listed>, RpcError> {
     let machines = client.machines().await.map_err(crate::connect::rpc_error)?;
     let mut rules: BTreeMap<RuleId, Listed> = BTreeMap::new();
-    let mut answered = false;
+    let (mut answered, mut silent) = (false, false);
     let mut answers_in_cluster_order = stream::iter(machines)
         .map(|machine| {
             let mut client = client.clone();
@@ -206,7 +224,9 @@ async fn listed(client: &mut Client) -> Result<Vec<Listed>, RpcError> {
     while let Some((machine, answer)) = answers_in_cluster_order.next().await {
         let held = match answer {
             Ok(held) => held,
+            Err(error) if error.code() == RpcErrorCode::Unsupported => continue,
             Err(error) => {
+                silent = true;
                 tracing::warn!(%error, machine = %machine.machine.id, "could not list a Server's rules");
                 continue;
             }
@@ -237,15 +257,12 @@ async fn listed(client: &mut Client) -> Result<Vec<Listed>, RpcError> {
             }
         }
     }
-    if !answered {
+    if !answered && silent {
         return Err(RpcError::unavailable(
             "No Server answered when asked for its automatic deploy rules.",
         ));
     }
-    Ok(rules
-        .into_values()
-        .filter(|listed| !listed.body.ended && listed.body.preview.is_none())
-        .collect())
+    Ok(rules.into_values().collect())
 }
 
 /// The branch whose pushes `rule` deploys, if it deploys any.

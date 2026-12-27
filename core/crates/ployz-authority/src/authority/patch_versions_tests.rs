@@ -29,6 +29,7 @@ fn asked(specs: Vec<RequestedServiceSpec>) -> PatchVersionsAsked {
         operation: OperationId::parse("0f8fad5bd9cb469fa16570867728950e").unwrap(),
         issued_at: Timestamp::from_millis(100_000).unwrap(),
         expires_at: Timestamp::from_millis(700_000).unwrap(),
+        rules: None,
     }
 }
 

@@ -5,6 +5,8 @@ import { Inngest } from "inngest";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { SHIP_TOOLS } from "#/modules/agent/ship-tools.server";
+import { shipsCliRoutes } from "#/modules/agent/ships.cli.server";
+import type { CliCall } from "#/modules/commands/cli-call.server";
 import { closeLostDrive } from "#/modules/driver/branch-ship.server";
 import { runDrive } from "#/modules/driver/drive.server";
 import type { driveRequested } from "#/modules/driver/driver.events";
@@ -101,6 +103,22 @@ it("asks for nothing where no signed rule covers the Service, more than one bran
   for (const name of ["service_ship", "service_ship_status"] as const) expect(await call(name, "web", eve)).toHaveProperty("code");
   expect(send).not.toHaveBeenCalled();
   expect(await call("service_ship_status")).toMatchObject({ state: "unknown" });
+});
+
+it("builds for the CLI that asks, and tells it how that goes", async () => {
+  const cli = async (method: "GET" | "POST", service: string) => {
+    const caller = { userId: ada, organization: { id: shop, slug: "shop" }, credential: { kind: "session", id: "device" }, role: "member", support: null, via: "cli" } as const;
+    const request = new Request(`https://cloud.example.com/api/cli/ships/shop--production?service=${service}`, { method });
+    return await harness.runEffect(shipsCliRoutes[`${method} ships/:id`](asTestDouble<CliCall>()({ caller, request, id: "shop--production" })).pipe(
+      Effect.provideService(OrganizationRuntime, servers(() => Effect.die("an ask drives nothing"))),
+      Effect.provideService(InngestClient, inngest),
+    ));
+  };
+  expect(await cli("GET", "web")).toEqual({ state: "unknown", commit: null, reason: null });
+  expect(await cli("POST", "web")).toEqual({ state: "waiting", commit: null, reason: null });
+  await drive(lastAsk(), () => Effect.succeed({ status: "refused", message: "web didn't build: no Dockerfile" }));
+  expect(await cli("GET", "web")).toEqual({ state: "failed", commit: HEAD, reason: "web didn't build: no Dockerfile" });
+  expect(await cli("POST", "unruled")).toHaveProperty("status", 409);
 });
 
 it("joins the ask that waits, and lets one more wait behind a build that already read the branch", async () => {

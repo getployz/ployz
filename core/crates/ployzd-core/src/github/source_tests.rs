@@ -55,16 +55,32 @@ async fn pulls(Path((id, commit)): Path<(u64, String)>) -> Response {
     Json(json!([{"number": 1, "base": {"repo": {"id": base}}}])).into_response()
 }
 
+/// GitHub's answer for a repository by name: one that was renamed redirects to its ID.
+async fn by_name(Path((owner, name)): Path<(String, String)>) -> Response {
+    let id = match (owner.as_str(), name.as_str()) {
+        ("acme", "old-web") => REPOSITORY,
+        ("acme", "sold") => 7,
+        _ => return AxumStatus::NOT_FOUND.into_response(),
+    };
+    let location = format!("/repositories/{id}");
+    (AxumStatus::MOVED_PERMANENTLY, [("location", location)]).into_response()
+}
+
 async fn api() -> GithubApi {
     let app = Router::new()
         .route("/repositories/{id}", get(named))
+        .route("/repos/{owner}/{name}", get(by_name))
         .route("/repositories/{id}/git/ref/heads/{*branch}", get(head))
         .route("/repositories/{id}/compare/{*basehead}", get(compare))
         .route("/repositories/{id}/commits/{commit}/pulls", get(pulls));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    GithubApi::with(ployz_core::http_client(), base)
+    let client = ployz_core::http_client_builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    GithubApi::with(client, base)
 }
 
 async fn reachable(commit: &str) -> Result<(), SourceError> {
@@ -114,4 +130,23 @@ async fn a_repository_github_names_otherwise_than_signed_is_refused() {
         )
         .await;
     assert!(matches!(refused, Err(SourceError::Renamed { .. })));
+}
+
+#[tokio::test]
+async fn a_rules_repository_is_the_one_its_signer_read_or_that_was_renamed_from_it() {
+    let api = api().await;
+    let signed = async |repository| {
+        let commit = CommitSha::parse(MAIN_HEAD).unwrap();
+        api.is_signed((REPOSITORY, repository), 7, commit, None)
+            .await
+    };
+    for repository in ["acme/web", "acme/old-web"] {
+        assert!(signed(repository).await.is_ok(), "{repository}");
+    }
+    for repository in ["acme/sold", "acme/never"] {
+        assert!(
+            matches!(signed(repository).await, Err(SourceError::Renamed { .. })),
+            "{repository}"
+        );
+    }
 }

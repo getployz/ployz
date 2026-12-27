@@ -6,6 +6,7 @@ import {
   readStaging, saveStaging, type Staging, takeProposal,
 } from "#/modules/drafts/drafts.server";
 import { importArchivedDrafts } from "#/modules/drafts/archive-import.server";
+import { engineSources } from "#/modules/drafts/staged-source";
 import { Uuid } from "#/lib/schema";
 import { callerEnvironment, throughAgent } from "#/modules/identity/actor";
 import { requireAccessById } from "#/modules/organization/access.server";
@@ -17,6 +18,7 @@ import { cliRefusalResponse, Validation } from "#/server/public-error";
 const stagingWire = (staging: Staging) => ({
   namespace: staging.namespace,
   patch: staging.patch,
+  sources: engineSources(staging.sources),
   revision: staging.revision,
   updated_at: staging.updatedAt,
   author: staging.author,

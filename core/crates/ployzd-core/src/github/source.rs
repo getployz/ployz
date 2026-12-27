@@ -146,14 +146,16 @@ impl GithubApi {
         })
     }
 
-    /// Refuse a repository GitHub no longer lists under `owner_id`, as after a transfer.
+    /// Refuse a repository GitHub no longer lists under `owner_id`, as after a transfer, or one
+    /// that `repository`, the name the person who signed the rule read, isn't or wasn't: Cloud
+    /// gives the client that signs both the name and `repository_id`.
     ///
     /// # Errors
-    /// Returns [`SourceError::Transferred`], and the other variants when GitHub does not
-    /// answer plainly.
-    pub async fn owned_by(
+    /// Returns [`SourceError::Transferred`] or [`SourceError::Renamed`], and the other variants
+    /// when GitHub does not answer plainly.
+    pub async fn is_signed(
         &self,
-        repository_id: u64,
+        (repository_id, repository): (u64, &str),
         owner_id: u64,
         commit: CommitSha,
         credential: Option<&GithubToken>,
@@ -162,7 +164,39 @@ impl GithubApi {
         if named.owner.id != owner_id {
             return Err(SourceError::Transferred);
         }
-        Ok(())
+        if named.full_name.eq_ignore_ascii_case(repository)
+            || self
+                .was_named(repository_id, repository, credential)
+                .await?
+        {
+            return Ok(());
+        }
+        Err(SourceError::Renamed {
+            repository: repository.to_owned(),
+            named: named.full_name,
+        })
+    }
+
+    /// Whether GitHub redirects `repository` to `repository_id`, as it does a renamed
+    /// repository's old name until another repository takes it.
+    async fn was_named(
+        &self,
+        repository_id: u64,
+        repository: &str,
+        credential: Option<&GithubToken>,
+    ) -> Result<bool, SourceError> {
+        let mut url = self.base.clone();
+        url.path_segments_mut()
+            .expect("the API URL has a path")
+            .pop_if_empty()
+            .push("repos")
+            .extend(repository.split('/'));
+        let answer =
+            (self.request(url, credential).send().await).map_err(SourceError::Unavailable)?;
+        let moved = (answer.headers().get(header::LOCATION))
+            .filter(|_| answer.status().is_redirection())
+            .and_then(|location| self.base.join(location.to_str().ok()?).ok());
+        Ok(moved.is_some_and(|moved| moved == self.repository(repository_id)))
     }
 
     async fn named(

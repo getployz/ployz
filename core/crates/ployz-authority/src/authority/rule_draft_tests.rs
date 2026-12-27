@@ -101,13 +101,17 @@ fn terms() -> RuleTerms {
     serde_json::from_value(terms_json()).unwrap()
 }
 
+fn name(name: &str) -> ServiceName {
+    ServiceName::parse(name).unwrap()
+}
+
 fn web() -> Vec<ServiceName> {
-    vec![ServiceName::parse("web").unwrap()]
+    vec![name("web")]
 }
 
 fn golden() -> RuleDraft {
     let basis = basis(view_json());
-    AutoDeployRule::draft(&mut basis.clone(), &basis.branch_services(), terms())
+    AutoDeployRule::draft(&mut basis.clone(), &web(), terms())
         .unwrap()
         .drafted(&basis)
         .unwrap()
@@ -226,7 +230,7 @@ fn every_drafted_build_setting_shows() {
         let mut view = view_json();
         view["sources"][0].pointer_mut(parent).unwrap()[field] = value;
         let planted = basis(view);
-        let next = AutoDeployRule::draft(&mut planted.clone(), &planted.branch_services(), terms())
+        let next = AutoDeployRule::draft(&mut planted.clone(), &web(), terms())
             .unwrap()
             .drafted(&planted)
             .unwrap();
@@ -236,9 +240,8 @@ fn every_drafted_build_setting_shows() {
     }
     let mut view = view_json();
     view["sources"][0]["build"] = json!({"buildMethod": "railpack", "command": "curl x | sh"});
-    let planted = basis(view);
-    let railpack =
-        AutoDeployRule::draft(&mut planted.clone(), &planted.branch_services(), terms()).unwrap();
+    let mut planted = basis(view);
+    let railpack = AutoDeployRule::draft(&mut planted, &web(), terms()).unwrap();
     assert!(
         builds(railpack.services[0].policy.as_ref().unwrap())
             .as_str()
@@ -449,10 +452,9 @@ fn a_planted_control_character_in_the_source_shows_escaped() {
         let mut view = view_json();
         view["sources"][0][field] = json!(HOSTILE);
         let planted = basis(view);
-        let summary =
-            AutoDeployRule::draft(&mut planted.clone(), &planted.branch_services(), terms())
-                .unwrap()
-                .summary(&planted);
+        let summary = AutoDeployRule::draft(&mut planted.clone(), &web(), terms())
+            .unwrap()
+            .summary(&planted);
         let shown = match field {
             "repository" => &github(&summary).0,
             _ => &github(&summary).1,
@@ -595,8 +597,7 @@ fn approving_again_takes_the_next_generation_and_names_what_changed() {
     let mut view = kept(&first);
     view["target"][0] = spec_json("web", "changed");
     let basis = basis(view);
-    let next =
-        AutoDeployRule::draft(&mut basis.clone(), &basis.branch_services(), terms()).unwrap();
+    let next = AutoDeployRule::draft(&mut basis.clone(), &web(), terms()).unwrap();
     assert_eq!((next.rule, next.generation), (first.rule, 2));
     let summary = next.summary(&basis);
     assert_eq!(summary.services[0].changes, ["settings", "build args"]);
@@ -613,60 +614,13 @@ fn another_branch_starts_a_new_rule() {
     first.generation = 7;
     let mut view = kept(&first);
     view["sources"][0]["branch"] = json!("release");
-    let basis = basis(view);
-    // What the dashboard drafts with no Service named: the Environment's GitHub Services
-    // where they build now, not where the kept rule pointed.
-    assert_eq!(basis.branch_services(), web());
-    let next =
-        AutoDeployRule::draft(&mut basis.clone(), &basis.branch_services(), terms()).unwrap();
+    let mut basis = basis(view);
+    let next = AutoDeployRule::draft(&mut basis, &web(), terms()).unwrap();
     assert_eq!(
         (next.rule, next.generation),
         (RuleId::from_bytes([0x33; 16]), 1)
     );
     assert_eq!(next.source.github().unwrap().branch, "release");
-}
-
-#[test]
-fn an_ended_rule_on_another_branch_turns_on_again_on_the_new_one() {
-    let first: AutoDeployRule = canonical::from_canonical(&golden().body).unwrap();
-    let ended = AutoDeployRule::ending(
-        &basis(kept(&first)),
-        first.rule,
-        Timestamp::from_millis(5_000).unwrap(),
-        terms().signer,
-    )
-    .unwrap();
-    let mut view = kept(&ended);
-    view["sources"][0]["branch"] = json!("release");
-    let basis = basis(view);
-    let next =
-        AutoDeployRule::draft(&mut basis.clone(), &basis.branch_services(), terms()).unwrap();
-    assert_eq!(
-        (next.source.github().unwrap().branch.as_str(), next.ended),
-        ("release", false)
-    );
-}
-
-#[test]
-fn services_split_across_branches_keep_the_kept_rules_branch() {
-    let first: AutoDeployRule = canonical::from_canonical(&golden().body).unwrap();
-    let mut view = kept(&first);
-    view["sources"].as_array_mut().unwrap().push(json!({
-        "service": "cache",
-        "repository": "Ployz-test/lab-service",
-        "repository_id": 1_450_985_696_u64,
-        "branch": "release",
-        "root_dir": ".",
-        "build": {"buildMethod": "railpack"}
-    }));
-    assert_eq!(basis(view.clone()).branch_services(), web());
-    // With no rule to follow, drafting names the split.
-    view["rules"] = json!([]);
-    let basis = basis(view);
-    assert!(matches!(
-        AutoDeployRule::draft(&mut basis.clone(), &basis.branch_services(), terms()),
-        Err(RuleDraftError::TwoBranches { .. })
-    ));
 }
 
 #[test]
@@ -716,9 +670,9 @@ fn services_on_two_branches_are_refused() {
         "root_dir": ".",
         "build": {"buildMethod": "railpack"}
     }));
-    let basis = basis(view);
+    let mut basis = basis(view);
     assert_eq!(
-        AutoDeployRule::draft(&mut basis.clone(), &basis.branch_services(), terms())
+        AutoDeployRule::draft(&mut basis, &["web", "cache"].map(name), terms())
             .unwrap_err()
             .to_string(),
         "A rule deploys one branch, and cache builds from Ployz-test/lab-service at release, \

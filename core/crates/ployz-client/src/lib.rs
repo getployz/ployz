@@ -39,6 +39,7 @@ pub mod patch;
 pub mod private_access;
 pub mod provisioning;
 pub mod published;
+pub mod push_rules;
 pub mod recovery_copy;
 pub mod sdk;
 pub mod sealing_backfill;

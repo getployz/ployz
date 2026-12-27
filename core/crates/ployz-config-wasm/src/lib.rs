@@ -9,7 +9,7 @@ use ployz_core::authority::{
     LoginApproval, LoginTerms, MirrorStopStep, MirrorStopTerms, Passkey, PasskeyPublicKey,
     PreviewBasis, PrivateAccessApproval, PrivateAccessTerms, Recover, RecoveryDeclaration,
     RemovalApproval, RemovalTerms, RuleBasis, RuleTerms, SignerKey, Timestamp, TrashApproval,
-    TrashIntoApproval, TrashIntoTerms, TrashTerms, version_draft, version_draft::VersionsAsked,
+    TrashIntoApproval, TrashIntoTerms, TrashTerms,
 };
 use ployz_core::config::{
     ConfigError, Generator, TemplateToken, parse_env_file, parse_service_setting, template_tokens,
@@ -507,52 +507,6 @@ pub fn passkey_removal_steps(input: &str) -> Result<String, JsError> {
     serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
 }
 
-/// One version of each Service `input` asks for, and the Source step it asks for, as steps
-/// of one bundle a passkey answers, as [`VersionsAsked::draft`] builds it: the bundle, each
-/// step body with what the Store records beside it, and the lines the person reads. `null`
-/// when only a Source step was asked for and the kept rule needs none.
-///
-/// # Errors
-/// Rejects malformed input and whatever `draft` refuses, before any bundle.
-#[wasm_bindgen]
-pub fn version_steps(input: &str) -> Result<String, JsError> {
-    let input: VersionsAsked =
-        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
-    let draft = input
-        .draft()
-        .map_err(|error| JsError::new(&error.to_string()))?;
-    serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
-}
-
-/// What a Save of the Store's staged rule `view` needs for its Source step, as
-/// [`version_draft::source_need`] reads it from the view alone: `"none"`, `"servers"` when
-/// only the Servers the kept rule names may be out of date, or `"rule"`.
-///
-/// # Errors
-/// Rejects a malformed view.
-#[wasm_bindgen]
-pub fn source_need(view: &str) -> Result<String, JsError> {
-    let view: RuleBasis =
-        serde_json::from_str(view).map_err(|error| JsError::new(&error.to_string()))?;
-    serde_json::to_string(&version_draft::source_need(&view))
-        .map_err(|error| JsError::new(&error.to_string()))
-}
-
-/// [`version_draft::reopens`] for the Store's rule `view` and the Service names in
-/// `building`: the branch, or `null`.
-///
-/// # Errors
-/// Rejects a malformed view or name.
-#[wasm_bindgen]
-pub fn reopens(view: &str, building: &str) -> Result<String, JsError> {
-    let view: RuleBasis =
-        serde_json::from_str(view).map_err(|error| JsError::new(&error.to_string()))?;
-    let building: Vec<ployz_core::ServiceName> =
-        serde_json::from_str(building).map_err(|error| JsError::new(&error.to_string()))?;
-    serde_json::to_string(&version_draft::reopens(&view, &building))
-        .map_err(|error| JsError::new(&error.to_string()))
-}
-
 /// The key an install line carries for `passkey`, as `ployz key add` and the installer read
 /// it: the passkey a fresh Server trusts to found or join its Cluster.
 ///
@@ -978,8 +932,8 @@ pub fn drop_shipped(patch: &str, staged: &str, shipped: &str) -> Result<String, 
     Ok(patch.to_json())
 }
 
-/// One version of each of `input.specs` as a step of one bundle a passkey answers, as
-/// [`PatchVersionsAsked::draft`] builds it.
+/// One version of each of `input.specs` and the rules signed beside them, as the steps of one
+/// bundle a passkey answers, as [`PatchVersionsAsked::draft`] builds it.
 ///
 /// # Errors
 /// Rejects malformed input and whatever `draft` refuses, before any bundle.

@@ -12,7 +12,6 @@
 use std::{collections::BTreeMap, net::SocketAddr};
 
 use serde::{Deserialize, Serialize};
-use ts_rs::TS;
 
 use crate::{
     BuildGrantId, BuildGrantMinted, BuildGrantRepository, ContainerId, ContainerKind,
@@ -24,6 +23,8 @@ use crate::{
         AttestKey, AutoDeployRule, BuildClaim, CommitAuthority, CommitSha, RecipientKey, Signed,
     },
 };
+
+pub use crate::authority::RuleInstall;
 
 pub const RULE_RUNNER_ALPN: &[u8] = b"ployz/rule-runner/1";
 
@@ -81,13 +82,6 @@ pub struct RuleCheckIn {
     /// A rule for Servers to hold, when they don't hold it yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub install: Option<Box<RuleInstall>>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-pub struct RuleInstall {
-    pub rule: Signed<AutoDeployRule>,
-    pub templates: BTreeMap<ServiceName, RequestedServiceSpec>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

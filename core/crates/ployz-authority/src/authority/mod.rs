@@ -31,6 +31,7 @@ pub mod refusal;
 pub mod removal;
 pub mod rule;
 pub mod rule_draft;
+pub mod rule_renewal;
 pub mod scope;
 pub mod shown;
 pub mod source;
@@ -39,7 +40,6 @@ pub mod trash;
 pub mod trusted_key;
 pub mod validity;
 pub mod version;
-pub mod version_draft;
 pub mod volume_delete;
 
 pub use crate::backup::RecordDigest;
@@ -91,6 +91,7 @@ pub use rule::{
 pub use rule_draft::{
     RuleBasis, RuleDraft, RuleDraftError, RuleImageView, RuleSummary, RuleTerms, SourceSummary,
 };
+pub use rule_renewal::{AddedFromGithub, RuleInstall, RuleToSign, RulesAsked, ServiceSource};
 pub use scope::{
     Ask, Cap, CapSet, Grant, GrantKind, GrantVolume, KeyKind, KeyName, KeyPlace, KeyPlaces,
     KeyScope, PlaceService, Reach, TrustedGrant, ValueReach,

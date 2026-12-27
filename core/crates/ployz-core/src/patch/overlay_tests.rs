@@ -619,6 +619,24 @@ fn staging_drops_only_what_every_copy_already_runs() {
         (staging.new_services().iter()).all(|draft| draft.name == name("api")),
         "web runs as drafted"
     );
+
+    let mut from_github = web();
+    from_github.container.image = crate::pending_image(&from_github.name);
+    let digest = NEW_PIN.split_once('@').unwrap().1;
+    for (runs, stays) in [
+        (format!("ployz-build/web@{digest}"), false),
+        (format!("ployz-build/api@{digest}"), true),
+        (NEW_PIN.to_owned(), true),
+    ] {
+        let mut built = web();
+        built.container.image = runs.clone();
+        let mut staging = Patch::empty(namespace());
+        staging.put_new(from_github.clone());
+        let runs_twice = [running(id('a'), &built), running(id('a'), &built)];
+        let done = already_runs(&staging, &base(&runs_twice));
+        super::super::drop_shipped(&mut staging, &done, &done);
+        assert_eq!(!staging.is_empty(), stays, "{runs}");
+    }
 }
 
 #[test]

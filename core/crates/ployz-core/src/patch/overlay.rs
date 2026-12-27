@@ -9,10 +9,11 @@ use ts_rs::TS;
 use super::{Edit, Field, Patch, ServiceChange};
 use crate::authority::deploy::{content_addressed, pins_tag};
 use crate::{
-    ContainerKind, ContainerObservation, CopyRotation, DeployIntent, DockerVolumeName, IngressHost,
-    MachineId, Namespace, PlanOptions, PruneScope, RequestedServiceSpec, ResolvedServiceSpec,
-    RuntimeView, ServiceAttempt, ServiceId, ServiceMode, ServiceName, ServiceRemovals,
-    ServiceVolumeGraph, ServiceVolumeReference, SpecChange, compare_specs, explicit_ingress_hosts,
+    BUILD_REPOSITORY_PREFIX, ContainerKind, ContainerObservation, CopyRotation, DeployIntent,
+    DockerVolumeName, IngressHost, MachineId, Namespace, PlanOptions, PruneScope,
+    RequestedServiceSpec, ResolvedServiceSpec, RuntimeView, ServiceAttempt, ServiceId, ServiceMode,
+    ServiceName, ServiceRemovals, ServiceVolumeGraph, ServiceVolumeReference, SpecChange,
+    compare_specs, explicit_ingress_hosts, pending_image,
 };
 
 /// What the Servers that answered run in one Namespace: each Service's distinct specs.
@@ -866,10 +867,14 @@ impl Overlay {
 }
 
 /// Whether `running` is `draft` as a Deploy started it: the same spec, its image the
-/// draft's tag pinned to a digest.
+/// draft's tag pinned to a digest, or the build a draft added from GitHub waited for.
 pub(super) fn same_draft(draft: &RequestedServiceSpec, running: &ResolvedServiceSpec) -> bool {
     let mut pinned = draft.clone();
-    if pins_tag(&draft.container.image, &running.container.image) {
+    let (waits, runs) = (&draft.container.image, &running.container.image);
+    let built = *waits == pending_image(&draft.name)
+        && content_addressed(runs)
+        && runs.starts_with(&format!("{BUILD_REPOSITORY_PREFIX}{}@", draft.name));
+    if built || pins_tag(waits, runs) {
         pinned.container.image.clone_from(&running.container.image);
     }
     running.mode == pinned.mode && compare_specs(running, &pinned) == SpecChange::UpToDate

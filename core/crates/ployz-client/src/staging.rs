@@ -3,6 +3,7 @@
 //! file beside the config, one directory per Cluster. Every edit saves at once, so another
 //! command, a teammate or an agent sees it.
 
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
@@ -10,15 +11,16 @@ use std::path::{Path, PathBuf};
 
 use std::sync::Arc;
 
+use ployz_core::authority::ServiceSource;
 use ployz_core::patch::{Patch, PatchError};
-use ployz_core::{Namespace, RpcErrorCode, SealingPublicKey};
+use ployz_core::{Namespace, RpcErrorCode, SealingPublicKey, ServiceName};
 use reqwest::Method;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::atomic_file::{self, OWNER_ONLY};
-use crate::cloud::account::{Credential, StoreCallError, refusable};
+use crate::cloud::account::{Credential, StoreCallError, refusable, refusable_operation};
 use crate::config_dir::ConfigDir;
 
 /// Where this client keeps staged changes.
@@ -54,6 +56,32 @@ struct Saved {
     namespace: Namespace,
     patch: Value,
     revision: u64,
+    #[serde(default)]
+    sources: BTreeMap<ServiceName, ServiceSource>,
+}
+
+/// How shipping a Service's newest code goes in Ployz Cloud.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Ship {
+    pub state: ShipState,
+    #[serde(default)]
+    pub commit: Option<String>,
+    /// Why it didn't go live, or what to know though it did.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShipState {
+    Waiting,
+    Building,
+    Live,
+    /// The Servers already ran the branch's newest commit.
+    Unchanged,
+    Failed,
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Deserialize)]
@@ -100,17 +128,28 @@ pub enum StagingError {
         #[source]
         source: PatchError,
     },
+    #[error("Ployz Cloud didn't say how {service}'s build goes.")]
+    Ship {
+        service: ServiceName,
+        code: RpcErrorCode,
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
     #[error("Others kept saving {namespace}'s staged changes, so this edit wasn't saved.")]
     Contended { namespace: Namespace },
 }
 
+fn coded(error: StoreCallError) -> (RpcErrorCode, Box<dyn std::error::Error + Send + Sync>) {
+    match error {
+        StoreCallError::Refused(refused) => (refused.code.clone(), Box::new(refused)),
+        StoreCallError::Cloud(failed) => (RpcErrorCode::Unavailable, Box::new(failed)),
+        StoreCallError::Stopped(stopped) => (RpcErrorCode::Internal, Box::new(stopped)),
+    }
+}
+
 impl StagingError {
     fn cloud(namespace: impl std::fmt::Display, error: StoreCallError) -> Self {
-        let (code, source): (_, Box<dyn std::error::Error + Send + Sync>) = match error {
-            StoreCallError::Refused(refused) => (refused.code.clone(), Box::new(refused)),
-            StoreCallError::Cloud(failed) => (RpcErrorCode::Unavailable, Box::new(failed)),
-            StoreCallError::Stopped(stopped) => (RpcErrorCode::Internal, Box::new(stopped)),
-        };
+        let (code, source) = coded(error);
         Self::Cloud {
             namespace: namespace.to_string(),
             code,
@@ -127,7 +166,7 @@ impl crate::coded::Coded for StagingError {
             | Self::Foreign { .. }
             | Self::CloudUnreadable { .. }
             | Self::Contended { .. } => RpcErrorCode::Conflict,
-            Self::Cloud { code, .. } => code.clone(),
+            Self::Cloud { code, .. } | Self::Ship { code, .. } => code.clone(),
         }
     }
 
@@ -136,7 +175,10 @@ impl crate::coded::Coded for StagingError {
             Self::Io { path, .. } | Self::Unreadable { path, .. } | Self::Foreign { path, .. } => {
                 Some(json!({ "path": path }))
             }
-            Self::Cloud { .. } | Self::CloudUnreadable { .. } | Self::Contended { .. } => None,
+            Self::Cloud { .. }
+            | Self::Ship { .. }
+            | Self::CloudUnreadable { .. }
+            | Self::Contended { .. } => None,
         }
     }
 }
@@ -266,15 +308,19 @@ impl Inbox {
         }
     }
 
-    async fn read(&self, namespace: &Namespace) -> Result<(Patch, u64), StagingError> {
-        let saved: Saved = refusable(
+    async fn saved(&self, namespace: &Namespace) -> Result<Saved, StagingError> {
+        refusable(
             &self.credential,
             Method::GET,
             &format!("drafts/{namespace}"),
             None,
         )
         .await
-        .map_err(|error| StagingError::cloud(namespace, error))?;
+        .map_err(|error| StagingError::cloud(namespace, error))
+    }
+
+    async fn read(&self, namespace: &Namespace) -> Result<(Patch, u64), StagingError> {
+        let saved = self.saved(namespace).await?;
         Ok((parsed(namespace, &saved)?, saved.revision))
     }
 
@@ -394,6 +440,50 @@ impl Staging {
             Self::Files(files) => files.read(namespace),
             Self::Inbox(inbox) => Ok(inbox.read(namespace).await?.0),
         }
+    }
+
+    /// The GitHub branch and folder each new Service staged for `namespace` builds from: only
+    /// Ployz Cloud stages one.
+    ///
+    /// # Errors
+    /// When the staged changes can't be read.
+    pub async fn sources(
+        &self,
+        namespace: &Namespace,
+    ) -> Result<BTreeMap<ServiceName, ServiceSource>, StagingError> {
+        match self {
+            Self::Files(_) => Ok(BTreeMap::new()),
+            Self::Inbox(inbox) => Ok(inbox.saved(namespace).await?.sources),
+        }
+    }
+
+    /// Ask Ployz Cloud to build and deploy the newest commit of `service`'s branch, or, without
+    /// `ask`, how that goes. `None` on staging Ployz Cloud doesn't keep.
+    ///
+    /// # Errors
+    /// When Cloud can't be reached, or refuses.
+    pub async fn ship(
+        &self,
+        namespace: &Namespace,
+        service: &ServiceName,
+        ask: bool,
+    ) -> Result<Option<Ship>, StagingError> {
+        let Self::Inbox(inbox) = self else {
+            return Ok(None);
+        };
+        let method = if ask { Method::POST } else { Method::GET };
+        let path = format!("ships/{namespace}?service={service}");
+        refusable_operation(&inbox.credential, method, &path, None)
+            .await
+            .map(Some)
+            .map_err(|error| {
+                let (code, source) = coded(error);
+                StagingError::Ship {
+                    service: service.clone(),
+                    code,
+                    source,
+                }
+            })
     }
 
     /// Run `edit` on what is staged for `namespace` and save what it leaves, with no other

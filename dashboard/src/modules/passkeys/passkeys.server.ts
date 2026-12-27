@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import type { KeyMember, MachineDetails, Passkey, Signed, TrustedPasskey } from "@ployz/sdk";
-import { type Against, deviceCode, installKey, passkeyCheckCode } from "@ployz/sdk/authority";
+import { deviceCode, installKey, passkeyCheckCode } from "@ployz/sdk/authority";
 import {
   generateRegistrationOptions,
   type RegistrationResponseJSON,
@@ -400,7 +400,7 @@ export const approvalOf = (passkeys: readonly { code: string; trusted: TrustedPa
 
 export type ServerPasskeys = {
   readonly id: string | null; readonly server: string;
-  readonly passkeys: readonly { code: string; trusted: TrustedPasskey }[] | null; readonly keys: Against["trusted"] | null;
+  readonly passkeys: readonly { code: string; trusted: TrustedPasskey }[] | null; readonly keys: Pick<MachineDetails, "devices" | "passkeys" | "grants"> | null;
   readonly member?: KeyMember | null;
 };
 
