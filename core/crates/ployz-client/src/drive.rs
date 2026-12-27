@@ -458,10 +458,10 @@ fn still_lands(
                 "The server that runs {name} didn't answer, so nothing was deployed. Deploy again once it's back."
             ),
             Some(ConflictKind::Moved { field }) => format!(
-                "Another deploy changed {name}'s {field} after you signed this one, so nothing was deployed. Discard changes to {name}, then set them again."
+                "Another deploy changed {name}'s {field} after you signed this one, so this one changed nothing. Discard changes to {name}, then set them again."
             ),
             _ => format!(
-                "Another deploy changed {name} after you signed this one, so nothing was deployed. Deploy again to keep both changes."
+                "Another deploy changed {name} after you signed this one, so this one changed nothing. Deploy again to keep both changes."
             ),
         },
     ))

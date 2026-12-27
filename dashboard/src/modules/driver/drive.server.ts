@@ -394,7 +394,8 @@ function newestWithin(bytes: number, patches: readonly Patch[]) {
 /** Hand Cloud a plan a person signed, to run after the client that signed it is gone. */
 export const handOffSignedPlan = Effect.fn("Driver.handOff")(function* (caller: Actor, input: typeof HandOffInput.Type) {
   yield* requireAccessById(caller, input.organizationId, "changes:deploy");
-  if (new TextEncoder().encode(JSON.stringify(input)).length > MAX_HAND_OFF_BYTES) {
+  const spare = MAX_HAND_OFF_BYTES - Buffer.byteLength(JSON.stringify(input));
+  if (spare < 0) {
     return yield* new Validation({ message: "This plan is too large to hand to Ployz Cloud. Deploy it from this computer.", userFacing: true });
   }
   const rules = input.rules ?? [];
@@ -414,7 +415,7 @@ export const handOffSignedPlan = Effect.fn("Driver.handOff")(function* (caller: 
     const before = input.shipped === undefined ? [] : yield* handOffStaging(organizationId, namespace, input.shipped);
     const plan = {
       namespace, specs: input.specs, versions: input.versions,
-      removals: input.removals, firstCopies: input.firstCopies, shipped: input.shipped, after: newestWithin(MAX_HAND_OFF_BYTES, before),
+      removals: input.removals, firstCopies: input.firstCopies, shipped: input.shipped, after: newestWithin(spare, before),
     };
     for (const { services, ...branch } of input.builds ?? []) {
       yield* expectHead({ organizationId, key: headKey(deploys ? planKey(key) : key, branch), ...branch }, services.map((service) => ({ namespace, service })));
