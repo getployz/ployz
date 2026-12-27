@@ -87,7 +87,7 @@ async function openPage(settled: boolean, path = "?details=true", held: { rules:
     const silent = { call: async (_command: string) => await new Promise<object>(() => {}) } as Machine;
     const settledFleet = new Fleet([{ id: "1".repeat(32), name: "one", region: null, machine: silent, problem: null }], KEY, true, "visit");
     for (const each of [fleet, settledFleet]) {
-      client.setQueryData(serviceVersionsQuery(each, serviceId("web")).queryKey, [{ digest: `sha256:${"9".repeat(64)}`, spec: running("web").resolved_spec, signed: [] }]);
+      client.setQueryData(serviceVersionsQuery(each, serviceId("web")).queryKey, [{ digest: `sha256:${"9".repeat(64)}`, spec: { ...running("web").resolved_spec, container: { ...running("web").resolved_spec.container, image: image("9") } }, signed: [], kept_at: 1, buildGone: false }]);
     }
     rerender(page(settledFleet));
   };

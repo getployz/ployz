@@ -3,7 +3,7 @@ title: History and rollback
 description: See the versions your servers keep, roll a service back to one, and follow what each deploy did.
 ---
 
-Your servers keep the last 10 versions of each service they ran, each with its signed approval,
+Your servers keep the last 10 versions of each service you approved, what the last 10 pushes ran,
 and a record of each deploy. Once new copies replace a service's old ones, servers stop accepting
 the versions those ran, so a rollback needs approval. It works without Cloud.
 
@@ -11,12 +11,11 @@ the versions those ran, so a rollback needs approval. It works without Cloud.
 
 Open the environment's **History** in the sidebar. Each service shows:
 
-- **Versions**: each signed version your servers keep, with its digest, image and when it was
-  signed. **Running** marks the version that runs now.
-- **Deploys**: what each server started or refused, newest first, with when and which version.
+- **Versions**: each version your servers keep, by its commit or digest, with its image and when
+  it was signed or a push ran it. **Running** marks the version that runs now.
+- **Deploys**: what each server started or refused, newest first.
 
-The page reads straight from your servers, so a server that's off doesn't show what only it
-kept. A service whose copies run different versions says so.
+A server that's off doesn't show what only it kept.
 
 From the CLI, `ployz history` lists the versions and `ployz deployment ls` lists the deploys, each
 with the services it started and on which servers. `ployz deployment show ID` shows how each copy
@@ -39,6 +38,7 @@ a tag to its newest image. To keep it, set the image at its source.
 ## When a version can't come back
 
 - **Only the last 10.** Deploy an older one again as a new change.
+- **Its build is gone.** Servers keep three unused builds of a service, and older ones for a week.
 - **Removing a device.** A version only that device signed stops counting: servers refuse to start
   it again until a person deploys it again.
 - **Sealed values.** A version carries its sealed values as your servers sealed them, so a

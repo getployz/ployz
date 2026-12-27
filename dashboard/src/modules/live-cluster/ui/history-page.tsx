@@ -2,7 +2,6 @@ import type { PatchEdit, ResolvedServiceSpec } from "@ployz/sdk";
 import { editsTo } from "@ployz/sdk/config";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Option, Schema } from "effect";
 import { useState } from "react";
 import { toast } from "sonner";
 import { getDashboardDestination } from "#/components/shell/dashboard-navigation-model";
@@ -16,22 +15,14 @@ import { useLiveNamespace, useServerName } from "../live-cluster-provider";
 import { useStaging } from "../use-staging";
 import { EnvironmentDeployOnPush } from "./deploy-on-push";
 import { HistoryPending } from "./history-pending";
-import { deployHistoryQuery, type DeployRecord, type KeptVersion, serviceVersionsQuery } from "../live-cluster.queries";
+import { deployHistoryQuery, serviceVersionsQuery } from "../live-cluster.queries";
+import { isRunning, versionAt, versionName } from "../service-versions";
 
 type Place = { readonly organizationSlug: string; readonly projectSlug: string; readonly environmentSlug: string };
 
 const OUTCOMES = { started: "Started", unhealthy: "Unhealthy", refused: "Refused", failed: "Failed" } as const;
 
 const when = (millis: number) => new Date(millis).toLocaleString();
-
-const SignedAt = Schema.fromJsonString(Schema.Struct({ signed_at: Schema.Number }));
-
-/** When a kept version was signed, read from its first statement's body. */
-const signedAt = (version: KeptVersion) => {
-  const body = version.signed[0]?.body;
-  if (body === undefined) return null;
-  return Option.getOrNull(Option.map(Schema.decodeUnknownOption(SignedAt)(body), (read) => read.signed_at));
-};
 
 /**
  * Each Service's history as its Servers keep it: the versions they kept, newest first, and every copy they made and how it
@@ -58,7 +49,7 @@ function ServiceHistory({ namespace, place, service, fleet }: { namespace: strin
   const history = useQuery(deployHistoryQuery(fleet, id));
   const { stage } = useStaging(namespace);
   const [problem, setProblem] = useState<string | null>(null);
-  const running = new Set(newestStarted(history.data ?? []));
+  const running = "service_id" in service.spec && !service.mixed ? service.spec : null;
 
   const rollBack = (kept: ResolvedServiceSpec) => {
     setProblem(null);
@@ -82,18 +73,17 @@ function ServiceHistory({ namespace, place, service, fleet }: { namespace: strin
       <div className="flex flex-col gap-1">
         <h3 className="text-sm font-semibold">Versions</h3>
         {versions.data === undefined ? <Skeleton className="h-12" /> : versions.data.length === 0
-          ? <p className="text-sm text-muted-foreground">No signed version is kept yet.</p>
+          ? <p className="text-sm text-muted-foreground">No version is kept yet.</p>
           : (
             <ul className="flex flex-col gap-1">
               {versions.data.map((version) => {
-                const at = signedAt(version);
-                const current = running.has(version.digest);
                 return (
                   <li key={version.digest} className="flex flex-wrap items-center gap-2 text-sm">
-                    <span className="font-mono text-xs">{version.digest.slice(0, 19)}</span>
+                    <span className="font-mono text-xs">{versionName(version)}</span>
                     <span className="min-w-0 truncate font-mono text-xs text-muted-foreground">{version.spec.container.image}</span>
-                    <span className="text-muted-foreground">{at === null ? "" : when(at)}</span>
-                    {current ? <Badge variant="secondary">Running</Badge>
+                    <span className="text-muted-foreground">{when(versionAt(version))}</span>
+                    {running !== null && isRunning(running, version) ? <Badge variant="secondary">Running</Badge>
+                      : version.buildGone ? <span className="text-muted-foreground">Its build is no longer kept.</span>
                       : <Button variant="outline" size="xs" disabled={stage.isPending || service.mixed || !fleet.settled} onClick={() => rollBack(version.spec)}>Roll back to this</Button>}
                   </li>
                 );
@@ -125,14 +115,4 @@ function ServiceHistory({ namespace, place, service, fleet }: { namespace: strin
       </div>
     </section>
   );
-}
-
-/** The digest each Server last started a copy of. */
-function newestStarted(records: ReadonlyArray<DeployRecord>) {
-  const seen = new Map<string, string>();
-  for (const record of records) {
-    if (record.outcome.outcome !== "started" || record.digest === undefined || seen.has(record.server)) continue;
-    seen.set(record.server, record.digest);
-  }
-  return [...seen.values()];
 }
