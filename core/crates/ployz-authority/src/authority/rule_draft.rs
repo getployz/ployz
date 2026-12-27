@@ -190,9 +190,7 @@ pub enum RuleDraftError {
     NoRule,
     #[error("Pushes already deploy {0}.")]
     AlreadyOn(ServiceName),
-    #[error(
-        "Your servers no longer hold the branch {0} deployed from. Remove {0}, then add it from GitHub again."
-    )]
+    #[error("Your servers no longer hold the branch {0} deployed from. Add it from GitHub again.")]
     NoBranch(ServiceName),
     #[error("No service in this environment runs an image from {0}.")]
     NoImages(String),
