@@ -209,7 +209,10 @@ it("keeps why a signed Deploy left its changes staged until one is tried again, 
     const refused = asTestDouble<Extract<Run["ended"], { status: "refused" }>>()({ status: "refused", message: "machine-2 can't be reached." });
     await harness.runEffect(saveStaging(shop, "shop", staged, 0, { kind: "person", userId: ada }));
 
-    await drive(refused);
+    const asked: Drive[] = [];
+    await answering((plan) => { asked.push(plan); return Effect.succeed({ rules: [], deploys: [asTestDouble<Run>()({ ended: refused })] }); });
+    // Without the change, the driver can't tell that another Deploy landed since the person signed.
+    expect(asked).toMatchObject([{ kind: "signed", patch: ask.shipped }]);
     expect(await problem()).toContain("machine-2 can't be reached.");
     await harness.runEffect(handOffSignedPlan({ userId: ada }, { organizationId: shop, key: "k".repeat(16), namespace: "shop", specs: [{}], versions: [], shipped: ask.shipped })
       .pipe(Effect.provideService(InngestClient, asTestDouble<Inngest>()({ send: vi.fn().mockResolvedValue({ ids: [] }) }))));
