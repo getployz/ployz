@@ -260,6 +260,7 @@ async fn a_service_whose_server_is_off_starts_elsewhere_under_its_own_id() {
             removals: Vec::new(),
             first_copies: BTreeMap::new(),
             patch: None,
+            after: Vec::new(),
         })
         .await;
     assert_eq!(
@@ -301,17 +302,58 @@ async fn a_signed_change_never_takes_back_a_setting_deployed_since() {
             to: RestartPolicy::Always,
         }),
     );
-    for (case, signed_on, runs, ships) in [
-        ("nothing deployed since", as_read, as_read, true),
-        ("the change before it landed first", slower, slower, true),
-        ("a limit deployed since", as_read, slower, false),
+    let set_before: fn(&mut RequestedServiceSpec) =
+        |spec| spec.container.restart = RestartPolicy::No;
+    let mut before = Patch::empty(app());
+    let mut own = read();
+    set_before(&mut own);
+    before.stage(
+        service_id('a'),
+        api(),
+        Edit::Restart(Change {
+            from: read().container.restart,
+            to: own.container.restart,
+        }),
+    );
+    let told = vec![before.to_json()];
+    for (case, signed_on, runs, after, ships) in [
+        ("nothing deployed since", as_read, as_read, &[][..], true),
+        (
+            "the change before it landed first",
+            slower,
+            slower,
+            &[],
+            true,
+        ),
+        ("a limit deployed since", as_read, slower, &[], false),
+        (
+            "the same setting's earlier value landed first",
+            as_read,
+            set_before,
+            &told,
+            true,
+        ),
+        (
+            "someone else set the same setting since",
+            as_read,
+            set_before,
+            &[],
+            false,
+        ),
         (
             "a scale deployed since, which no version covers",
             as_read,
             twice,
+            &told,
             false,
         ),
-        ("another change taken back since", another, as_read, false),
+        (
+            "another change taken back since",
+            another,
+            as_read,
+            &[],
+            false,
+        ),
     ] {
         let mut running = read();
         runs(&mut running);
@@ -344,6 +386,7 @@ async fn a_signed_change_never_takes_back_a_setting_deployed_since() {
                 removals: Vec::new(),
                 first_copies: BTreeMap::new(),
                 patch: Some(patch.to_json()),
+                after: after.to_vec(),
             })
             .await;
         let started = !shop.started.lock().unwrap().is_empty();

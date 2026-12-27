@@ -30,7 +30,7 @@ use ployz_core::{
     MachineId, Namespace, PlanOptions, PruneScope, RequestedServiceSpec, RpcError, RuleId,
     RuleInstall, ServiceAttempt, ServiceName, ServiceRemovals,
     authority::{CommitSha, ServiceVersion, Signed},
-    patch::{Base, ConflictKind, Patch, overlay},
+    patch::{Base, ConflictKind, Patch, PatchError, overlay},
 };
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
@@ -73,6 +73,11 @@ pub enum Drive {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         patch: Option<String>,
+        /// The Patches deployed from the same staging before this one was signed, the newest
+        /// last, as JSON. What they set isn't someone else's change.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(optional, as = "Option<Vec<String>>")]
+        after: Vec<String>,
     },
     /// Automatic deploy rules a person signed, each handed to every Server it names. It
     /// deploys nothing, so a run that ends here leaves no Service halfway.
@@ -200,20 +205,21 @@ pub async fn drive(
             removals,
             first_copies,
             patch,
+            after,
         } => {
             if specs.is_empty() && removals.is_empty() {
                 return Err(RpcError::invalid_argument(
                     "This plan has nothing to deploy or remove.",
                 ));
             }
-            let patch = (patch.map(|patch| Patch::from_json(&patch)).transpose())
+            let staged = (patch.map(|patch| Staged::parse(&patch, &after)).transpose())
                 .map_err(|error| RpcError::invalid_argument(error.to_string()))?;
             let approvals = Approvals::signed(versions, RuleProofs::default());
             let ended = deploy(
                 client,
                 &namespace,
                 (specs, removals, first_copies),
-                patch.as_ref(),
+                staged.as_ref(),
                 approvals,
                 cancellation,
             )
@@ -260,7 +266,7 @@ pub async fn push_rules(client: &mut Client) -> Result<Vec<PushRule>, RpcError> 
 /// Deploy `specs` in `namespace` and remove `removals`, nothing else, carrying `approvals`,
 /// under a Deploy lease on every Server the plan touches. Leases are taken in `MachineId`
 /// order; when the Servers the plan touches grow while they are taken, it plans again. With
-/// `patch`, nothing changes unless it still makes `specs` of what runs under those leases.
+/// `staged`, nothing changes unless it still makes `specs` of what runs under those leases.
 async fn deploy(
     client: &mut Client,
     namespace: &Namespace,
@@ -269,7 +275,7 @@ async fn deploy(
         Vec<ServiceName>,
         BTreeMap<DockerVolumeName, MachineId>,
     ),
-    patch: Option<&Patch>,
+    staged: Option<&Staged>,
     approvals: Approvals,
     cancellation: &CancellationToken,
 ) -> Ended {
@@ -374,8 +380,8 @@ async fn deploy(
             leases.release(client).await;
             return refused;
         }
-        if let Some(patch) = patch
-            && let Err(refused) = still_lands(patch, base.as_ref(), &intent.target)
+        if let Some(staged) = staged
+            && let Err(refused) = still_lands(staged, base, &intent.target)
         {
             leases.release(client).await;
             return refused;
@@ -412,12 +418,27 @@ async fn deploy(
     Ended::refused("The Servers this deploy touches kept changing while it took their leases.")
 }
 
-/// Refuse `specs` unless `patch`, which a person signed them for, still makes them of what
+/// The staged Patch a person signed specs for, and those they deployed from it before.
+struct Staged {
+    patch: Patch,
+    after: Vec<Patch>,
+}
+
+impl Staged {
+    fn parse(patch: &str, after: &[String]) -> Result<Self, PatchError> {
+        Ok(Self {
+            patch: Patch::from_json(patch)?,
+            after: (after.iter().map(|patch| Patch::from_json(patch))).collect::<Result<_, _>>()?,
+        })
+    }
+}
+
+/// Refuse `specs` unless `staged`, which a person signed them for, still makes them of what
 /// runs. A signed spec is whole and names no version it changes, so nothing else tells that
 /// rolling it out would take back a setting deployed since.
 fn still_lands(
-    patch: &Patch,
-    base: Option<&Base>,
+    staged: &Staged,
+    base: Option<Base>,
     specs: &[RequestedServiceSpec],
 ) -> Result<(), Ended> {
     let Some(base) = base else {
@@ -425,22 +446,25 @@ fn still_lands(
             "Your servers didn't say what they run, so nothing was deployed. Deploy again.",
         ));
     };
-    let now = overlay(patch, base);
+    let now = overlay(&staged.patch, &base.handed(staged.after.iter().cloned()));
     let Some(changed) = specs.iter().find(|spec| !now.deploys(spec)) else {
         return Ok(());
     };
     let name = &changed.name;
-    let unread = (now.conflicts.iter())
-        .any(|conflict| conflict.service == *name && conflict.kind == ConflictKind::Unread);
-    Err(Ended::refused(if unread {
-        format!(
-            "The server that runs {name} didn't answer, so nothing was deployed. Deploy again once it's back."
-        )
-    } else {
-        format!(
-            "Another deploy changed {name} after you signed this one, so nothing was deployed. Deploy again to keep both changes."
-        )
-    }))
+    let conflict = (now.conflicts.iter()).find(|conflict| conflict.service == *name);
+    Err(Ended::refused(
+        match conflict.map(|conflict| &conflict.kind) {
+            Some(ConflictKind::Unread) => format!(
+                "The server that runs {name} didn't answer, so nothing was deployed. Deploy again once it's back."
+            ),
+            Some(ConflictKind::Moved { field }) => format!(
+                "Another deploy changed {name}'s {field} after you signed this one, so nothing was deployed. Discard changes to {name}, then set them again."
+            ),
+            _ => format!(
+                "Another deploy changed {name} after you signed this one, so nothing was deployed. Deploy again to keep both changes."
+            ),
+        },
+    ))
 }
 
 /// The Servers of `unread` that may still run a copy of a Service in `changed`, as

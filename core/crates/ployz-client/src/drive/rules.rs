@@ -975,6 +975,7 @@ mod tests {
             removals: Vec::new(),
             first_copies: BTreeMap::new(),
             patch: None,
+            after: Vec::new(),
         };
         let rules = |rules| Drive::Rules { rules };
         for (ask, why) in [
@@ -1040,6 +1041,7 @@ mod tests {
             removals: Vec::new(),
             first_copies: BTreeMap::new(),
             patch: None,
+            after: Vec::new(),
         };
         let report = drive(&mut client, scaled_down, &CancellationToken::new())
             .await

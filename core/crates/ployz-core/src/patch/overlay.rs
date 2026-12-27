@@ -33,6 +33,8 @@ pub struct Base {
     last_ran: Option<LastRan>,
     /// The Services to start again as they last ran, none of which `services` holds.
     returning: BTreeMap<ServiceId, ResolvedServiceSpec>,
+    /// Earlier Deploys of this staging, the newest last, that may run on any copy by now.
+    handed: Vec<Patch>,
 }
 
 /// What the Servers that didn't answer ran when they last reported, by the rows a Server that
@@ -163,11 +165,7 @@ impl Installed {
     fn holds(&self, edit: &Edit) -> bool {
         (self.specs.first()).is_some_and(|newest| self.serves(&newest.mode))
             && !(self.recounted && matches!(edit, Edit::Replicas(_)))
-            && (self.specs.iter()).all(|running| {
-                let running = running.to_requested();
-                let mut landed = running.clone();
-                edit.land(&mut landed).is_ok() && landed == running
-            })
+            && (self.specs.iter()).all(|running| edit.runs_on(&running.to_requested()))
     }
 }
 
@@ -216,6 +214,7 @@ impl Base {
             complete,
             last_ran: None,
             returning: BTreeMap::new(),
+            handed: Vec::new(),
         }
     }
 
@@ -249,6 +248,53 @@ impl Base {
             .map(|spec| (spec.service_id, spec.clone()))
             .collect();
         self
+    }
+
+    /// `self`, with the Patches a person already deployed from the staging that lands now. A
+    /// value one of them set is what the next edit of its field was staged over, never
+    /// someone else's change, whether it landed on every copy yet, on some or on none.
+    #[must_use]
+    pub fn handed(mut self, handed: impl IntoIterator<Item = Patch>) -> Self {
+        self.handed = handed.into_iter().collect();
+        self
+    }
+
+    /// `edits` of Service `id` as they land on a copy that runs `spec`.
+    fn counted(&self, id: ServiceId, edits: &[Edit], spec: &RequestedServiceSpec) -> Vec<Edit> {
+        let set_by = |edit: &Edit| {
+            (self.handed.iter())
+                .filter_map(|patch| match patch.services().get(&id) {
+                    Some(ServiceChange::Edit { edits, .. }) => Some(edits),
+                    Some(ServiceChange::Remove { .. }) | None => None,
+                })
+                .flatten()
+                .find(|went| went.field() == edit.field() && went.runs_on(spec))
+        };
+        (edits.iter().cloned())
+            .map(|edit| match set_by(&edit) {
+                Some(went) => went.clone().landed_then(edit),
+                None => edit,
+            })
+            .collect()
+    }
+
+    /// Whether `running` started from `draft`, or from it as an earlier Deploy of this staging
+    /// had it.
+    fn drafted(&self, draft: &RequestedServiceSpec, running: &ResolvedServiceSpec) -> bool {
+        let earlier = (self.handed.iter())
+            .flat_map(Patch::new_services)
+            .filter(|earlier| earlier.name == draft.name);
+        std::iter::once(draft)
+            .chain(earlier)
+            .any(|draft| same_draft(draft, running))
+    }
+
+    /// `edits` of Service `id` as a person reads them: each from what the newest copy runs.
+    pub(super) fn counted_from_newest(&self, id: ServiceId, edits: &[Edit]) -> Vec<Edit> {
+        match (self.services.get(&id)).and_then(|installed| installed.specs.first()) {
+            Some(newest) => self.counted(id, edits, &newest.to_requested()),
+            None => edits.to_vec(),
+        }
     }
 
     /// `self`, with what the Servers that didn't answer last ran.
@@ -534,7 +580,8 @@ pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
         let landed: Vec<RequestedServiceSpec> = (installed.specs.iter())
             .map(|spec| {
                 let mut spec = spec.to_requested();
-                let result = super::land_edits(edits, &mut spec);
+                let edits = base.counted(*id, edits, &spec);
+                let result = super::land_edits(&edits, &mut spec);
                 moved.extend(result.moved);
                 invalid = invalid.take().or(result.invalid_configs);
                 spec
@@ -596,7 +643,7 @@ pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
                 settled: false,
             }),
             // An earlier Deploy of this Patch started it, its tag pinned or its build made.
-            [(id, installed)] if installed.specs.iter().all(|spec| same_draft(draft, spec)) => {
+            [(id, installed)] if installed.specs.iter().all(|spec| base.drafted(draft, spec)) => {
                 let mut started = draft.clone();
                 if let Some(newest) = installed.specs.first()
                     && started.container.image == pending_image(&draft.name)
