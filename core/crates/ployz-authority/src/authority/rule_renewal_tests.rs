@@ -188,7 +188,9 @@ fn copies_limits_order_placement_and_pull_policy_sign_the_rule_again() {
         ),
         with("/container/pull_policy", json!("always")),
     ] {
-        let [next] = sign(&asked, &[landing.clone()]).try_into().unwrap();
+        let [next] = sign(&asked, std::slice::from_ref(&landing))
+            .try_into()
+            .unwrap();
         assert_eq!(next.templates[&name("web")], templated(landing));
         let web = (next.summary.services.iter()).find(|service| service.name == name("web"));
         assert_eq!(web.unwrap().changes, ["settings"]);

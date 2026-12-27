@@ -1,0 +1,358 @@
+//! What a push ships and leaves alone, and the ID a drive starts a Service under.
+
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    sync::{Arc, Mutex},
+};
+
+use ployz_build::remote::{Input, SourceAuthority};
+use ployz_core::{
+    BridgeEndpointCapacity, ContainerList, ContainerObservation, ContainerRuntimeObservation,
+    ContainerWant, DeployLeaseAcquired, DeployLeaseId, DeploymentLogId, HeldRules,
+    LocalMachinePhase, Machine, MachineDetails, MachineList, MachineObservation,
+    MembershipObservation, Namespace, OpaquePayload, Row, RowOp, RpcError, RpcRequestBody,
+    RpcResponse, RuleInstall, RunTarget, RuntimeChange, ServiceId, ServiceMode, ServiceName,
+    TelemetryObservation,
+    authority::{AutoDeployRule, CommitSha, Signed, Signer},
+    op,
+};
+use tokio_util::sync::CancellationToken;
+use tonic::{Request, Response, Status, Streaming};
+
+use super::super::{Drive, DriveDeploy, Ended, LeftOut, drive};
+use crate::global_fixtures::{covering, machine, requested, running_on, service_id};
+
+/// Server `s1`, which answers, and `s2`, which doesn't.
+#[derive(Default)]
+struct Shop {
+    /// What each read of the rules finds, the last one again after it.
+    rules: Mutex<VecDeque<RuleInstall>>,
+    runs: Vec<ContainerObservation>,
+    /// What `s2` last ran, by `s1`'s record.
+    last_ran: Vec<ContainerObservation>,
+    /// The generation each build was asked under.
+    built: Mutex<Vec<u64>>,
+    /// The IDs copies were started under.
+    started: Mutex<BTreeSet<ServiceId>>,
+}
+
+fn servers() -> [Machine; 2] {
+    [machine('1', "s1"), machine('2', "s2")]
+}
+
+impl Shop {
+    fn ruled(rules: impl IntoIterator<Item = RuleInstall>) -> Self {
+        Self {
+            rules: Mutex::new(rules.into_iter().collect()),
+            ..Self::default()
+        }
+    }
+
+    fn answer(&self, asked: RpcRequestBody) -> Option<RpcResponse> {
+        #[expect(
+            clippy::wildcard_enum_match_arm,
+            reason = "an older daemon answers the rest"
+        )]
+        Some(match asked {
+            RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
+                enrollment: None,
+                machines: (servers().into_iter())
+                    .map(|server| MachineObservation::new(server, MembershipObservation::Up))
+                    .collect(),
+            }),
+            RpcRequestBody::Inspect(_) => {
+                let [up, _] = servers();
+                RpcResponse::from(MachineDetails {
+                    devices: Vec::new(),
+                    removed_keys: Vec::new(),
+                    removed_grants: Vec::new(),
+                    id: up.id,
+                    phase: LocalMachinePhase::Participating,
+                    public_key: up.public_key,
+                    advertised_endpoints: Vec::new(),
+                    machine: Some(up),
+                    rtts: Vec::new(),
+                    passkeys: Vec::new(),
+                    grants: Vec::new(),
+                    founding: Default::default(),
+                    recovery_holders: None,
+                    management_clients: Vec::new(),
+                    telemetry: Some(TelemetryObservation::BridgeCapacity {
+                        bridge: BridgeEndpointCapacity::new(10, 0),
+                    }),
+                    storage: None,
+                    upgrade: None,
+                    token: None,
+                    sealing: None,
+                })
+            }
+            RpcRequestBody::PullImage(_) => RpcResponse::from(ployz_core::ImagePulled::default()),
+            RpcRequestBody::ListContainers(_) => RpcResponse::from(ContainerList {
+                containers: self.runs.clone(),
+            }),
+            RpcRequestBody::ListRules(_) => {
+                let mut rules = self.rules.lock().unwrap();
+                let now = match rules.len() {
+                    0 | 1 => rules.front().cloned(),
+                    _ => rules.pop_front(),
+                };
+                RpcResponse::from(HeldRules {
+                    rules: now.into_iter().collect(),
+                })
+            }
+            RpcRequestBody::AcquireDeployLease(_) => {
+                RpcResponse::from(DeployLeaseAcquired::Granted {
+                    lease_id: DeployLeaseId::random(),
+                    epoch: 1,
+                    expires_in_seconds: 60,
+                })
+            }
+            RpcRequestBody::EnsureContainer(asked) => {
+                if let ContainerWant::Running {
+                    container: RunTarget::New(new),
+                    ..
+                } = asked.want
+                {
+                    let id = new.resolved_spec.service_id;
+                    self.started.lock().unwrap().insert(id);
+                }
+                RpcResponse::from(RpcError::docker_down())
+            }
+            _ => return None,
+        })
+    }
+
+    async fn drive(self: &Arc<Self>, asked: Drive) -> Vec<DriveDeploy> {
+        let [up, off] = servers().map(|server| server.id);
+        let (shop, streamed) = (Arc::clone(self), Arc::clone(self));
+        let mut client = crate::connect::test_support::fleet_routes(
+            crate::context::Connection::tcp("127.0.0.1:1".parse().unwrap()),
+            &[up, off],
+            &[],
+            move |target, rpc: Request<OpaquePayload>| {
+                let shop = Arc::clone(&shop);
+                async move {
+                    if target == off {
+                        std::future::pending::<()>().await;
+                    }
+                    let asked = rpc.into_inner().decode_request().unwrap().body;
+                    let answer = shop.answer(asked);
+                    let answer = answer.ok_or_else(|| Status::unimplemented("an older daemon"))?;
+                    Ok(Response::new(answer.encode().unwrap()))
+                }
+            },
+            &[op::RuntimeChanges::PATH, op::BuildSource::PATH],
+            move |_, mut rpc: Request<Streaming<OpaquePayload>>| {
+                let shop = Arc::clone(&streamed);
+                async move {
+                    let first = rpc.get_mut().message().await?.unwrap();
+                    if let Ok(Input::Source(build)) = ployz_build::remote::decode(&first) {
+                        let SourceAuthority::Rule { rule, .. } = build.authority else {
+                            panic!("a push builds under a rule");
+                        };
+                        let generation = rule.open().unwrap().generation;
+                        shop.built.lock().unwrap().push(generation);
+                        return Err(Status::unavailable("the build failed"));
+                    }
+                    let ops = (shop.last_ran.iter().cloned())
+                        .map(|copy| RowOp::Put(Row::Container(copy)))
+                        .chain(servers().map(|machine| {
+                            RowOp::Put(Row::Machine(ployz_core::MachineRow {
+                                machine,
+                                membership: MembershipObservation::Up,
+                                membership_evidence: None,
+                                heard: None,
+                                joined_at: None,
+                            }))
+                        }))
+                        .collect();
+                    let changes = [
+                        RuntimeChange::Snapshot { entry: up },
+                        RuntimeChange::Rows {
+                            ops,
+                            at: String::new(),
+                        },
+                        RuntimeChange::Ready,
+                    ]
+                    .map(|change| OpaquePayload::from_json(&change).unwrap());
+                    Ok(Response::new(tokio_stream::iter(changes.map(Ok))))
+                }
+            },
+        )
+        .await;
+        drive(&mut client, asked, &CancellationToken::new())
+            .await
+            .unwrap()
+            .deploys
+    }
+
+    fn built(&self) -> Vec<u64> {
+        self.built.lock().unwrap().clone()
+    }
+}
+
+fn app() -> Namespace {
+    Namespace::parse("app").unwrap()
+}
+
+fn api() -> ServiceName {
+    ServiceName::parse("api").unwrap()
+}
+
+/// A push to the branch [`covering`] deploys, while `staged` is staged in its Environment.
+fn push(staged: Option<&[ServiceName]>) -> Drive {
+    Drive::Push {
+        repository_id: 7,
+        branch: "main".into(),
+        commit: CommitSha::parse(&"c".repeat(40)).unwrap(),
+        reader: None,
+        staged: staged.map(|names| BTreeMap::from([(app(), names.iter().cloned().collect())])),
+    }
+}
+
+/// [`covering`]'s rule, signed again as `changed` leaves it.
+fn signed_again(changed: impl Fn(&mut AutoDeployRule)) -> RuleInstall {
+    let install = covering("app");
+    let mut rule = install.rule.open().unwrap();
+    changed(&mut rule);
+    RuleInstall {
+        rule: Signed::sign(&rule, &Signer::from_seed(&[7; 32])).unwrap(),
+        ..install
+    }
+}
+
+/// Started under another ID, the Service runs twice once its Server is back, one copy on the
+/// old settings.
+#[tokio::test(start_paused = true)]
+async fn a_service_whose_server_is_off_starts_elsewhere_under_its_own_id() {
+    let [_, off] = servers();
+    let shop = Arc::new(Shop {
+        last_ran: vec![running_on(&off, 'c')],
+        ..Shop::default()
+    });
+    let mut changed = requested(ServiceMode::Replicated {
+        replicas: std::num::NonZeroU32::MIN,
+    });
+    changed.container.image = format!("nginx@sha256:{}", "2".repeat(64));
+    let deploys = shop
+        .drive(Drive::Signed {
+            namespace: app(),
+            specs: vec![changed],
+            versions: Vec::new(),
+            removals: Vec::new(),
+            first_copies: BTreeMap::new(),
+        })
+        .await;
+    assert_eq!(
+        *shop.started.lock().unwrap(),
+        BTreeSet::from([service_id('a')]),
+        "{deploys:?}"
+    );
+}
+
+/// The Servers refuse what was built under settings a person has replaced since, and nobody
+/// pushes the commit again.
+#[tokio::test(start_paused = true)]
+async fn a_push_builds_again_when_its_rule_is_signed_again_meanwhile() {
+    let signed = |generation| signed_again(|rule| rule.generation = generation);
+    let shop = Arc::new(Shop::ruled([signed(1), signed(2)]));
+    shop.drive(push(None)).await;
+    assert_eq!(shop.built(), [1, 2]);
+
+    let ended = || {
+        signed_again(|rule| {
+            rule.generation = 2;
+            rule.ended = true;
+        })
+    };
+    let shop = Arc::new(Shop::ruled([signed(1), ended()]));
+    shop.drive(push(None)).await;
+    assert_eq!(shop.built(), [1], "ended while it built");
+
+    let shop = Arc::new(Shop::ruled([ended()]));
+    assert!(shop.drive(push(None)).await.is_empty());
+    assert_eq!(shop.built(), [0; 0]);
+}
+
+/// Only a person starts what a person stopped, and nothing starts what they discarded before
+/// it ever ran. Anything else its rule covers ships, wherever it last ran.
+#[tokio::test(start_paused = true)]
+async fn a_push_leaves_alone_only_what_a_person_stopped_or_discarded() {
+    let [up, off] = servers();
+    let stopped = |handed_off: Option<DeploymentLogId>| {
+        let mut copy = running_on(&up, 'c');
+        copy.try_update(|parts| {
+            parts.runtime = ContainerRuntimeObservation::Exited { code: 0 };
+            parts.stopped = true;
+            parts.handed_off = handed_off;
+        })
+        .unwrap();
+        copy
+    };
+    let cut_short = DeploymentLogId::parse("d".repeat(32)).unwrap();
+    let staged = [api()];
+    for (case, runs, last_ran, staged, left) in [
+        (
+            "it runs",
+            vec![running_on(&up, 'c')],
+            vec![],
+            Some(&[][..]),
+            None,
+        ),
+        (
+            "a person stopped it",
+            vec![stopped(None)],
+            vec![],
+            None,
+            Some(LeftOut::Stopped),
+        ),
+        (
+            "a deploy cut short stopped it",
+            vec![stopped(Some(cut_short))],
+            vec![],
+            None,
+            None,
+        ),
+        (
+            "its Server is off",
+            vec![],
+            vec![running_on(&off, 'c')],
+            Some(&[][..]),
+            None,
+        ),
+        (
+            "it waits for its first build",
+            vec![],
+            vec![],
+            Some(&staged[..]),
+            None,
+        ),
+        (
+            "it was discarded",
+            vec![],
+            vec![],
+            Some(&[][..]),
+            Some(LeftOut::Discarded),
+        ),
+        ("nobody says what is staged", vec![], vec![], None, None),
+    ] {
+        let shop = Arc::new(Shop {
+            runs,
+            last_ran,
+            ..Shop::ruled([covering("app")])
+        });
+        let deploys = shop.drive(push(staged)).await;
+        let [deploy] = &deploys[..] else {
+            panic!("{case}: one rule covers it: {deploys:?}");
+        };
+        let expected: BTreeMap<_, _> = left.into_iter().map(|why| (api(), why)).collect();
+        assert_eq!(deploy.left_out, expected, "{case}");
+        assert_eq!(shop.built().len(), usize::from(left.is_none()), "{case}");
+        assert_eq!(
+            matches!(deploy.ended, Ended::Unchanged { .. }),
+            left.is_some(),
+            "{case}: {:?}",
+            deploy.ended
+        );
+    }
+}

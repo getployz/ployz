@@ -1,16 +1,20 @@
 //! Deploy on push in `ployz deploy`: what the person approves of it before they sign, and the
 //! first build of a Service added from GitHub.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use clap::ArgMatches;
-use ployz_client::patch::Deployed;
-use ployz_client::push_rules::{self, SignedRule};
+use ployz_client::drive::RuleHandedOut;
+use ployz_client::patch::{Deployed, PatchDeployError};
+use ployz_client::push_rules::{self, PushTerms, SignedRule};
 use ployz_client::staging::{Ship, ShipState};
-use ployz_core::authority::{AddedFromGithub, RuleSummary, Signer, SourceSummary};
-use ployz_core::patch::{Overlay, Patch};
-use ployz_core::{ServiceName, pending_image};
+use ployz_core::authority::{AddedFromGithub, RuleSummary, ServiceSource, Signer, SourceSummary};
+use ployz_core::patch::{Base, Overlay, Patch, overlay};
+use ployz_core::{
+    MachineId, MachineObservation, RequestedServiceSpec, ResolvedServiceSpec, ServiceName,
+    pending_image,
+};
 use serde_json::json;
 
 use super::super::authoring::Authoring;
@@ -36,47 +40,130 @@ impl FirstBuild {
 }
 
 /// Take each new Service that builds from GitHub out of `patch`: its first build starts it.
+/// One whose name is taken is refused as any new Service is, such as a draft that stayed staged
+/// after it went live: its old settings would replace the ones it runs with.
 pub(super) async fn added(
     authoring: &Authoring,
     patch: &mut Patch,
+    returning: &[ResolvedServiceSpec],
 ) -> Result<Vec<AddedFromGithub>, Error> {
-    let unbuilt: Vec<_> = (patch.new_services().iter())
-        .filter(|spec| spec.container.image == pending_image(&spec.name))
-        .cloned()
-        .collect();
-    if unbuilt.is_empty() {
+    let drafts = Drafts::of(patch, &authoring.base().returning(returning));
+    if drafts.unbuilt.is_empty() {
         return Ok(Vec::new());
     }
-    let mut sources = authoring.staging.sources(&authoring.namespace).await?;
-    Ok((unbuilt.into_iter())
-        .filter_map(|spec| {
-            let source = sources.remove(&spec.name)?;
-            patch.drop_new(&spec.name);
-            Some(AddedFromGithub { spec, source })
-        })
-        .collect())
+    authoring.refuse_unread(&drafts.landed)?;
+    super::super::review::refuse_conflicts(&drafts.landed.conflicts)?;
+    let sources = authoring.staging.sources(&authoring.namespace).await?;
+    Ok(drafts.take_out(patch, sources))
 }
 
-/// What a deploy that lands as `landed` and starts `added` signs for deploy on push.
+/// The new Services of a Patch that no build has made an image for.
+struct Drafts {
+    unbuilt: Vec<RequestedServiceSpec>,
+    /// The Patch they are in, with the conflicts of theirs alone.
+    landed: Overlay,
+}
+
+impl Drafts {
+    fn of(patch: &Patch, base: &Base) -> Self {
+        let unbuilt: Vec<_> = (patch.new_services().iter())
+            .filter(|spec| spec.container.image == pending_image(&spec.name))
+            .cloned()
+            .collect();
+        let mut landed = overlay(patch, base);
+        (landed.conflicts)
+            .retain(|conflict| unbuilt.iter().any(|spec| spec.name == conflict.service));
+        Self { unbuilt, landed }
+    }
+
+    /// Take out of `patch` each that builds from one of `sources`, and any that already runs.
+    fn take_out(
+        self,
+        patch: &mut Patch,
+        mut sources: BTreeMap<ServiceName, ServiceSource>,
+    ) -> Vec<AddedFromGithub> {
+        let mut added = Vec::new();
+        for spec in self.unbuilt {
+            let lands = (self.landed.targets.iter()).find(|target| target.spec.name == spec.name);
+            let waits_for_a_build =
+                lands.is_none_or(|target| target.spec.container.image == spec.container.image);
+            if lands.is_some_and(|target| target.settled) {
+                patch.drop_new(&spec.name);
+            } else if waits_for_a_build && let Some(source) = sources.remove(&spec.name) {
+                patch.drop_new(&spec.name);
+                added.push(AddedFromGithub { spec, source });
+            }
+        }
+        added
+    }
+}
+
+/// What a deploy that lands on `base` as `landed` and starts `added` signs for deploy on push,
+/// while `staged` is all that is staged. Names each Server that didn't say which rules it holds
+/// when it signs any.
 pub(super) async fn review(
     authoring: &mut Authoring,
-    landed: &Overlay,
-    added: &[AddedFromGithub],
-) -> Result<Vec<RuleSummary>, Error> {
-    let base = authoring.base();
-    Ok(push_rules::review(
+    (base, landed): (&Base, &Overlay),
+    added: Vec<AddedFromGithub>,
+    staged: &Patch,
+) -> Result<PushTerms, Error> {
+    let held = push_rules::held(&mut authoring.client, &authoring.live).await?;
+    let kept = (authoring.lost.as_ref())
+        .filter(|_| authoring.staging.in_cloud())
+        .map(|lost| {
+            (staged.new_services().iter().map(|spec| spec.name.clone()))
+                .chain(lost.iter().map(|lost| lost.service.clone()))
+                .collect()
+        });
+    let repositories = match held.rules.is_empty() {
+        true => Vec::new(),
+        false => authoring.staging.repositories().await,
+    };
+    let mut terms = PushTerms {
+        added,
+        kept,
+        repositories,
+        shown: None,
+    };
+    let rules = push_rules::review(
         &mut authoring.client,
         &authoring.namespace,
-        (&base, landed),
-        added.to_vec(),
+        (base, landed),
+        &terms,
+        &held,
     )
-    .await?)
+    .await?;
+    if !rules.is_empty()
+        && let Some(silent) = silent(&authoring.live.machines, &held.silent)
+    {
+        ui::warn(silent);
+    }
+    terms.shown = Some(rules);
+    Ok(terms)
+}
+
+/// The Servers that didn't say which rules they hold, by name.
+fn silent(machines: &[MachineObservation], silent: &BTreeSet<MachineId>) -> Option<String> {
+    let names: Vec<_> = (machines.iter())
+        .filter(|seen| silent.contains(&seen.machine.id))
+        .map(|seen| &seen.machine.name)
+        .collect();
+    (!names.is_empty()).then(|| {
+        format!(
+            "{} didn't answer. Deploy on push changes there once {} back.",
+            joined(&names),
+            if names.len() == 1 { "it's" } else { "they're" }
+        )
+    })
 }
 
 /// `rule` as the person who signs it reads it, in full for the Services in `added`.
 pub(super) fn lines(rule: &RuleSummary, added: &[AddedFromGithub]) -> Vec<String> {
     let SourceSummary::Github {
-        repository, branch, ..
+        repository,
+        renamed_from,
+        branch,
+        ..
     } = &rule.source
     else {
         return Vec::new();
@@ -89,13 +176,15 @@ pub(super) fn lines(rule: &RuleSummary, added: &[AddedFromGithub]) -> Vec<String
     let new: Vec<_> = (rule.services.iter())
         .filter(|service| added.iter().any(|added| added.spec.name == service.name))
         .collect();
+    let renamed = (renamed_from.iter()).map(|was| format!("  {repository} was {was} on GitHub."));
     if new.is_empty() {
-        return vec![ships];
+        return std::iter::once(ships).chain(renamed).collect();
     }
     let mut lines = vec![format!(
         "{ships}. Anyone who can push to {branch} can ship to {}.",
         if names.len() == 1 { "it" } else { "them" }
     )];
+    lines.extend(renamed);
     lines.extend(
         new.iter()
             .map(|service| format!("  {} builds {}", service.name, service.builds)),
@@ -103,50 +192,64 @@ pub(super) fn lines(rule: &RuleSummary, added: &[AddedFromGithub]) -> Vec<String
     lines
 }
 
+/// Why a deploy signed nothing. When the rules changed since they were shown, running it again
+/// shows them as they are.
+pub(super) fn refused(error: PatchDeployError, root: &ArgMatches) -> Error {
+    let changed = matches!(error, PatchDeployError::RulesChanged);
+    let refused = Error::from(error);
+    match changed {
+        true => refused.hint(crate::cli::Rerun::again(root)),
+        false => refused,
+    }
+}
+
 /// Name each Server that didn't take a signed rule.
 pub(super) fn warn_missed(rules: &[SignedRule]) {
+    for line in missed(rules.iter().map(|rule| &rule.handed_out)) {
+        ui::warn(line);
+    }
+}
+
+/// Each Server one of `handed_out` missed, once.
+fn missed<'a>(handed_out: impl Iterator<Item = &'a RuleHandedOut>) -> Vec<String> {
     let mut missed = BTreeMap::new();
-    for server in rules.iter().flat_map(|rule| &rule.handed_out.missed) {
+    for server in handed_out.flat_map(|rule| &rule.missed) {
         let name =
             (server.name.as_ref()).map_or_else(|| server.machine.to_string(), ToString::to_string);
         missed.entry(name).or_insert(&server.message);
     }
-    for (name, why) in missed {
-        ui::warn(format!(
-            "{name} missed the new deploy on push settings and takes them from your other servers once it's back: {why}"
-        ));
-    }
+    (missed.into_iter())
+        .map(|(name, why)| {
+            format!(
+                "{name} missed the new deploy on push settings and takes them from your other servers once it's back: {why}"
+            )
+        })
+        .collect()
 }
 
-/// Sign what `added` ship under, then have Ployz Cloud build and deploy each one's branch.
-pub(super) async fn first_builds(
+/// Sign what the Services added in `terms` ship under, for a deploy that starts nothing else.
+pub(super) async fn cover(
     authoring: &mut Authoring,
-    added: Vec<AddedFromGithub>,
+    terms: &PushTerms,
     signer: &Signer,
-) -> Vec<FirstBuild> {
-    let names: Vec<ServiceName> = added.iter().map(|added| added.spec.name.clone()).collect();
-    let covered =
-        push_rules::cover(&mut authoring.client, &authoring.namespace, added, signer).await;
-    let unsigned = match covered {
-        Ok(rules) => {
-            warn_missed(&rules);
-            None
-        }
-        Err(error) => Some(ployz_core::error_chain::row(&error)),
-    };
+) -> Result<(), PatchDeployError> {
+    let rules =
+        push_rules::cover(&mut authoring.client, &authoring.namespace, terms, signer).await?;
+    warn_missed(&rules);
+    Ok(())
+}
+
+/// Have Ployz Cloud build and deploy the branch of each Service added in `terms`, once the
+/// rules they ship under are held.
+pub(super) async fn first_builds(authoring: &mut Authoring, terms: &PushTerms) -> Vec<FirstBuild> {
+    let names = terms.added.iter().map(|added| added.spec.name.clone());
     let mut builds = Vec::new();
     for service in names {
-        let ship = match &unsigned {
-            Some(why) => failed(why.clone()),
-            None => match authoring
-                .staging
-                .ship(&authoring.namespace, &service, true)
-                .await
-            {
-                Ok(Some(ship)) => ship,
-                Ok(None) => failed("Only Ployz Cloud builds from GitHub.".to_owned()),
-                Err(error) => failed(ployz_core::error_chain::row(&error)),
-            },
+        let asked = (authoring.staging).ship(&authoring.namespace, &service, true);
+        let ship = match asked.await {
+            Ok(Some(ship)) => ship,
+            Ok(None) => failed("Only Ployz Cloud builds from GitHub.".to_owned()),
+            Err(error) => failed(ployz_core::error_chain::row(&error)),
         };
         builds.push(FirstBuild { service, ship });
     }
@@ -243,5 +346,103 @@ pub(super) fn finish(
             answer,
             Error::partial().hint(crate::cli::Rerun::again(root)),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ployz_client::drive::RuleMissed;
+    use ployz_core::patch::ConflictKind;
+    use ployz_core::{MachineName, Namespace, RuleId, ServiceId};
+
+    use super::*;
+
+    fn draft(name: &str) -> RequestedServiceSpec {
+        let name = ServiceName::parse(name).unwrap();
+        super::super::super::setting::draft(&name, &pending_image(&name))
+    }
+
+    fn sources(names: &[&str]) -> BTreeMap<ServiceName, ServiceSource> {
+        (names.iter())
+            .map(|name| {
+                let source = serde_json::from_value(json!({
+                    "repository": "acme/shop", "repository_id": 7, "owner_id": 8,
+                    "branch": "main", "root_dir": ".",
+                    "build": {"buildMethod": "railpack", "dockerfilePath": null, "command": null},
+                }));
+                (ServiceName::parse(*name).unwrap(), source.unwrap())
+            })
+            .collect()
+    }
+
+    /// Left in the Patch, it starts on an image nobody built. Once it runs, a draft of it that
+    /// stayed staged would put its first settings back.
+    #[test]
+    fn a_service_from_github_starts_by_its_build_and_never_again_from_an_old_draft() {
+        let mut patch = Patch::empty(Namespace::parse("shop--production").unwrap());
+        let mut plain = draft("db");
+        plain.container.image = "postgres:18".into();
+        patch.put_new(plain.clone());
+        patch.put_new(draft("web"));
+
+        let drafts = Drafts::of(&patch, &Base::of([], true));
+        assert_eq!(drafts.landed.conflicts, []);
+        let mut deploys = patch.clone();
+        let added = drafts.take_out(&mut deploys, sources(&["web"]));
+        let names: Vec<_> = added.iter().map(|added| added.spec.name.as_str()).collect();
+        assert_eq!(names, ["web"]);
+        assert_eq!(deploys.new_services(), [plain.clone()]);
+
+        let running = |greeting: Option<&str>| {
+            let mut built = draft("web");
+            built.container.image = format!("ployz-build/web@sha256:{}", "2".repeat(64));
+            built.container.environment.extend(greeting.map(|greeting| {
+                let text = ployz_core::EnvValue::Text(greeting.into());
+                ("GREETING".to_owned(), text)
+            }));
+            let id = ServiceId::parse("a".repeat(32)).unwrap();
+            let server = ployz_client::global_fixtures::machine('1', "s1");
+            let mut copy = ployz_client::global_fixtures::running_on(&server, 'c');
+            let runs = built.to_resolved(id, Default::default()).unwrap();
+            copy.try_update(|parts| parts.resolved_spec = runs.clone())
+                .unwrap();
+            Drafts::of(&patch, &Base::of([&runs], true).observing([&copy]))
+        };
+        let kinds: Vec<_> = (running(Some("changed since")).landed.conflicts.into_iter())
+            .map(|conflict| conflict.kind)
+            .collect();
+        assert_eq!(kinds, [ConflictKind::Taken]);
+        let mut deploys = patch.clone();
+        let live = running(None).take_out(&mut deploys, sources(&["web"]));
+        assert_eq!(live, []);
+        assert_eq!(deploys.new_services(), [plain]);
+    }
+
+    #[test]
+    fn each_server_that_missed_a_rule_or_stayed_silent_is_named_once() {
+        let id = |digit: char| MachineId::parse(digit.to_string().repeat(32)).unwrap();
+        let handed_out = || RuleHandedOut {
+            rule: RuleId::from_bytes([5; 16]),
+            generation: 2,
+            branch: None,
+            held: BTreeSet::from([id('1')]),
+            missed: vec![RuleMissed {
+                machine: id('2'),
+                name: Some(MachineName::parse("s2").unwrap()),
+                message: "it didn't answer".into(),
+            }],
+        };
+        let rules = [handed_out(), handed_out()];
+        let missed = missed(rules.iter());
+        assert_eq!(missed.len(), 1, "{missed:?}");
+        assert!(missed[0].starts_with("s2 missed the new deploy on push settings"));
+
+        let machines = [('1', "s1"), ('2', "s2")].map(|(hex, name)| {
+            let server = ployz_client::global_fixtures::machine(hex, name);
+            MachineObservation::new(server, ployz_core::MembershipObservation::Up)
+        });
+        assert_eq!(silent(&machines, &BTreeSet::new()), None);
+        let named = silent(&machines, &BTreeSet::from([id('2')])).unwrap();
+        assert!(named.starts_with("s2 didn't answer."), "{named}");
     }
 }

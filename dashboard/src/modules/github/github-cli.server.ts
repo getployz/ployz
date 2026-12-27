@@ -43,6 +43,7 @@ export const githubConnection = Effect.fn("GithubCli.connection")(function* (cal
     repositories: repositories
       .map((repository) => ({
         repository: repository.fullName,
+        repository_id: repository.repositoryId,
         private: repository.private,
         default_branch: repository.defaultBranch,
         installation: repository.installationId,
