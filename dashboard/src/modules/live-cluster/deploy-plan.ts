@@ -36,10 +36,18 @@ export type Prepared =
 
 const copiesOf = (live: LiveNamespace) => live.services.flatMap((service) => service.copies);
 
+/** Each read's last answer from {@link ranOf}, which every component on a page asks for the same staging. */
+const answered = new WeakMap<LiveNamespace, { readonly staged: Patch; readonly ran: Patch | null }>();
+
 /** The part of `staged` every Server already runs, or null when none of it does. */
 export function ranOf(staged: Patch, live: LiveNamespace): Patch | null {
-  const ran = alreadyRuns(staged, live.installed, live.complete, copiesOf(live));
-  return ran.services === undefined && ran.new === undefined ? null : ran;
+  if (Object.keys(staged.services ?? {}).length === 0 && (staged.new ?? []).length === 0) return null;
+  const last = answered.get(live);
+  if (last?.staged === staged) return last.ran;
+  const runs = alreadyRuns(staged, live.installed, live.complete, copiesOf(live));
+  const ran = runs.services === undefined && runs.new === undefined ? null : runs;
+  answered.set(live, { staged, ran });
+  return ran;
 }
 
 /** `staged` landed on what this browser read, or why it can't deploy yet. */

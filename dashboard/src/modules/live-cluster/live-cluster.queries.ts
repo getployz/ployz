@@ -10,7 +10,6 @@ export const liveNamespaceQuery = (fleet: Fleet | null, namespace: string) => qu
   queryFn: fleet === null ? skipToken : () => readNamespace(fleet, namespace),
   staleTime: READ_EVERY_MS,
   refetchInterval: READ_EVERY_MS,
-  structuralSharing: false,
 });
 
 export const liveNamespacesQuery = (fleet: Fleet | null) => queryOptions({
