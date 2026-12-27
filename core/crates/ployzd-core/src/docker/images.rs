@@ -97,6 +97,7 @@ impl Images {
         policy: PullPolicy,
         credential: crate::docker_image::Credential<'_>,
     ) -> Result<Vec<ExposedPort>, Error> {
+        self.name_build(image).await;
         let docker = &self.docker.client;
         match crate::docker_image::prepare(docker, &self.docker.flights, image, policy, credential)
             .await
@@ -131,16 +132,44 @@ impl Images {
         if ployz_core::retained_digest(&name).is_some_and(|digest| daemon_pin(digest.as_str())) {
             return;
         }
+        self.held.hold(&pinned);
+        self.write_retention(&id, &name).await;
+    }
+
+    /// Give a Build's `image` its retention name when this Docker holds the content without
+    /// it, so the reference a Container names finds it. A Build leaves only its Service's
+    /// `pending` tag, which the next Build takes, and content another Service built first is
+    /// here under that Service's name alone.
+    pub(crate) async fn name_build(&self, image: &str) {
+        if !ployz_core::is_built_image(image) {
+            return;
+        }
+        let (Some(content), Some(name)) = (
+            ployz_core::ImageRef::new(image).content(),
+            ployz_core::retention_tag(image),
+        ) else {
+            return;
+        };
+        match self.docker.client.inspect_image(content.as_str()).await {
+            Ok(held) if held.repo_tags.iter().flatten().any(|tag| *tag == name) => {}
+            Ok(_) => self.write_retention(content.as_str(), &name).await,
+            Err(error) if classify(&error) == Status::Absent => {}
+            Err(error) => {
+                tracing::warn!(image, error = %ployz_core::error_chain::inline(&error), "could not read a built image");
+            }
+        }
+    }
+
+    async fn write_retention(&self, id: &str, name: &str) {
         let Some((repo, tag)) = name.rsplit_once(':') else {
             return;
         };
-        self.held.hold(&pinned);
         let options = bollard::query_parameters::TagImageOptions {
             repo: Some(repo.to_owned()),
             tag: Some(tag.to_owned()),
         };
-        if let Err(error) = docker.tag_image(&id, Some(options)).await {
-            tracing::warn!(image, error = %ployz_core::error_chain::inline(&error), "Image Cleanup could not name a pulled image");
+        if let Err(error) = self.docker.client.tag_image(id, Some(options)).await {
+            tracing::warn!(name, error = %ployz_core::error_chain::inline(&error), "could not write an image's retention name");
         }
     }
 
@@ -1233,6 +1262,25 @@ mod tests {
             matches!(&error, Error::ImagePull(DockerError::DockerStreamError { error }) if error == MANIFEST_UNKNOWN),
             "{error:?}"
         );
+    }
+
+    /// Another Service built this content first, or a later Build took its `pending` tag.
+    #[tokio::test]
+    async fn a_built_image_held_without_its_name_is_ready_to_start() {
+        let image = format!("ployz-build/docs@sha256:{}", "4".repeat(64));
+        for policy in [PullPolicy::Missing, PullPolicy::Never] {
+            let (runtime, fake) = crate::docker::test_support::fake_runtime().await;
+            fake.images.lock().unwrap().insert(image.clone(), None);
+            fake.private
+                .lock()
+                .unwrap()
+                .insert("ployz-build/docs".into());
+            runtime
+                .images()
+                .pull_image(&image, policy, crate::docker_image::Credential::Auth(None))
+                .await
+                .unwrap();
+        }
     }
 
     #[test]
