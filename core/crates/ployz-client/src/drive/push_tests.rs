@@ -215,7 +215,7 @@ impl Shop {
             },
         )
         .await;
-        drive(&mut client, asked, &CancellationToken::new())
+        Box::pin(drive(&mut client, asked, &CancellationToken::new()))
             .await
             .unwrap()
             .deploys
@@ -333,6 +333,8 @@ async fn a_service_whose_server_is_off_starts_elsewhere_under_its_own_id() {
             versions: Vec::new(),
             removals: Vec::new(),
             first_copies: BTreeMap::new(),
+            patch: None,
+            after: Vec::new(),
         })
         .await;
     assert_eq!(
@@ -340,6 +342,134 @@ async fn a_service_whose_server_is_off_starts_elsewhere_under_its_own_id() {
         BTreeSet::from([service_id('a')]),
         "{deploys:?}"
     );
+}
+
+/// A signed spec is whole, so one worked out before another Deploy landed would take that
+/// Deploy's settings back out. The person who signed is told instead, and nothing starts.
+#[tokio::test(start_paused = true)]
+async fn a_signed_change_never_takes_back_a_setting_deployed_since() {
+    use ployz_core::{
+        RequestedServiceSpec, RestartPolicy,
+        patch::{Base, Change, Edit, Patch, overlay},
+    };
+    let [up, _] = servers();
+    let read = || {
+        requested(ServiceMode::Replicated {
+            replicas: std::num::NonZeroU32::MIN,
+        })
+    };
+    let slower: fn(&mut RequestedServiceSpec) = |spec| spec.container.stop_timeout_secs = Some(30);
+    let twice: fn(&mut RequestedServiceSpec) = |spec| {
+        spec.mode = ServiceMode::Replicated {
+            replicas: std::num::NonZeroU32::new(2).unwrap(),
+        };
+    };
+    let another: fn(&mut RequestedServiceSpec) =
+        |spec| spec.container.stop_signal = Some("SIGINT".into());
+    let as_read: fn(&mut RequestedServiceSpec) = |_| {};
+    let mut patch = Patch::empty(app());
+    patch.stage(
+        service_id('a'),
+        api(),
+        Edit::Restart(Change {
+            from: read().container.restart,
+            to: RestartPolicy::Always,
+        }),
+    );
+    let set_before: fn(&mut RequestedServiceSpec) =
+        |spec| spec.container.restart = RestartPolicy::No;
+    let mut before = Patch::empty(app());
+    let mut own = read();
+    set_before(&mut own);
+    before.stage(
+        service_id('a'),
+        api(),
+        Edit::Restart(Change {
+            from: read().container.restart,
+            to: own.container.restart,
+        }),
+    );
+    let told = vec![before.to_json()];
+    for (case, signed_on, runs, after, ships) in [
+        ("nothing deployed since", as_read, as_read, &[][..], true),
+        (
+            "the change before it landed first",
+            slower,
+            slower,
+            &[],
+            true,
+        ),
+        ("a limit deployed since", as_read, slower, &[], false),
+        (
+            "the same setting's earlier value landed first",
+            as_read,
+            set_before,
+            &told,
+            true,
+        ),
+        (
+            "someone else set the same setting since",
+            as_read,
+            set_before,
+            &[],
+            false,
+        ),
+        (
+            "a scale deployed since, which no version covers",
+            as_read,
+            twice,
+            &told,
+            false,
+        ),
+        (
+            "another change taken back since",
+            another,
+            as_read,
+            &[],
+            false,
+        ),
+    ] {
+        let mut running = read();
+        runs(&mut running);
+        let mut copy = running_on(&up, 'c');
+        copy.try_update(|parts| {
+            parts.resolved_spec = running
+                .to_resolved(service_id('a'), Default::default())
+                .unwrap();
+        })
+        .unwrap();
+        let shop = Arc::new(Shop {
+            runs: vec![copy],
+            ..Shop::default()
+        });
+        let mut signed = read();
+        signed_on(&mut signed);
+        let signed = (signed.to_resolved(service_id('a'), Default::default())).unwrap();
+        let signed = overlay(&patch, &Base::of([&signed], true))
+            .targets
+            .remove(0);
+        // As a browser hands it over, its tag pinned.
+        let mut signed = serde_json::to_value(&signed).unwrap()["spec"].take();
+        signed["container"]["image"] =
+            format!("ghcr.io/getployz/api:1@sha256:{}", "2".repeat(64)).into();
+        let deploys = shop
+            .drive(Drive::Signed {
+                namespace: app(),
+                specs: vec![serde_json::from_value(signed).unwrap()],
+                versions: Vec::new(),
+                removals: Vec::new(),
+                first_copies: BTreeMap::new(),
+                patch: Some(patch.to_json()),
+                after: after.to_vec(),
+            })
+            .await;
+        let started = !shop.started.lock().unwrap().is_empty();
+        assert_eq!(started, ships, "{case}: {deploys:?}");
+        let [DriveDeploy { ended, .. }] = &deploys[..] else {
+            panic!("one deploy: {deploys:?}");
+        };
+        assert_eq!(!matches!(ended, Ended::Refused { .. }), ships, "{case}");
+    }
 }
 
 /// The Servers refuse what was built under settings a person has replaced since, and nobody

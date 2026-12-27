@@ -59,9 +59,11 @@ export function ranOf(staged: Patch, live: LiveNamespace): Patch | null {
   return ran;
 }
 
-/** `staged` landed on what this browser read, or why it can't deploy yet. */
-export function prepare(staged: Patch, live: LiveNamespace, sealedHere: Iterable<string>, sources: StagedSources = {}): Prepared {
-  const landed = overlayPatch(staged, live.installed, live.complete, copiesOf(live), live.lastRan);
+/** `staged` landed on what this browser read, or why it can't deploy yet. `handed` is what was already deployed from it. */
+export function prepare(
+  staged: Patch, live: LiveNamespace, sealedHere: Iterable<string>, sources: StagedSources = {}, handed: ReadonlyArray<Patch> = [],
+): Prepared {
+  const landed = overlayPatch(staged, live.installed, live.complete, copiesOf(live), live.lastRan, handed);
   if (landed.conflicts.length > 0) return { kind: "conflicts", conflicts: landed.conflicts };
   const builds = engineSources(sources);
   const added: AddedFromGithub[] = [];
@@ -75,7 +77,7 @@ export function prepare(staged: Patch, live: LiveNamespace, sealedHere: Iterable
   if (specs.length === 0 && added.length === 0 && landed.removals.length === 0) return { kind: "nothing" };
   const tags = [...new Set(specs.map((spec) => spec.container.image).filter((image) => !byDigest(image) && !isBuiltImage(image)))];
   return {
-    kind: "ready", lines: signedLines(staged, live.installed, live.complete, sealedHere, live.stopped, live.replaced),
+    kind: "ready", lines: signedLines(staged, live.installed, live.complete, sealedHere, live.stopped, live.replaced, handed),
     files: stagedFiles(staged, live.installed, live.complete), specs, added, turnsOn: null, removals: landed.removals, tags };
 }
 
@@ -126,10 +128,10 @@ export type Review = Part & {
 };
 
 export function reviewOf(
-  part: Part, live: LiveNamespace, sealedHere: Iterable<string>, sources: StagedSources = {},
+  part: Part, live: LiveNamespace, sealedHere: Iterable<string>, sources: StagedSources = {}, handed: ReadonlyArray<Patch> = [],
 ): Review {
   const { signs, turnsOn } = part;
-  const prepared = turnsOn === undefined ? prepare(signs, live, sealedHere, sources) : turningOn(turnsOn);
+  const prepared = turnsOn === undefined ? prepare(signs, live, sealedHere, sources, handed) : turningOn(turnsOn);
   const silent = live.unanswered.map(({ name }) => name);
   return {
     ...part, prepared, silent, running: new Set(live.installed.map((spec) => spec.name)),

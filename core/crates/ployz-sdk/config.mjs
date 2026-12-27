@@ -12,13 +12,13 @@ export const templateTokens = text => request({ operation: 'template_tokens', te
 export const namespaceForPlace = (project, environment) => request({ operation: 'namespace_for_place', project, environment });
 export const placeOf = namespace => request({ operation: 'place_of', namespace });
 export const environmentId = namespace => request({ operation: 'environment_id', namespace });
-export const overlayPatch = (patch, installed, complete, copies, lastRan = null) => JSON.parse(overlay_patch(JSON.stringify(patch), JSON.stringify(installed), complete, JSON.stringify(copies), JSON.stringify(lastRan)));
+export const overlayPatch = (patch, installed, complete, copies, lastRan = null, handed = []) => JSON.parse(overlay_patch(JSON.stringify(patch), JSON.stringify(installed), complete, JSON.stringify(copies), JSON.stringify(lastRan), JSON.stringify(handed)));
 export const alreadyRuns = (patch, installed, complete, copies) => JSON.parse(already_runs(JSON.stringify(patch), JSON.stringify(installed), complete, JSON.stringify(copies)));
 export const lastRan = (changes, silent, namespace) => JSON.parse(last_ran(JSON.stringify(changes), JSON.stringify(silent), namespace));
 export const stagePatch = (patch, action) => JSON.parse(stage_patch(JSON.stringify(patch), JSON.stringify(action)));
 export const patchFragment = patch => patch_fragment(JSON.stringify(patch));
 export const patchFromFragment = fragment => JSON.parse(patch_from_fragment(fragment));
-export const signedLines = (patch, installed, complete, sealedHere, stopped = [], replaced = []) => JSON.parse(signed_lines(JSON.stringify(patch), JSON.stringify(installed), complete, JSON.stringify([...sealedHere]), JSON.stringify(stopped), JSON.stringify(replaced)));
+export const signedLines = (patch, installed, complete, sealedHere, stopped = [], replaced = [], handed = []) => JSON.parse(signed_lines(JSON.stringify(patch), JSON.stringify(installed), complete, JSON.stringify([...sealedHere]), JSON.stringify(stopped), JSON.stringify(replaced), JSON.stringify(handed)));
 export const stagedFiles = (patch, installed, complete) => JSON.parse(staged_files(JSON.stringify(patch), JSON.stringify(installed), complete));
 export const sealedDigest = value => sealed_digest(JSON.stringify(value));
 export const dropShipped = (patch, staged, shipped) => JSON.parse(drop_shipped(JSON.stringify(patch), JSON.stringify(staged), JSON.stringify(shipped)));

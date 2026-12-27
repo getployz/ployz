@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "8da4add3-38a8-43b3-8f32-ba51dcf3a7d7",
+  "prevIds": [
+    "0f38248e-9805-4e6b-9302-e72cba4e9528"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "draft_patch",
+        "handed"
+      ],
+      "writes": [
+        "s|col|public.draft_patch.handed",
+        "n|col|public.draft_patch.handed",
+        "e|col|public.draft_patch.handed"
+      ],
+      "reads": [
+        "n|tbl|public.draft_patch",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "draft_patch",
+        "name": "handed",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'[]'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

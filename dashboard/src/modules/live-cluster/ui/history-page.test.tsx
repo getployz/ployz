@@ -51,7 +51,7 @@ it("lists what the last pushes ran by commit, from every Server, and rolls back 
   ], null);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(stagingQueryOptions("ada", NAMESPACE).queryKey, {
-    namespace: NAMESPACE, sources: {}, revision: 0, updatedAt: null, author: null, problem: null, patch: { namespace: NAMESPACE },
+    namespace: NAMESPACE, sources: {}, revision: 0, updatedAt: null, author: null, problem: null, handed: [], patch: { namespace: NAMESPACE },
   });
   const stage = vi.spyOn(functions, "stageDraftEditServerFn").mockReturnValue(new Promise(() => {}));
   const router = createRouter({

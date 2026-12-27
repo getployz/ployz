@@ -23,6 +23,10 @@
 //! - A run that makes a Managed Volume's first copy lists every candidate Server under its
 //!   lease first, and refuses the Volume unless it leased every candidate and every
 //!   listing answered.
+//! - A person signs a whole spec: the settings they read, with their own added. Before its
+//!   first step the driver lands that one change again on what it read under its leases, and
+//!   refuses unless that makes the signed spec (`drive::still_lands`, and the Patch's re-plan
+//!   in ployz-client's `patch::run`).
 //!
 //! Around the drivers: a driver stalls and so stops renewing, then resumes; dies and runs
 //! again as a new run; loses a step's reply and sends it again. A Machine crashes and boots,
@@ -35,6 +39,8 @@
 //! - **No false success.** A driver never reports a Machine done when another driver's
 //!   step landed there after its own first step.
 //! - **No dual first copy.** At most one Server holds a first copy of the Managed Volume.
+//! - **No setting taken back.** No copy a driver creates lacks a setting of the copy it
+//!   replaces.
 //! - **No deadlock.** Two live drivers never each wait on a lease the other holds.
 //!
 //! Each [`Gap`] takes out one rule of the contract, and the checker finds the shortest run
@@ -114,6 +120,31 @@ impl Driver {
     }
 }
 
+/// Which drivers' settings a spec holds.
+#[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
+struct Settings {
+    one: bool,
+    two: bool,
+}
+
+impl Settings {
+    const BOTH: Self = Self {
+        one: true,
+        two: true,
+    };
+
+    const fn with(self, driver: Driver) -> Self {
+        match driver {
+            Driver::One => Self { one: true, ..self },
+            Driver::Two => Self { two: true, ..self },
+        }
+    }
+
+    const fn lacks_one_of(self, other: Self) -> bool {
+        (other.one && !self.one) || (other.two && !self.two)
+    }
+}
+
 /// A driver's run: its first, or the one it starts after it died.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct Holder {
@@ -132,6 +163,8 @@ enum Gap {
     Unordered,
     /// A first copy needs leases only on the candidates the driver reaches.
     ReachableOnly,
+    /// A driver rolls out what was signed whatever runs by then.
+    SignedAsIs,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -143,6 +176,8 @@ enum Work {
     /// Each driver deploys a new Service whose Managed Volume has no copy yet, with A and B
     /// as its candidates. Driver One makes it on A, driver Two on B.
     FirstCopy,
+    /// [`Self::Deploys`], each driver with a spec a person signed for one setting of theirs.
+    Settings,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -201,6 +236,8 @@ struct Node {
     grant: Option<Grant>,
     /// Whose version of the Service runs here.
     copy: Option<Driver>,
+    /// The settings that copy runs with.
+    settings: Settings,
     /// Who made the Volume's first copy here.
     volume: Option<Driver>,
     broken: bool,
@@ -212,7 +249,8 @@ enum Phase {
     Stepping(u8),
     Releasing(u8),
     Done,
-    /// The run refused the first copy before any step: a candidate was out of reach.
+    /// The run refused before any step: a first copy's candidate was out of reach, or what
+    /// was signed isn't its change on what runs.
     Refused,
     Dead,
 }
@@ -231,6 +269,10 @@ struct Run {
     leases: PerServer<Option<u8>>,
     /// The copy the driver read on each Server as it took the lease.
     read: PerServer<Option<Driver>>,
+    /// The settings that copy ran with.
+    read_settings: PerServer<Settings>,
+    /// The spec a person signed for this driver, which a rerun carries too.
+    signed: Option<Settings>,
     skipped: PerServer<bool>,
     /// A step there was refused or went unanswered.
     lost: PerServer<bool>,
@@ -258,6 +300,8 @@ impl Run {
             resent: false,
             leases: PerServer::default(),
             read: PerServer::default(),
+            read_settings: PerServer::default(),
+            signed: None,
             skipped: PerServer::default(),
             lost: PerServer::default(),
             begun: PerServer::default(),
@@ -291,6 +335,7 @@ struct State {
     next_id: u8,
     stale_step: bool,
     false_success: bool,
+    taken_back: bool,
     crashed: bool,
 }
 
@@ -358,6 +403,8 @@ impl State {
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Action {
+    /// A person signs the driver's setting on top of what the Servers run now.
+    Sign(Driver),
     Acquire(Driver),
     Step(Driver),
     /// The step lands but its reply is lost, so the driver sends it again.
@@ -384,10 +431,12 @@ struct DeployLease {
 impl DeployLease {
     const fn plan(&self, driver: Driver) -> &'static [Step] {
         match (self.world.work, driver) {
-            (Work::Deploys | Work::DeployAndDrain, Driver::One) => {
+            (Work::Deploys | Work::Settings | Work::DeployAndDrain, Driver::One) => {
                 &[(Server::A, Op::Create), (Server::B, Op::Create)]
             }
-            (Work::Deploys, Driver::Two) => &[(Server::B, Op::Create), (Server::A, Op::Create)],
+            (Work::Deploys | Work::Settings, Driver::Two) => {
+                &[(Server::B, Op::Create), (Server::A, Op::Create)]
+            }
             (Work::DeployAndDrain, Driver::Two) => {
                 &[(Server::C, Op::Create), (Server::A, Op::Stop)]
             }
@@ -424,6 +473,26 @@ impl DeployLease {
         self.plan(driver).iter().any(|(_, op)| *op == Op::Birth)
     }
 
+    /// `driver`'s change landed on each of `running`, or `None` where that makes two specs.
+    fn landed(driver: Driver, running: impl IntoIterator<Item = Settings>) -> Option<Settings> {
+        let mut landed = running.into_iter().map(|settings| settings.with(driver));
+        let first = landed.next()?;
+        landed.all(|settings| settings == first).then_some(first)
+    }
+
+    /// What a person signs for `driver` when they read the Servers now.
+    fn signs(&self, state: &State, driver: Driver) -> Option<Settings> {
+        let up = (self.order(driver).into_iter()).map(|server| state.nodes.get(server));
+        Self::landed(driver, up.filter(|node| node.up).map(|node| node.settings))
+    }
+
+    /// Whether the signed spec is still the driver's change on what it read under its leases.
+    fn still_lands(&self, run: &Run, driver: Driver) -> bool {
+        let leased = (self.order(driver).into_iter()).filter(|server| !run.skipped.get(*server));
+        let read = leased.map(|server| run.read_settings.get(server));
+        run.signed.is_some() && Self::landed(driver, read) == run.signed
+    }
+
     fn reaches(&self, state: &State, driver: Driver, server: Server) -> bool {
         state.nodes.get(server).up
             && (!self.world.split
@@ -441,7 +510,10 @@ impl DeployLease {
             let refuses = self.births(driver)
                 && self.gap != Some(Gap::ReachableOnly)
                 && next.run(driver).skipped.any(|skipped| skipped);
-            next.run_mut(driver).phase = if refuses {
+            let stale = self.world.work == Work::Settings
+                && self.gap != Some(Gap::SignedAsIs)
+                && !self.still_lands(next.run(driver), driver);
+            next.run_mut(driver).phase = if refuses || stale {
                 Phase::Refused
             } else {
                 Phase::Stepping(0)
@@ -453,7 +525,7 @@ impl DeployLease {
             next.next_id += 1;
             let holder = next.holder(driver);
             let node = next.nodes.get_mut(server);
-            let read = node.copy;
+            let (read, read_settings) = (node.copy, node.settings);
             node.grant = Some(Grant {
                 id,
                 holder,
@@ -462,6 +534,7 @@ impl DeployLease {
             let run = next.run_mut(driver);
             run.leases.set(server, Some(id));
             run.read.set(server, read);
+            run.read_settings.set(server, read_settings);
         } else {
             next.run_mut(driver).skipped.set(server, true);
         }
@@ -533,11 +606,15 @@ impl DeployLease {
             }
             Op::Create => {
                 let read = next.run(driver).read.get(server);
+                let signed = next.run(driver).signed.unwrap_or_default();
                 let node = next.nodes.get_mut(server);
                 if node.copy == Some(driver) && node.copy != read {
                     next.run_mut(driver).resend_answered |= resend;
                 } else if node.copy == read {
+                    let taken_back = signed.lacks_one_of(node.settings);
                     node.copy = Some(driver);
+                    node.settings = signed;
+                    next.taken_back |= taken_back;
                 } else {
                     // `replaces` names a copy that no longer runs here.
                     next.run_mut(driver).lost.set(server, true);
@@ -585,6 +662,12 @@ impl DeployLease {
             return;
         }
         match run.phase {
+            Phase::Acquiring(_) if self.world.work == Work::Settings && run.signed.is_none() => {
+                if self.signs(state, driver).is_some() {
+                    actions.push(Action::Sign(driver));
+                }
+                return;
+            }
             Phase::Acquiring(at) => {
                 let waits = self
                     .order(driver)
@@ -642,6 +725,7 @@ impl Model for DeployLease {
             up: true,
             grant: None,
             copy: None,
+            settings: Settings::default(),
             volume: None,
             broken: false,
         };
@@ -656,12 +740,13 @@ impl Model for DeployLease {
             next_id: 0,
             stale_step: false,
             false_success: false,
+            taken_back: false,
             crashed: false,
         }]
     }
 
     fn actions(&self, state: &State, actions: &mut Vec<Action>) {
-        if state.stale_step || state.false_success || state.dual_first_copy() {
+        if state.stale_step || state.false_success || state.taken_back || state.dual_first_copy() {
             return;
         }
         for driver in Driver::ALL {
@@ -690,6 +775,7 @@ impl Model for DeployLease {
     fn next_state(&self, state: &State, action: Action) -> Option<State> {
         let mut next = state.clone();
         match action {
+            Action::Sign(driver) => next.run_mut(driver).signed = self.signs(state, driver),
             Action::Acquire(driver) => self.acquire(&mut next, driver),
             Action::Step(driver) => self.step(&mut next, driver, true),
             Action::StepReplyLost(driver) => self.step(&mut next, driver, false),
@@ -703,6 +789,7 @@ impl Model for DeployLease {
             Action::Die(driver) => next.run_mut(driver).phase = Phase::Dead,
             Action::Rerun(driver) => {
                 *next.run_mut(driver) = Run {
+                    signed: state.run(driver).signed,
                     rerun: true,
                     stalled_once: true,
                     ..Run::start()
@@ -745,6 +832,9 @@ impl Model for DeployLease {
         let mut properties = vec![
             Property::always("no stale step", |_, state: &State| !state.stale_step),
             Property::always("no false success", |_, state: &State| !state.false_success),
+            Property::always("no setting taken back", |_, state: &State| {
+                !state.taken_back
+            }),
             Property::always("no dual first copy", |_, state: &State| {
                 !state.dual_first_copy()
             }),
@@ -752,6 +842,22 @@ impl Model for DeployLease {
                 !state.deadlocked(model)
             }),
         ];
+        if world.work == Work::Settings {
+            properties.push(Property::sometimes(
+                "both settings run everywhere",
+                |_, state: &State| {
+                    [Server::A, Server::B]
+                        .into_iter()
+                        .all(|server| state.nodes.get(server).settings == Settings::BOTH)
+                },
+            ));
+            properties.push(Property::sometimes(
+                "a spec signed before the other's landed is refused",
+                |_, state: &State| {
+                    state.one.phase == Phase::Refused || state.two.phase == Phase::Refused
+                },
+            ));
+        }
         if !world.split {
             properties.push(Property::sometimes(
                 "both drivers finish done everywhere",
@@ -895,6 +1001,19 @@ mod tests {
     }
 
     #[test]
+    fn settings_signed_side_by_side_are_never_taken_back() {
+        holds(World {
+            stalls: true,
+            lost_replies: true,
+            ..World::quiet(Work::Settings)
+        });
+        holds(World {
+            crashes: true,
+            ..World::quiet(Work::Settings)
+        });
+    }
+
+    #[test]
     fn first_copies_under_stalls_and_crashes_hold_every_property() {
         holds(World {
             stalls: true,
@@ -937,6 +1056,15 @@ mod tests {
             },
             Gap::NoHeldThroughout,
             "no false success",
+        );
+    }
+
+    #[test]
+    fn rolling_out_what_was_signed_as_is_takes_back_the_other_setting() {
+        shortest(
+            World::quiet(Work::Settings),
+            Gap::SignedAsIs,
+            "no setting taken back",
         );
     }
 

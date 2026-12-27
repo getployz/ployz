@@ -1,9 +1,9 @@
 import type { Patch } from "@ployz/sdk";
 import { dropShipped } from "@ployz/sdk/config";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { stageDraftEditServerFn, stageGithubServiceServerFn } from "#/modules/drafts/drafts.functions";
-import type { StageAction } from "#/modules/drafts/drafts.server";
+import type { StageAction, Staging } from "#/modules/drafts/drafts.server";
 import { ranOf } from "./deploy-plan";
 import { type FirstBuilds, lessBuilding } from "./environment-model";
 import { useLiveCluster, useLiveNamespace } from "./live-cluster-provider";
@@ -15,6 +15,14 @@ export type GithubPick = Omit<Parameters<typeof stageGithubServiceServerFn>[0]["
 const NO_BUILDS: FirstBuilds = {};
 
 export const stagingKey = (namespace: string) => ["stage", namespace] as const;
+
+/** Show the staging an edit `saved`, and read the Servers again, so the next Deploy is signed over what the last one landed. */
+export function showSaved(client: QueryClient, organizationSlug: string, saved: Staging) {
+  client.setQueryData(stagingQueryOptions(organizationSlug, saved.namespace).queryKey, saved);
+  void client.invalidateQueries({ queryKey: ["live-namespace", saved.namespace] });
+}
+
+const lessRan = (staged: Patch, ran: Patch | null) => ran === null ? staged : dropShipped(staged, ran, ran);
 
 /**
  * What is staged in Cloud's inbox and doesn't run yet, and a way to stage another edit. A staged change every Server
@@ -30,26 +38,26 @@ export function useStaging(namespace: string) {
   const { patch, ran } = useMemo(() => {
     const staged: Patch = staging.data?.patch ?? { namespace };
     const ran = live === undefined ? null : ranOf(staged, live);
-    return { patch: ran === null ? staged : dropShipped(staged, ran, ran), ran };
+    return { patch: lessRan(staged, ran), ran };
   }, [staging.data, live, namespace]);
   useQuery(ranStagingQueryOptions(organizationSlug, namespace, staging.data?.revision ?? 0, ran));
   const sources = staging.data?.sources;
   const builds = useQuery(firstBuildsQueryOptions(organizationSlug, namespace, Object.keys(sources ?? {}).length > 0)).data ?? NO_BUILDS;
   const toDeploy = useMemo(() => lessBuilding(patch, builds), [patch, builds]);
-  const { queryKey } = options;
+  const onSuccess = (saved: Staging) => showSaved(queryClient, organizationSlug, saved);
   const stage = useMutation({
     mutationKey: stagingKey(namespace),
     /** Actions, or how to make them from the staging that stands when the edit is sent. */
     mutationFn: async (actions: ReadonlyArray<StageAction> | { fromLatest: (latest: Patch) => ReadonlyArray<StageAction> }) => {
-      const sent = "fromLatest" in actions ? actions.fromLatest((await queryClient.fetchQuery({ ...options, staleTime: 0 })).patch) : actions;
+      const sent = "fromLatest" in actions ? actions.fromLatest(lessRan((await queryClient.fetchQuery({ ...options, staleTime: 0 })).patch, ran)) : actions;
       const all = ran === null ? sent : [{ ran: { patch: ran } }, ...sent];
       return stageDraftEditServerFn({ data: { organizationSlug, namespace, actions: JSON.stringify(all) } });
     },
-    onSuccess: (saved) => queryClient.setQueryData(queryKey, saved),
+    onSuccess,
   });
   const stageFromGithub = useMutation({
     mutationFn: (pick: GithubPick) => stageGithubServiceServerFn({ data: { organizationSlug, namespace, ...pick } }),
-    onSuccess: (saved) => queryClient.setQueryData(queryKey, saved),
+    onSuccess,
   });
   return { staging, patch, toDeploy, sources, builds, problem: staging.data?.problem ?? null, stage, stageFromGithub };
 }

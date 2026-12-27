@@ -380,6 +380,52 @@ impl Edit {
             (_, later) => later,
         }
     }
+
+    /// `later` once this edit of the same field was deployed: from the value this one set.
+    fn landed_then(self, later: Self) -> Self {
+        self.reversed().then(later)
+    }
+
+    fn reversed(self) -> Self {
+        match self {
+            Self::Image(change) => Self::Image(change.reversed()),
+            Self::Command(change) => Self::Command(change.reversed()),
+            Self::Entrypoint(change) => Self::Entrypoint(change.reversed()),
+            Self::Var { key, from, to } => Self::Var {
+                key,
+                from: to,
+                to: from,
+            },
+            Self::SealedIdentity(change) => Self::SealedIdentity(change.reversed()),
+            Self::Healthcheck(change) => Self::Healthcheck(change.reversed()),
+            Self::Resources(change) => Self::Resources(change.reversed()),
+            Self::Restart(change) => Self::Restart(change.reversed()),
+            Self::StopTimeout(change) => Self::StopTimeout(change.reversed()),
+            Self::StopSignal(change) => Self::StopSignal(change.reversed()),
+            Self::Replicas(change) => Self::Replicas(change.reversed()),
+            Self::Placement(change) => Self::Placement(change.reversed()),
+            Self::Ports(change) => Self::Ports(change.reversed()),
+            Self::PreDeploy(change) => Self::PreDeploy(change.reversed()),
+            Self::Update(change) => Self::Update(change.reversed()),
+            Self::Config { name, from, to } => Self::Config {
+                name,
+                from: to,
+                to: from,
+            },
+            Self::ConfigMounts(change) => Self::ConfigMounts(change.reversed()),
+            Self::Volume { target, from, to } => Self::Volume {
+                target,
+                from: to,
+                to: from,
+            },
+        }
+    }
+
+    /// Whether `spec` already holds what this edit sets.
+    fn runs_on(&self, spec: &RequestedServiceSpec) -> bool {
+        let mut landed = spec.clone();
+        self.land(&mut landed).is_ok() && landed == *spec
+    }
 }
 
 /// A difference between two specs the edits made here don't carry, such as a label, a
@@ -709,6 +755,13 @@ impl<T> Change<T> {
             to: later.to,
         }
     }
+
+    fn reversed(self) -> Self {
+        Self {
+            from: self.to,
+            to: self.from,
+        }
+    }
 }
 
 #[derive(Clone, Debug, thiserror::Error)]
@@ -989,7 +1042,8 @@ impl Patch {
 mod tests;
 
 /// Take out of `patch`, staging as it is now, each change `staged` held of a Service that
-/// `shipped` deployed, unless someone staged that field again since.
+/// `shipped` deployed. A field staged again since keeps its new value, which counts from the
+/// one that was deployed: left on the older base, it would read as a conflict for good.
 pub fn drop_shipped(patch: &mut Patch, staged: &Patch, shipped: &Patch) {
     for (id, change) in staged.services() {
         if !shipped.services().contains_key(id) {
@@ -998,7 +1052,15 @@ pub fn drop_shipped(patch: &mut Patch, staged: &Patch, shipped: &Patch) {
         if let (ServiceChange::Edit { edits: went, .. }, Some(ServiceChange::Edit { edits, .. })) =
             (change, patch.services.get_mut(id))
         {
-            edits.retain(|edit| !went.contains(edit));
+            *edits = (std::mem::take(edits).into_iter())
+                .map(
+                    |edit| match went.iter().find(|went| went.field() == edit.field()) {
+                        Some(went) => went.clone().landed_then(edit),
+                        None => edit,
+                    },
+                )
+                .filter(|edit| !edit.is_noop())
+                .collect();
             if edits.is_empty() {
                 patch.unstage(id);
             }

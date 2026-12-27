@@ -24,6 +24,8 @@ const signedPlan = {
   shipped: Schema.optional(Schema.String),
   /** When a person handed it over, by the database's clock in Unix milliseconds. */
   handedAt: Schema.optional(Schema.Number),
+  /** What was deployed of the same staged fields before this plan was signed, the newest last. What they set isn't someone else's change. */
+  after: Schema.optional(Schema.Array(Schema.String)),
 };
 
 /**

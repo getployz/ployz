@@ -1,8 +1,8 @@
 use serde_json::json;
 
 use super::*;
-use crate::patch::Edit;
 use crate::patch::tests::{OLD, id, image, name, namespace, sealed, spec, text, var};
+use crate::patch::{Change, Edit};
 use crate::{ContainerObservation, ContainerRuntimeObservation, CopyRotation, HealthObservation};
 use crate::{PruneScope, ResolvedServiceSpec, ResolvedUpdateConfig, ServiceId};
 
@@ -866,4 +866,79 @@ fn a_service_moves_onto_a_volume_another_service_uses_only_when_both_share_it() 
     assert_eq!(kinds(&used), [&in_use]);
     assert!(used.targets.is_empty());
     assert_eq!(only(&beside(true)).spec.name, name("web"));
+}
+
+/// Two Deploys of one staging a few seconds apart: the second is staged over the first's value.
+#[test]
+fn a_field_deployed_twice_ends_at_its_last_value() {
+    let grace = |from, to| Edit::StopTimeout(Change { from, to });
+    let web_at = |secs| {
+        let mut web = web();
+        web.container.stop_timeout_secs = secs;
+        web.container.image = OLD.into();
+        running(id('a'), &web)
+    };
+    let first = edited(vec![grace(None, Some(20))]);
+    let second = edited(vec![grace(None, Some(30))]);
+    for (why, runs, handed, lands) in [
+        ("before the first", vec![web_at(None)], true, true),
+        ("after the first", vec![web_at(Some(20))], true, true),
+        (
+            "halfway through it",
+            vec![web_at(Some(20)), web_at(None)],
+            true,
+            true,
+        ),
+        ("someone else's value", vec![web_at(Some(99))], true, false),
+        (
+            "on one copy",
+            vec![web_at(Some(20)), web_at(Some(99))],
+            true,
+            false,
+        ),
+        (
+            "a first nobody told of",
+            vec![web_at(Some(20))],
+            false,
+            false,
+        ),
+    ] {
+        let base = base(&runs).handed(handed.then(|| first.clone()));
+        let overlay = overlay(&second, &base);
+        if lands {
+            assert_eq!(
+                only(&overlay).spec.container.stop_timeout_secs,
+                Some(30),
+                "{why}"
+            );
+        } else {
+            assert_eq!(
+                kinds(&overlay),
+                [&ConflictKind::Moved {
+                    field: Field::StopTimeout
+                }],
+                "{why}"
+            );
+        }
+    }
+    let mut left = second;
+    crate::patch::drop_shipped(&mut left, &first, &first);
+    assert_eq!(left, edited(vec![grace(Some(20), Some(30))]));
+}
+
+#[test]
+fn a_new_service_changed_while_it_starts_ends_as_last_drafted() {
+    let draft = |replicas| {
+        let mut patch = Patch::empty(namespace());
+        patch.put_new(copies(spec("worker", "busybox:1.37"), replicas));
+        patch
+    };
+    let mut started = copies(spec("worker", "busybox:1.37"), 1);
+    started.container.image = format!("busybox:1.37@sha256:{}", "3".repeat(64));
+    let runs = [running(id('c'), &started)];
+    let wanted = copies(started, 3);
+    let told = overlay(&draft(3), &base(&runs).handed([draft(1)]));
+    assert_eq!(only(&told).spec, wanted);
+    let someone_elses = overlay(&draft(3), &base(&runs).handed([draft(2)]));
+    assert_eq!(kinds(&someone_elses), [&ConflictKind::Taken]);
 }

@@ -626,6 +626,7 @@ async fn built(
         &rule.body.namespace,
         (specs, Vec::new(), std::collections::BTreeMap::new()),
         Some(ran),
+        None,
         approvals,
         cancellation,
     )
@@ -718,6 +719,7 @@ pub(super) async fn follow(
                     client,
                     &rule.body.namespace,
                     (specs, Vec::new(), std::collections::BTreeMap::new()),
+                    None,
                     None,
                     approvals,
                     cancellation,
@@ -1052,6 +1054,8 @@ mod tests {
             versions: Vec::new(),
             removals: Vec::new(),
             first_copies: BTreeMap::new(),
+            patch: None,
+            after: Vec::new(),
         };
         let rules = |rules| Drive::Rules { rules };
         for (ask, why) in [
@@ -1116,6 +1120,8 @@ mod tests {
             versions: Vec::new(),
             removals: Vec::new(),
             first_copies: BTreeMap::new(),
+            patch: None,
+            after: Vec::new(),
         };
         let report = drive(&mut client, scaled_down, &CancellationToken::new())
             .await
