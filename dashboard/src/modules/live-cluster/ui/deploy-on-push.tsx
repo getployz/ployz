@@ -159,12 +159,18 @@ function endedFor(rules: ReadonlyArray<BranchRule>, service: string): BranchRule
 }
 
 /** The review a person signs to deploy `service` on each push again, from the branch and folder it had. */
-function TurnOn({ rule: { rule, repositoryId, repository, branch }, service, settled }: { rule: BranchRule; service: string; settled: boolean }) {
+function TurnOn({ rule: { rule, repositoryId, repository, branch, services }, every, service, settled }: {
+  rule: BranchRule;
+  every: ReadonlyArray<BranchRule>;
+  service: string;
+  settled: boolean;
+}) {
   const deploy = use(DeployContext);
+  const forgets = services.filter((name) => name !== service && endedFor(every, name)?.rule === rule);
   return (
     <div>
       <Button variant="outline" size="sm" disabled={!settled || deploy === null || deploy.connecting || deploy.pending} aria-label={`Turn on deploy on push from ${repository} ${branch}`}
-        onClick={() => deploy?.turnOn({ service, rule, repositoryId, branch })}>
+        onClick={() => deploy?.turnOn({ service, rule, repositoryId, branch, forgets })}>
         Turn on
       </Button>
     </div>
@@ -203,7 +209,7 @@ export function ServiceDeployOnPush({ namespace, service, tap }: { namespace: st
           </div>
         );
       })}
-      {ended === null ? null : <TurnOn rule={ended} service={service} settled={settled} />}
+      {ended === null ? null : <TurnOn rule={ended} every={every} service={service} settled={settled} />}
     </section>
   );
 }

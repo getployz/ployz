@@ -23,7 +23,14 @@ const built = (image: string) => image.startsWith("ployz-build/");
 export const pinsTag = (tag: string, pin: string) => pin.startsWith(`${tag}@`) && byDigest(pin) && pin.length === tag.length + 72;
 
 /** A running Service that deploys on push again, under the rule a person ended for its branch. */
-export type TurnsOn = { readonly service: string; readonly rule: string; readonly repositoryId: number; readonly branch: string };
+export type TurnsOn = {
+  readonly service: string;
+  readonly rule: string;
+  readonly repositoryId: number;
+  readonly branch: string;
+  /** The rule's other Services, whose branch no Server holds once this is signed. */
+  readonly forgets: ReadonlyArray<string>;
+};
 
 export type Prepared =
   | { readonly kind: "nothing" }

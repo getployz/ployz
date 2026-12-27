@@ -181,6 +181,7 @@ it("turns a Service's ended branch on again for it alone, beside nothing staged,
   const details = await screen.findByRole("region", { name: "Resource inspector" });
   expect((await within(details).findByText(/^Deploy on push:/u)).textContent).toBe("Deploy on push: acme/shop main → web. Anyone who can push to main can ship to it.");
   expect(within(details).getByText(/^Deploys the newest commit on/u).textContent).toContain("Dockerfile");
+  expect(within(details).getByText(/stays off/u).textContent).toBe("db stays off. To deploy it on push later, remove it and add it from GitHub.");
   await act(async () => { fireEvent.click(within(details).getByRole("button", { name: "Deploy" })); });
 
   await waitFor(() => expect(handOff).toHaveBeenCalledOnce());

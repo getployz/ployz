@@ -5,6 +5,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
 import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
+import { listNames } from "#/lib/plural";
 import { pieces } from "#/modules/drafts/patch-change";
 import { pendingImage } from "#/modules/drafts/staged-source";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
@@ -80,7 +81,7 @@ export function DeployDetails({ namespace, deploy }: { namespace: string; deploy
         {checked === null || checked.affected === null ? null : <Warning>{checked.affected}</Warning>}
         {checked === null || prepared.kind !== "ready" ? null
           : <PushLines push={checked.push} landing={prepared} />}
-        {turnsOn === null ? null : <TurnsOnLine checked={checked} turnsOn={turnsOn} />}
+        {turnsOn === null ? null : <TurnsOnLine review={shown} checked={checked} turnsOn={turnsOn} />}
         {prepared.kind === "ready" && turnsOn === null ? (
           <ul className="flex flex-col gap-2" aria-label="Changes">
             {summarizeDeploy(shown.signs, prepared.lines).map((summary) => (
@@ -105,10 +106,17 @@ export function DeployDetails({ namespace, deploy }: { namespace: string; deploy
 const buildsOf = (checked: Checked | null, service: string) =>
   checked?.push.ok === true ? checked.push.summaries.flatMap(({ services }) => services).find(({ name }) => name === service)?.builds : undefined;
 
-function TurnsOnLine({ checked, turnsOn: { service, branch } }: { checked: Checked | null; turnsOn: TurnsOn }) {
+function TurnsOnLine({ review: { running, silent }, checked, turnsOn: { service, branch, forgets } }: { review: Review; checked: Checked | null; turnsOn: TurnsOn }) {
   const builds = buildsOf(checked, service);
   if (builds === undefined) return null;
-  return <p>Deploys the newest commit on <span className="font-mono text-xs wrap-anywhere">{branch}</span> now. Builds {builds}</p>;
+  const off = forgets.filter((name) => running.has(name) || silent.length > 0);
+  const them = off.length === 1 ? "it" : "them";
+  return (
+    <>
+      <p>Deploys the newest commit on <span className="font-mono text-xs wrap-anywhere">{branch}</span> now. Builds {builds}</p>
+      {off.length === 0 ? null : <p>{listNames(off)} {off.length === 1 ? "stays" : "stay"} off. To deploy {them} on push later, remove {them} and add {them} from GitHub.</p>}
+    </>
+  );
 }
 
 /** One Service's line, which opens onto everything signed for it. */
