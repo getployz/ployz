@@ -19,10 +19,10 @@ Ployz GitHub App, which reads your code and can't push code.
 2. Pick the **Repository**, **Branch** and **Folder**, and give the service a **Name**. In a monorepo,
    the folder is the app's own, like `/apps/web`.
 3. Click **Stage service**, then **Deploy** in the bottom bar.
-4. **Details** opens and names the branch and every service it ships. Click **Deploy** and approve
-   with your passkey.
+4. **Staged changes** opens and names the branch and every service it ships. Click **Deploy** and
+   approve with your passkey.
 
-<!-- screenshot: the Details panel with its Deploy on push line for acme/web main -->
+<!-- screenshot: the Staged changes panel with its Deploy on push line for acme/web main -->
 
 The first build starts right away, and the service runs once it's done. See
 [How builds work](../builds/overview.md).
@@ -34,10 +34,10 @@ The first build starts right away, and the service runs once it's done. See
 ## Deploy on push
 
 A push, or a pull request merged into the branch, ships the branch's newest commit to every service
-you added from it in that environment. A push to another branch deploys nothing.
+you added from it in that environment, except stopped ones. A push to another branch deploys nothing.
 
-A push changes only the code that runs. Variables, secrets, volumes, domains and the start command
-stay as you last deployed them, whatever the repository says. To change one, stage it and
+A push changes only the code that runs. Variables, secrets, volumes, domains and a start command you
+set stay as you last deployed them, whatever the repository says. To change one, stage it and
 **Deploy** as usual. The next push keeps it.
 
 If a build fails, the version before keeps running. After a [rollback](history-and-rollback.md), the
@@ -66,7 +66,7 @@ One installation can be connected to more than one organization. To connect one 
 installed, use the existing installation from **Organization → GitHub** of the other
 organization. Ployz connects only GitHub accounts you own: your own user account, or a GitHub
 organization where you are an owner. Collaborating on one of its repositories is not enough. When
-you own several new ones, Ployz asks which to connect.
+you own several, Ployz asks which to connect.
 
 To stop an organization from using an account, click **Disconnect** on its row, or run
 `ployz github ls` and then `ployz github disconnect <login>`. Other organizations connected to the same installation keep it, and the
@@ -103,7 +103,8 @@ rest.
   and the merge would ship.
 - **Renaming a repository is fine.** Pushes keep deploying. Moving it to another GitHub owner stops
   them.
-- **Losing access stops pushes.** If the person who connected GitHub can no longer read the
-  repository, pushes stop deploying until someone who can connects it again.
+- **Losing access stops pushes.** If the person who connected GitHub can't read the
+  repository, pushes stop deploying. An owner of the GitHub account can take over with
+  **Use existing** in **Organization → GitHub**. The next push ships what was missed.
 
 Next: [give it a domain](../services/domains.md#generate-a-domain).

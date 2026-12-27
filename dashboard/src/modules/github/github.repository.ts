@@ -79,6 +79,7 @@ export const listLinkedOrganizationIds = Effect.fn("Github.listLinkedOrganizatio
   },
 );
 
+/** Link the installation to the Organization, or put who connects it now in place of who connected it. */
 export const linkGithubInstallation = Effect.fn("Github.linkInstallation")(
   function* (data: {
     readonly organizationId: string;
@@ -87,7 +88,10 @@ export const linkGithubInstallation = Effect.fn("Github.linkInstallation")(
     readonly connectedGithubLogin: string;
   }) {
     const database = yield* Database;
-    yield* database.drizzle.insert(schemaLink).values(data).onConflictDoNothing();
+    yield* database.drizzle.insert(schemaLink).values(data).onConflictDoUpdate({
+      target: [schemaLink.organizationId, schemaLink.installationId],
+      set: { connectedByUserId: data.connectedByUserId, connectedGithubLogin: data.connectedGithubLogin, connectedAt: sql`now()` },
+    });
   },
 );
 

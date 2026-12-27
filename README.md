@@ -58,7 +58,7 @@ $ ployz deploy
 | **Heavy stacks & volumes** | Native templates (25-service Sentry, 12-service Supabase). Capped volumes grow live and move across servers | Metered volumes, vendor lock-in | Uncapped host Docker volumes; one runaway disk can take the server down |
 | **Dashboard** | Free hosted Ployz Cloud, or self-host the Apache-2.0 dashboard | Managed | ~2 GB RAM and 30 GB disk living on your server |
 | **Security model** | Client-signed deploys, no standing root SSH, terminal-sealed secrets. Even a hacked dashboard can't push new code | Vendor-controlled | Panel holds SSH access to every managed server |
-| **Included stack** | Git push, PR previews, staging sync, 30d logs & metrics, encrypted S3 backups, login-gated domains | Add-ons or separate tools for logs, metrics, backups | Deploy panel; bring your own mesh, monitoring, and LB |
+| **Included stack** | Git push, staging sync, 30d logs & metrics, encrypted S3 backups, login-gated domains | Add-ons or separate tools for logs, metrics, backups | Deploy panel; bring your own mesh, monitoring, and LB |
 
 One platform replaces your metered PaaS, external load balancer, VPN mesh, database markup, log host, metrics tool, backup scripts, and internal auth proxy. Read the full [Ployz vs. Coolify comparison](https://ployz.dev/vs/coolify).
 
@@ -68,7 +68,7 @@ One platform replaces your metered PaaS, external load balancer, VPN mesh, datab
 
 - **Git push deploys from GitHub.** Add a service from a repository, ship it on every push, and deploy multiple services from a monorepo.
 - **Railpack, Dockerfiles, or any registry.** Build Node, Python, Go, Rust, Ruby, PHP, Java, and Elixir without a Dockerfile, bring your own Dockerfile, or pull from any public or private Docker registry.
-- **Builds off your app servers.** Run builds on a dedicated build box (including one behind NAT) or GitHub Actions with build caching and resource limits, with zero container registry to maintain.
+- **Builds off your app servers.** Run builds on a dedicated build box (including one behind NAT) with build caching and resource limits, with zero container registry to maintain.
 - **Zero-downtime swaps, staged diffs, and rollbacks.** Swap replicas behind HTTP health checks (custom port, up to 1-hour slow-boot timeout), run pre-deploy migrations, stage newer image or commit updates before shipping, review every diff, and undo or roll back from full deploy history.
 
 ### Multi-server WireGuard mesh and networking
@@ -87,10 +87,9 @@ One platform replaces your metered PaaS, external load balancer, VPN mesh, datab
 - **Mirror, move, and restore across servers.** Mirror volumes to a second server, move stateful services across WireGuard with seconds of cutover keeping the same `.internal` address, and restore a mirror into the live volume if a server is lost.
 - **Encrypted S3/R2 backups and read-only configs.** Scheduled hourly, daily, weekly, and monthly volume backups (kept up to 90 days) encrypted on your servers before uploading to your own S3-compatible bucket, plus mounted shared config files.
 
-### Environments and pull-request previews
+### Environments
 
 - **Staging with two-way sync.** Copy production into `staging` with empty volumes and fresh secrets, verify changes there, and sync diffs in either direction as a reviewable draft.
-- **One-click PR previews.** Turn previews on once and every GitHub pull request gets a **Deploy as a preview** link, cloned from staging at its own HTTPS URL with isolated empty databases. Team pushes auto-redeploy, fork commits wait for your passkey, and merge or close cleans everything up.
 
 ### Coding agents, MCP, and `ployz.ts`
 
@@ -185,7 +184,7 @@ Moving a critical app? Run through the [production checklist](docs/user/producti
 
 ## Pricing
 
-Ployz is free on any number of your own servers, with unlimited projects, team members, custom domains, PR previews, 30-day logs and metrics, crash alerts, and S3 backups. You pay your hosting provider directly for the servers.
+Ployz is free on any number of your own servers, with unlimited projects, team members, custom domains, 30-day logs and metrics, crash alerts, and S3 backups. You pay your hosting provider directly for the servers.
 
 Turn on **Production** on [Ployz Cloud](https://ployz.dev) when you want external uptime checks (with downtime and recovery emails) and cookie-free web analytics. It costs $10/month with two servers included, then $5 per extra server.
 

@@ -82,7 +82,7 @@ Push is what makes [each push deploy](../../docs/user/deploy/github.md#deploy-on
 Ployz Cloud check that the person connecting a GitHub organization owns it.
 
 > [!WARNING]
-> Give the app no other permission. It must not be able to write code: your Ployz Cloud holds its
+> Give the app no permission to write. It must not be able to change code: your Ployz Cloud holds its
 > key, and anyone who can push to a branch that deploys on push can read that service's secrets.
 
 Then generate a private key and a client secret on the app's page, and note its **App ID**, its

@@ -12,7 +12,7 @@ import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import { problemOf } from "#/modules/passkeys/passkey-statement";
 import { formatRelativeTime } from "#/utils/relative-time";
 import { type BranchRule, signEnd } from "../deploy-on-push";
-import { pushedServicesQueryOptions } from "../deploy-on-push.queries";
+import { pushedServicesQueryOptions, usePushedServices } from "../deploy-on-push.queries";
 import type { LastPush } from "../deploy-on-push.server";
 import { turnOffDeployOnPushServerFn } from "../live-cluster.functions";
 import { useFleet, useLiveCluster } from "../live-cluster-provider";
@@ -150,7 +150,7 @@ function TurnOff({ rule, settled, service, tap = TAP }: { rule: BranchRule; sett
 function useBranchRules(namespace: string) {
   const { organizationSlug } = useLiveCluster();
   const rules = useQuery(branchRulesQuery(useFleet(), namespace));
-  const pushed = useQuery(pushedServicesQueryOptions(organizationSlug, namespace)).data ?? [];
+  const pushed = usePushedServices(organizationSlug, namespace);
   const lastOf = (rule: BranchRule, service: string) => pushed.find((one) =>
     one.service === service && one.repositoryId === rule.repositoryId && one.branch === rule.branch)?.last ?? null;
   const settled = rules.data?.fleet.settled === true;
@@ -205,7 +205,7 @@ export function EnvironmentDeployOnPush({ namespace }: { namespace: string }) {
 
 /** What Cloud can say of a Service's branch before this visit connects. Nothing here says a branch is off. */
 export function PushedHint({ organizationSlug, namespace, service }: { organizationSlug: string; namespace: string; service: string }) {
-  const pushed = useQuery(pushedServicesQueryOptions(organizationSlug, namespace)).data ?? [];
+  const pushed = usePushedServices(organizationSlug, namespace);
   return pushed.filter((one) => one.service === service).map((one) => (
     <span key={`${one.repositoryId} ${one.branch}`} className="flex basis-full flex-col gap-1">
       <span>Each push to <Source {...one} /> deploys it.</span>

@@ -391,5 +391,5 @@ it("says why a push left a Service of its branch as it was", () => {
   const ends = endsOf([asTestDouble<PushRule>()({ rule: "r1", namespace: "shop", services: ["web", "api"] })], { rules: [], deploys: [{
     namespace: "shop", rule: "r1", ended: { status: "unchanged", left_behind: [] }, left_out: { api: "stopped" },
   }] });
-  expect(ends).toMatchObject([{ service: "web", state: "unchanged" }, { service: "api", state: "failed", reason: expect.stringContaining("stopped") }]);
+  expect(ends).toMatchObject([{ service: "web", state: "unchanged" }, { service: "api", state: "unknown", reason: expect.stringContaining("stopped") }]);
 });

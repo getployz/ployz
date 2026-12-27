@@ -164,14 +164,14 @@ export const closeLostDrive = Effect.fn("BranchShip.close")(function* (organizat
 type Deploy = DriveReport["deploys"][number];
 
 const LEFT_OUT = {
-  stopped: "It's stopped, and a push doesn't start it. Start it, then push again.",
-  discarded: "It was discarded before it ever ran.",
-} as const satisfies Record<LeftOut, string>;
+  stopped: { state: "unknown", reason: "It's stopped, and a push doesn't start it. Start it, then push again." },
+  discarded: { state: "failed", reason: "It was discarded before it ever ran." },
+} as const satisfies Record<LeftOut, Pick<ServiceEnd, "state" | "reason">>;
 
 const endOf = (deploy: Deploy | undefined, service: string): Pick<ServiceEnd, "state" | "reason"> => {
   if (deploy === undefined) return { state: "unknown", reason: "The servers didn't say how this deploy ended." };
   const left = deploy.left_out?.[service];
-  if (left !== undefined) return { state: "failed", reason: LEFT_OUT[left] };
+  if (left !== undefined) return LEFT_OUT[left];
   const { ended } = deploy;
   if (ended.status === "unchanged") return { state: "unchanged", reason: null };
   if (ended.status === "refused") return { state: "failed", reason: within(ended.message) };

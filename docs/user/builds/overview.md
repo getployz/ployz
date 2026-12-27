@@ -18,8 +18,8 @@ that builds needs to [reach them](../servers/add-a-server.md).
 
 ## When a build fails
 
-The version before keeps running. Click the service on the canvas: **Deploy on push** says why the
-build failed. Push a fix, and it builds again.
+The version before keeps running. Click the service on the canvas: its panel says why the build
+failed. Push a fix, and it builds again.
 
 ## Build somewhere else
 

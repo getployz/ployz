@@ -8,7 +8,7 @@ import { MAX_OFFERED_INSTALLATIONS } from "./github-connect";
 import { acceptGithubOfferInput } from "./github-connect.functions";
 import { acceptGithubOffer, completeGithubConnect, listGithubOffer, listOrganizationGithub, startGithubConnect } from "./github-connect.server";
 import {
-  deleteCachedGithubRepositoriesById, findGithubRepositoryByNameForOrganization, listGithubInstallationsForOrganization,
+  deleteCachedGithubRepositoriesById, findGithubRepositoryByNameForOrganization, findLinkedGithubLogin, listGithubInstallationsForOrganization,
   pruneCachedGithubRepositories, upsertCachedGithubRepositories, upsertGithubInstallation,
 } from "./github.repository";
 import { processGithubInstallationEvent, processGithubInstallationRepositoriesEvent } from "./github-installation.server";
@@ -59,6 +59,8 @@ const users = fakeGithubUsers({
     installations: [{ id: 16, login: "dana", type: "User" }, { id: 17, login: "saml", type: "Organization" }],
     unknownOf: ["saml"],
   },
+  "grace-code": { login: "grace", installations: [{ id: 7, login: "acme", type: "Organization" }], adminOf: ["acme"] },
+  "erin-code": { login: "erin", installations: [{ id: 7, login: "acme", type: "Organization" }], unknownOf: ["acme"] },
 });
 // Installation 9 holds more repositories than one page lists.
 const REPOSITORY_COUNTS = new Map([[8, 3], [9, 150]]);
@@ -181,6 +183,41 @@ it.live("links only installations the person who started the connect owns on Git
     expect(landing(yield* complete(ada, { state: shopInstall, code: "dana-code", installation_id: "16" }))).toEqual({ section: "github", connect: "linked" });
     expect(landing(yield* complete(ada, { state: shopExisting, code: "dana-code" }))).toEqual({ section: "github", connect: "failed" });
     expect(yield* linked(SHOP)).toEqual([7, 8, 16]);
+  }), 60_000);
+
+it.live("puts the GitHub owner who connects an account again in place of the one who connected it, and nobody GitHub doesn't confirm", () =>
+  Effect.gen(function* () {
+    const services = yield* storeTestCloud({ github, authority });
+    const run = <A, E, R>(program: Effect.Effect<A, E, R>) => program.pipe(Effect.provide(services));
+    // Ada's GitHub account, "ada", connected acme here.
+    const ada = { userId: yield* run(seedStoreOrganization(SHOP)) };
+    const { drizzle } = yield* run(Effect.gen(function* () { return yield* Database; }));
+    const [bobRow] = yield* drizzle.insert(user).values({ email: "bob@example.test", name: "Bob" }).returning();
+    const bob = { userId: bobRow?.id ?? "" };
+    yield* drizzle.insert(member).values({ userId: bob.userId, organizationId: SHOP, role: "admin" });
+    const acme = () => run(Effect.all({
+      reader: findLinkedGithubLogin(SHOP, 7),
+      shown: listOrganizationGithub(ada, "shop").pipe(Effect.map(({ accounts }) => accounts.find(({ login }) => login === "acme")?.connectedBy)),
+    }));
+    const connect = Effect.fn(function* (code: string, installationId?: string) {
+      const state = stateOf(yield* run(startGithubConnect(bob, "shop", installationId === undefined)));
+      const params = new URLSearchParams({ state, code, ...(installationId !== undefined && { installation_id: installationId }) });
+      return landing(yield* run(completeGithubConnect(bob, params)));
+    });
+    const before = yield* acme();
+    expect(before.reader).toBe("ada");
+
+    expect(yield* connect("mallory-code", "7")).toMatchObject({ connect: "not-admin" });
+    expect(yield* connect("mallory-code")).toMatchObject({ connect: "not-admin" });
+    expect(yield* connect("erin-code", "7")).toMatchObject({ connect: "failed" });
+    expect(yield* connect("erin-code")).toMatchObject({ connect: "failed" });
+    expect(yield* acme()).toEqual(before);
+
+    expect(yield* connect("grace-code")).toMatchObject({ connect: "linked" });
+    expect(yield* acme()).toEqual({ reader: "grace", shown: "Bob" });
+    expect(yield* connect("grace-code")).toMatchObject({ connect: "none" });
+    expect(yield* connect("ada-code", "7")).toMatchObject({ connect: "linked" });
+    expect(yield* acme()).toEqual({ reader: "ada", shown: "Bob" });
   }), 60_000);
 
 it.live("returns from a connect without listing GitHub, queues a sync for every linked account, and counts once those land", () =>
