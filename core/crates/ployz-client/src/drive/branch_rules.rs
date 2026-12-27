@@ -24,11 +24,6 @@ pub struct BranchRule {
 
 impl BranchRule {
     #[must_use]
-    pub fn id(&self) -> RuleId {
-        self.body.rule
-    }
-
-    #[must_use]
     pub fn namespace(&self) -> &Namespace {
         &self.body.namespace
     }
