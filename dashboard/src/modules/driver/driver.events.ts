@@ -87,3 +87,6 @@ export const planKey = (rules: string) => `${rules}:plan`;
 /** Pushes to one branch run one at a time, in the order they came, so an older commit never lands last. */
 export const branchLane = (organizationId: string, repositoryId: number, branch: string) =>
   `${organizationId}:push:${repositoryId}:${branch}`;
+
+/** The plans signed for one Environment run one at a time, in the order they were signed, so the last one a person sent lands last. */
+export const signedLane = (organizationId: string, namespace: string) => `${organizationId}:signed:${namespace}`;

@@ -328,14 +328,14 @@ it("keeps a value set back while the Deploy that changed it runs, until that Dep
     const nothing: Patch = { namespace: "shop" };
     const stage = (from: number, to: number) => harness.runEffect(editStaging(shop, "shop", [{ stage: { service_id: web, name: "web", edit: grace(from, to) } }], { kind: "person", userId: ada }));
     const staging = () => harness.runEffect(readStaging(shop, "shop"));
-    let taps = 0;
+    const lanes: string[] = [];
     const deploy = async () => {
-      taps += 1;
       await harness.runEffect(handOffSignedPlan({ userId: ada }, {
-        organizationId: shop, key: String(taps).repeat(16), namespace: "shop", specs: [{ name: "web" }], versions: [], shipped: JSON.stringify((await staging()).patch),
+        organizationId: shop, key: randomUUID(), namespace: "shop", specs: [{ name: "web" }], versions: [], shipped: JSON.stringify((await staging()).patch),
       }).pipe(Effect.provideService(InngestClient, inngest)));
       const event = send.mock.lastCall?.[0] as ReturnType<typeof driveRequested.create> | undefined;
       if (event?.data.ask.kind !== "signed") throw new Error("no signed drive");
+      lanes.push(event.data.lane);
       return event.data.ask;
     };
     type Run = DriveReport["deploys"][number];
@@ -381,6 +381,8 @@ it("keeps a value set back while the Deploy that changed it runs, until that Dep
     expect((await staging()).patch).toEqual(patch(grace(30, 41)));
     await end(b, landed);
     expect((await staging()).patch).toEqual(patch(grace(62, 41)));
+    // One lane, or the first could land last.
+    expect(new Set(lanes).size).toBe(1);
 
     // A refused one is over too, so what it would have set no longer holds the change in staging.
     await end(await deploy(), landed);

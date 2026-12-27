@@ -19,7 +19,7 @@ import { Unavailable, Validation } from "#/server/public-error";
 import { dropShippedStaging, endHandOff, handOffStaging, listDrafts, noteUnshipped, parsePatch } from "#/modules/drafts/drafts.server";
 import { stagedServices } from "#/modules/drafts/staged-source";
 import { askForHead, type BranchDrive, driveEnded, driveSkipped, driveStarted, dropAsk, endsOf, expectHead, NEVER_STARTED, servicesOf, shipClock, shipsReplaced } from "./branch-ship.server";
-import { type BranchToShip, branchLane, branchToShip, type DriveAsk, driveRequested, headKey, planKey } from "./driver.events";
+import { type BranchToShip, branchLane, branchToShip, type DriveAsk, driveRequested, headKey, planKey, signedLane } from "./driver.events";
 import type { ServiceEnd, ServiceRef } from "./tables";
 
 type Unbuilt = "actions" | "no_rule" | "unlinked" | "no_branch";
@@ -423,7 +423,7 @@ export const handOffSignedPlan = Effect.fn("Driver.handOff")(function* (caller: 
       yield* expectHead({ organizationId, key: headKey(deploys ? planKey(key) : key, branch), ...branch }, services.map((service) => ({ namespace, service })));
     }
     yield* sendInngestEvent(driveRequested.create({
-      organizationId, key, lane: `${organizationId}:${key}`,
+      organizationId, key, lane: signedLane(organizationId, namespace),
       ask: rules.length === 0 ? { kind: "signed", ...plan } : { kind: "signed_rules", rules, plan: deploys ? plan : undefined, builds },
     }));
   }));
