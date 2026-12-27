@@ -562,7 +562,8 @@ async fn a_server_the_plan_could_not_read_is_reported_beside_a_success() {
     assert_eq!(deployed.unread.omitted, [machine('2')]);
 }
 
-/// Only a Server that runs a copy of what changed can be on an old one.
+/// Only a Server that runs a copy of what changed can be on an old one, and a Service that
+/// starts again elsewhere keeps the ID it has there.
 #[test]
 fn an_unread_server_counts_unless_its_record_shows_no_changed_service() {
     use ployz_core::{Row, RowOp, RuntimeChange, RuntimeRows};
@@ -584,6 +585,7 @@ fn an_unread_server_counts_unless_its_record_shows_no_changed_service() {
         }
         rows.view().clone()
     };
+    let id = copy.resolved_spec.service_id;
     let row = Row::Container(copy);
     let stopped = RowOp::Incomplete {
         kind: row.kind(),
@@ -621,7 +623,19 @@ fn an_unread_server_counts_unless_its_record_shows_no_changed_service() {
         assert!(!clear(ops.clone(), "app", Some("api")));
         assert!(!clear(ops.clone(), "app", None));
         assert!(clear(ops.clone(), "app", Some("web")));
-        assert!(clear(ops, "shop", Some("api")));
+        assert!(clear(ops.clone(), "shop", Some("api")));
+        let ran_under = |namespace: &str| {
+            let names = ["api", "web"].map(|name| ServiceName::parse(name).unwrap());
+            super::ran_under(
+                &read(ops.clone()),
+                &BTreeSet::from([machine('2')]),
+                &Namespace::parse(namespace).unwrap(),
+                &BTreeSet::from(names),
+            )
+        };
+        let api = ServiceName::parse("api").unwrap();
+        assert_eq!(ran_under("app"), BTreeMap::from([(api, id)]));
+        assert_eq!(ran_under("shop"), BTreeMap::new());
     }
     // An entry that restarted since has none of its copies, and one that never decoded could
     // be any Service's.

@@ -240,6 +240,55 @@ impl Unread {
         }
         self
     }
+
+    /// The ID each of `names` ran under on these Servers when they last shared a record, so
+    /// one that starts again elsewhere stays the same Service once its Server is back.
+    pub(crate) async fn returning(
+        &self,
+        client: &Client,
+        namespace: &Namespace,
+        names: &BTreeSet<ServiceName>,
+    ) -> BTreeMap<ServiceName, ServiceId> {
+        if self.is_empty() {
+            return BTreeMap::new();
+        }
+        let Rows::Read(view) = read_rows(client).await else {
+            return BTreeMap::new();
+        };
+        let unread: BTreeSet<MachineId> = (self.failures.iter())
+            .map(|failure| failure.machine_id)
+            .chain(self.omitted.iter().copied())
+            .collect();
+        ran_under(&view, &unread, namespace, names)
+    }
+}
+
+/// The ID of the newest copy `view` last saw on `machines`, a running one first, for each of
+/// `names`.
+fn ran_under(
+    view: &ployz_core::RuntimeView,
+    machines: &BTreeSet<MachineId>,
+    namespace: &Namespace,
+    names: &BTreeSet<ServiceName>,
+) -> BTreeMap<ServiceName, ServiceId> {
+    let mut copies: Vec<_> = (view.containers())
+        .filter(|copy| copy.namespace == *namespace && machines.contains(&copy.machine_id))
+        .filter(|copy| names.contains(&copy.resolved_spec.name))
+        .collect();
+    copies.sort_by_key(|copy| {
+        (
+            crate::deploy::is_active_runtime(&copy.runtime),
+            copy.created_at_unix_nanos,
+        )
+    });
+    (copies.into_iter())
+        .map(|copy| {
+            (
+                copy.resolved_spec.name.clone(),
+                copy.resolved_spec.service_id,
+            )
+        })
+        .collect()
 }
 
 /// The Servers `view` shows running no copy of a Service `touches` accepts. A Server it
