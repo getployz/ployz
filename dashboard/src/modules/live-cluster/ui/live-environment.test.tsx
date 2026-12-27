@@ -109,7 +109,8 @@ async function openPage(settled: boolean, path = "?details=true", held: { rules:
     client.setQueryData(liveNamespaceQuery(fleet, NAMESPACE).queryKey, { ...read, installed: newer });
   });
   const rereadRules = () => act(() => client.invalidateQueries({ queryKey: heldRulesQuery(fleet).queryKey }));
-  return { settle, firstBuild, pushLands, rereadRules, restage: (...names: string[]) => act(() => stage(staged(...names))) };
+  const unstage = () => act(() => stage({ ...staged(), patch: { namespace: NAMESPACE } }));
+  return { settle, firstBuild, unstage, pushLands, rereadRules, restage: (...names: string[]) => act(() => stage(staged(...names))) };
 }
 
 it("leaves only the Deploy in Details within reach while Details is open, so an edit it doesn't show is never signed", async () => {
@@ -173,8 +174,9 @@ it("turns a Service's ended branch on again for it alone, beside nothing staged,
   if (on === undefined) throw new Error("no rule");
   const { rule } = JSON.parse(on.rule.body);
   const end = autoDeployRuleEndBody({ namespace: NAMESPACE, rules: [on.rule], sources: [], target: [] }, { rule, issued_at: Date.now(), signer: "passkey" });
-  await openPage(true, `/services/${serviceId("web")}`, { rules: [{ ...on, rule: { body: end.body, signatures: [] } }] });
+  const { unstage } = await openPage(true, `/services/${serviceId("web")}`, { rules: [{ ...on, rule: { body: end.body, signatures: [] } }] });
 
+  await unstage();
   fireEvent.click(await screen.findByRole("button", { name: "Turn on deploy on push from acme/shop main" }));
   const details = await screen.findByRole("region", { name: "Resource inspector" });
   expect((await within(details).findByText(/^Deploy on push:/u)).textContent).toBe("Deploy on push: acme/shop main → web. Anyone who can push to main can ship to it.");
