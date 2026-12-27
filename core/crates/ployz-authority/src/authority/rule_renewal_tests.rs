@@ -68,7 +68,7 @@ fn asked(held: Vec<RuleInstall>) -> RulesAsked {
         running: Vec::new(),
         removed: BTreeSet::new(),
         added: Vec::new(),
-        turned_on: Vec::new(),
+        turned_on: None,
         present: None,
         repositories: Vec::new(),
         seed: RuleId::from_bytes([3; 16]),
@@ -287,15 +287,21 @@ fn a_deploy_never_turns_an_ended_rule_back_on() {
     assert_eq!((covers(&next), next.rule.ended), (vec!["docs"], false));
 }
 
-fn turned_on(service: &str, rule: &RuleToSign) -> TurnedOn {
-    TurnedOn {
-        service: name(service),
-        rule: rule.rule.rule,
-    }
+/// What turning `off` on again refuses, beside `held` and with `running` in sight.
+fn refused(
+    held: Vec<RuleInstall>,
+    running: &[RequestedServiceSpec],
+    present: Option<BTreeSet<ServiceName>>,
+) -> RuleDraftError {
+    let mut asked = asked(held);
+    asked.running = running.iter().map(runs).collect();
+    asked.present = present;
+    asked.turned_on = Some(shop().rule.rule);
+    (asked.draft((CLUSTER, &namespace()), &[], (at(5_000), PASSKEY))).unwrap_err()
 }
 
 #[test]
-fn turning_a_service_on_again_covers_it_alone_with_the_settings_it_runs() {
+fn turning_a_branch_on_again_covers_all_it_stopped_with_the_settings_they_run() {
     let first = shop();
     let off = ended(&first);
     let mut asked = asked(vec![held(&first), off.clone()]);
@@ -304,39 +310,104 @@ fn turning_a_service_on_again_covers_it_alone_with_the_settings_it_runs() {
         runs(&spec("web", "older copy")),
         runs(&spec("api", "new")),
     ];
-    asked.turned_on = vec![turned_on("web", &first)];
+    asked.turned_on = Some(first.rule.rule);
     let [next] = sign(&asked, &[]).try_into().unwrap();
     assert_eq!(next.rule.rule, first.rule.rule);
     assert!(next.rule.generation > off.rule.open().unwrap().generation);
-    assert_eq!((covers(&next), next.rule.ended), (vec!["web"], false));
+    assert_eq!(
+        (covers(&next), next.rule.ended),
+        (vec!["api", "web"], false)
+    );
     assert_eq!(greets(&next, "web"), "changed while off");
     let context = |sign: &RuleToSign| {
         let web = sign.rule.service(&name("web")).unwrap();
         web.policy.clone().unwrap().context
     };
     assert_eq!(context(&next), context(&first));
-    // Api deployed nothing on push before, so nothing ends for it.
-    assert_eq!(next.summary.withdrawn, Vec::<ServiceName>::new());
 }
 
 #[test]
-fn a_service_no_ended_rule_names_or_a_live_one_covers_cannot_be_turned_on() {
+fn turning_a_branch_on_again_leaves_what_was_removed_replaced_or_moved_to_another_branch() {
     let first = shop();
+    let mut asked = asked(vec![ended(&first)]);
+    asked.turned_on = Some(first.rule.rule);
+    asked.present = Some(BTreeSet::from([name("web")]));
+    asked.running = vec![runs(&spec("web", "new"))];
+    let [removed] = sign(&asked, &[]).try_into().unwrap();
+    assert_eq!(covers(&removed), ["web"]);
+    // Nothing deployed api on push, so the review names no end for it.
+    assert_eq!(removed.summary.withdrawn, Vec::<ServiceName>::new());
+
+    asked.present = None;
+    let mut anew = spec("api", "new");
+    anew.container.image = format!("nginx@sha256:{}", "1".repeat(64));
+    asked.running.push(runs(&anew));
+    let [replaced] = sign(&asked, &[]).try_into().unwrap();
+    assert_eq!(covers(&replaced), ["web"]);
+
+    asked.running[1] = runs(&spec("api", "new"));
+    let mut moved = self::asked(Vec::new());
+    moved.seed = RuleId::from_bytes([4; 16]);
+    moved.added = vec![added("api", "next")];
     let namespace = namespace();
-    let refused = |held, service| {
-        let mut asked = asked(held);
-        asked.running = vec![runs(&spec(service, "new"))];
-        asked.turned_on = vec![turned_on(service, &first)];
-        (asked.draft((CLUSTER, &namespace), &[], (at(5_000), PASSKEY))).unwrap_err()
-    };
+    let [mut next] = (moved.draft((CLUSTER, &namespace), &[], (at(6_000), PASSKEY)))
+        .unwrap()
+        .try_into()
+        .unwrap();
+    for off in [false, true] {
+        next.rule.ended = off;
+        asked.held = vec![ended(&first), held(&next)];
+        let [main] = sign(&asked, &[]).try_into().unwrap();
+        assert_eq!(covers(&main), ["web"]);
+    }
+}
+
+#[test]
+fn a_service_that_runs_anothers_build_is_turned_on_beside_it_or_not_at_all() {
+    let mut first = shop();
+    let api = (first.rule.services.iter_mut())
+        .find(|service| service.name == name("api"))
+        .unwrap();
+    (api.policy, api.image_from) = (None, Some(name("web")));
+    let mut asked = asked(vec![ended(&first)]);
+    asked.turned_on = Some(first.rule.rule);
+    let (web, api) = (runs(&spec("web", "new")), runs(&spec("api", "new")));
+    asked.running = vec![web, api];
+    let [both] = sign(&asked, &[]).try_into().unwrap();
+    assert_eq!(covers(&both), ["api", "web"]);
+
+    let gone = refused(
+        vec![ended(&first)],
+        &[spec("api", "new")],
+        Some(BTreeSet::from([name("api")])),
+    );
+    assert!(matches!(gone, RuleDraftError::NothingToTurnOn));
+}
+
+#[test]
+fn a_branch_that_is_on_forgotten_or_partly_out_of_sight_is_not_turned_on() {
+    let first = shop();
+    let both = [spec("web", "new"), spec("api", "new")];
     assert!(matches!(
-        refused(vec![held(&first)], "web"),
-        RuleDraftError::AlreadyOn(service) if service == name("web")
+        refused(vec![ended(&first), held(&RuleToSign {
+            rule: AutoDeployRule {
+                generation: first.rule.generation + 2,
+                ..first.rule.clone()
+            },
+            ..first.clone()
+        })], &both, None),
+        RuleDraftError::AlreadyOn { branch, .. } if branch == "main"
     ));
-    for held in [vec![ended(&first)], Vec::new()] {
+    assert!(matches!(
+        refused(Vec::new(), &both, None),
+        RuleDraftError::NothingToTurnOn
+    ));
+    // Turning on web alone would make the Servers forget where api builds from.
+    let everywhere = BTreeSet::from([name("web"), name("api")]);
+    for present in [None, Some(everywhere)] {
         assert!(matches!(
-            refused(held, "docs"),
-            RuleDraftError::NoBranch(service) if service == name("docs")
+            refused(vec![ended(&first)], &both[..1], present),
+            RuleDraftError::Unseen(service) if service == name("api")
         ));
     }
 }

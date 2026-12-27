@@ -20,7 +20,7 @@ use super::{
 use crate::config::ServiceBuildConfig;
 use crate::{
     MachineId, Namespace, RequestedServiceSpec, ResolvedServiceSpec, SealedRecord,
-    SealingPublicKey, ServiceName, pending_image,
+    SealingPublicKey, ServiceName, is_built_image, pending_image,
 };
 
 /// A signed rule with the spec each Service of it deploys as, which a Server holds together.
@@ -66,14 +66,6 @@ pub struct AddedFromGithub {
     pub source: ServiceSource,
 }
 
-/// A running Service that deploys on push again, by the rule a person ended for its branch.
-#[derive(Clone, Debug, PartialEq, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-pub struct TurnedOn {
-    pub service: ServiceName,
-    pub rule: RuleId,
-}
-
 /// What the rules a Deploy signs are drafted from.
 #[derive(Clone, Debug, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -93,12 +85,13 @@ pub struct RulesAsked {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<AddedFromGithub>>")]
     pub added: Vec<AddedFromGithub>,
+    /// The ended rule to turn on again, which is signed beside no other change.
     #[serde(default)]
-    #[ts(optional, as = "Option<Vec<TurnedOn>>")]
-    pub turned_on: Vec<TurnedOn>,
+    #[ts(optional)]
+    pub turned_on: Option<RuleId>,
     /// Every Service that a Server runs or last ran, or that is still staged. The rest of a
     /// rule's Services were discarded before a build shipped them. `None` when that can't be
-    /// told.
+    /// told. Beside `turned_on` it leaves out what is only staged.
     #[serde(default)]
     #[ts(optional, as = "Option<BTreeSet<ServiceName>>")]
     pub present: Option<BTreeSet<ServiceName>>,
@@ -128,8 +121,8 @@ impl RulesAsked {
     /// - the rule each of `added` ships under: the live one of its branch, now covering it
     ///   too, else a rule of its own. Adding to a branch whose rule a person ended covers the
     ///   added Services alone.
-    /// - the next generation of each ended rule that `turned_on` names, covering the Services
-    ///   named alone, each with the settings it runs with now.
+    /// - the next generation of the ended rule `turned_on`, covering every Service it deployed
+    ///   that still runs, each with the settings it runs with now.
     ///
     /// A new image alone signs no rule, since a push replaces it anyway. Any other ended rule
     /// stays ended. A Service the Deploy leaves alone keeps the settings it runs with. A rule
@@ -166,12 +159,13 @@ impl RulesAsked {
         };
         let mut rules = Vec::new();
         let newest = self.newest(cluster, namespace);
-        self.can_turn_on(&newest)?;
+        let mut turned_on = self.turned_on(&newest)?;
         for (held, kept) in newest {
             let adding = (kept.source.github())
                 .and_then(|github| added.remove(&(github.repository_id, github.branch.clone())));
             let renewed = match kept.ended {
-                true => self.turned_on(&kept, landing)?,
+                true if self.turned_on == Some(kept.rule) => std::mem::take(&mut turned_on),
+                true => Renewed::default(),
                 false => self.renewed((&kept, &held.templates), landing)?,
             };
             if adding.is_none() && !renewed.changed {
@@ -264,48 +258,64 @@ impl RulesAsked {
         newest
     }
 
-    /// Refuse a Service in `turned_on` that a live rule of `newest` covers, or whose ended rule
-    /// says nothing of how it builds.
-    fn can_turn_on(&self, newest: &[(&RuleInstall, AutoDeployRule)]) -> Result<(), RuleDraftError> {
-        for TurnedOn { service, rule } in &self.turned_on {
-            let mut covering = (newest.iter())
-                .filter_map(|(_, kept)| Some((kept, kept.service(service)?)))
-                .peekable();
-            if covering.peek().is_some_and(|(kept, _)| !kept.ended) {
-                return Err(RuleDraftError::AlreadyOn(service.clone()));
-            }
-            if !covering.any(|(kept, held)| kept.rule == *rule && held.image_from.is_none()) {
-                return Err(RuleDraftError::NoBranch(service.clone()));
-            }
-        }
-        Ok(())
-    }
-
-    /// What the ended rule `kept` approves of its Services in `turned_on`. Its own specs may
-    /// be older than what runs: nothing signed them again while it was off.
+    /// What the ended rule `turned_on` names approves once it is back on: every Service it
+    /// deployed that still runs a build, but one that another branch has deployed since. One
+    /// that runs another's build comes back only beside it. Its own specs may be older than
+    /// what runs, since nothing signed them again while it was off.
     fn turned_on(
         &self,
-        kept: &AutoDeployRule,
-        landing: &[RequestedServiceSpec],
+        newest: &[(&RuleInstall, AutoDeployRule)],
     ) -> Result<Renewed, RuleDraftError> {
         let mut renewed = Renewed::default();
-        for service in &kept.services {
+        let Some(turned_on) = self.turned_on else {
+            return Ok(renewed);
+        };
+        let (ended, github) = (newest.iter())
+            .find(|(_, kept)| kept.rule == turned_on)
+            .and_then(|(_, kept)| Some((kept, kept.source.github()?)))
+            .ok_or(RuleDraftError::NothingToTurnOn)?;
+        if !ended.ended {
+            return Err(RuleDraftError::AlreadyOn {
+                repository: github.repository.clone(),
+                branch: github.branch.clone(),
+            });
+        }
+        let moved = |name: &ServiceName| {
+            (newest.iter()).any(|(_, other)| {
+                other.rule != ended.rule
+                    && other.service(name).is_some()
+                    && (!other.ended || other.issued_at > ended.issued_at)
+            })
+        };
+        let mut back = BTreeMap::new();
+        for service in &ended.services {
             let name = &service.name;
-            if !(self.turned_on.iter()).any(|on| on.rule == kept.rule && on.service == *name) {
+            if moved(name) {
                 continue;
             }
-            let lands = landing.iter().find(|spec| spec.name == *name).cloned();
-            let runs = self.running.iter().find(|spec| spec.name == *name);
-            let spec = (lands.or_else(|| runs.map(ResolvedServiceSpec::to_requested)))
-                .ok_or_else(|| RuleDraftError::NotSaved(name.clone()))?;
-            let spec = templated(spec);
+            match self.running.iter().find(|spec| spec.name == *name) {
+                Some(runs) if is_built_image(&runs.container.image) => {
+                    back.insert(name, (service, templated(runs.to_requested())));
+                }
+                Some(_) => {}
+                None if (self.present.as_ref()).is_some_and(|all| !all.contains(name)) => {}
+                None => return Err(RuleDraftError::Unseen(name.clone())),
+            }
+        }
+        for (service, spec) in back.values() {
+            if (service.image_from.as_ref()).is_some_and(|from| !back.contains_key(from)) {
+                continue;
+            }
             renewed
                 .services
-                .push(approved(service, &spec, &kept.namespace)?);
-            renewed.specs.push(spec);
+                .push(approved(service, spec, &ended.namespace)?);
+            renewed.specs.push(spec.clone());
             renewed.changed = true;
         }
-        Ok(renewed)
+        match renewed.changed {
+            true => Ok(renewed),
+            false => Err(RuleDraftError::NothingToTurnOn),
+        }
     }
 
     /// What the next generation of the live rule `kept` approves for the Services it already

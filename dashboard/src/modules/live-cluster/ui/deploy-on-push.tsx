@@ -13,11 +13,12 @@ import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import { problemOf } from "#/modules/passkeys/passkey-statement";
 import { formatRelativeTime } from "#/utils/relative-time";
 import { DeployContext } from "../deploy-context";
+import { built } from "../deploy-plan";
 import { type BranchRule, signEnd } from "../deploy-on-push";
 import { pushedServicesQueryOptions } from "../deploy-on-push.queries";
 import type { LastPush } from "../deploy-on-push.server";
 import { turnOffDeployOnPushServerFn } from "../live-cluster.functions";
-import { useFleet, useLiveCluster } from "../live-cluster-provider";
+import { useFleet, useLiveCluster, useLiveNamespace } from "../live-cluster-provider";
 import { branchRulesQuery } from "../live-cluster.queries";
 
 const useOffered = (organizationSlug: string) => useQuery(organizationStateQueryOptions(organizationSlug)).data?.addFromGithub === true;
@@ -151,26 +152,26 @@ function TurnOff({ rule, settled, service, tap = TAP }: { rule: BranchRule; sett
   );
 }
 
-/** The branch `service` last deployed from, once no Server is known to deploy it on push any more. */
-function endedFor(rules: ReadonlyArray<BranchRule>, service: string): BranchRule | null {
+/**
+ * The branch Turn on brings `service` back to: the last to deploy it, once no Server is known to any more, while it is in
+ * `builds`, the Services that run a build. The signed draft picks the branch's Services by the same rule.
+ */
+function endedFor(rules: ReadonlyArray<BranchRule>, service: string, builds: ReadonlySet<string>): BranchRule | null {
   const naming = rules.filter((rule) => rule.services.includes(service));
-  if (naming.some(canTurnOff)) return null;
-  return [...naming].sort((left, right) => right.issuedAt - left.issuedAt)[0] ?? null;
+  if (!builds.has(service) || naming.some(canTurnOff)) return null;
+  const last = [...naming].sort((left, right) => right.issuedAt - left.issuedAt)[0];
+  if (last === undefined) return null;
+  const from = last.runsBuildOf.get(service);
+  return from === undefined || endedFor(rules, from, builds)?.rule === last.rule ? last : null;
 }
 
-/** The review a person signs to deploy `service` on each push again, from the branch and folder it had. */
-function TurnOn({ rule: { rule, repositoryId, repository, branch, services }, every, service, settled }: {
-  rule: BranchRule;
-  every: ReadonlyArray<BranchRule>;
-  service: string;
-  settled: boolean;
-}) {
+/** The review a person signs to deploy a branch on each push again, for every Service that turning it off stopped. */
+function TurnOn({ rule: { rule, repositoryId, repository, branch }, settled }: { rule: BranchRule; settled: boolean }) {
   const deploy = use(DeployContext);
-  const forgets = services.filter((name) => name !== service && endedFor(every, name)?.rule === rule);
   return (
     <div>
       <Button variant="outline" size="sm" disabled={!settled || deploy === null || deploy.connecting || deploy.pending} aria-label={`Turn on deploy on push from ${repository} ${branch}`}
-        onClick={() => deploy?.turnOn({ service, rule, repositoryId, branch, forgets })}>
+        onClick={() => deploy?.turnOn({ rule, repositoryId, branch })}>
         Turn on
       </Button>
     </div>
@@ -193,7 +194,8 @@ function useBranchRules(namespace: string) {
 export function ServiceDeployOnPush({ namespace, service, tap }: { namespace: string; service: string; tap?: Tap }) {
   const { offered, every, rules, settled, unread, lastOf } = useBranchRules(namespace);
   const covering = rules.filter((rule) => rule.services.includes(service));
-  const ended = endedFor(every, service);
+  const installed = useLiveNamespace(namespace).data?.installed ?? [];
+  const ended = endedFor(every, service, new Set(installed.filter(({ container }) => built(container.image)).map(({ name }) => name)));
   if (!offered || (covering.length === 0 && ended === null && !unread)) return null;
   return (
     <section className="flex flex-col gap-2">
@@ -209,7 +211,7 @@ export function ServiceDeployOnPush({ namespace, service, tap }: { namespace: st
           </div>
         );
       })}
-      {ended === null ? null : <TurnOn rule={ended} every={every} service={service} settled={settled} />}
+      {ended === null ? null : <TurnOn rule={ended} settled={settled} />}
     </section>
   );
 }

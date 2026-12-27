@@ -5,7 +5,7 @@
  * that tag by digest, and the person reads the whole reference.
  */
 import type { Patch, PatchConflict, RequestedServiceSpec, RuleInstall, SignedLine, Signed, StagedFile } from "@ployz/sdk";
-import type { AddedFromGithub, RulesAsked } from "@ployz/sdk/authority";
+import type { AddedFromGithub, RulesAsked, RuleSummary } from "@ployz/sdk/authority";
 import { alreadyRuns, overlayPatch, signedLines, stagedFiles } from "@ployz/sdk/config";
 import { engineSources, pendingImage, type StagedSources } from "#/modules/drafts/staged-source";
 import { silentServers, secretWarnings, type LastKnown } from "./deploy-summary";
@@ -17,20 +17,14 @@ const DIGEST = /@sha256:[0-9a-f]{64}$/u;
 /** Whether `image` names its content, as a Server pulls it. */
 export const byDigest = (image: string) => DIGEST.test(image);
 
-const built = (image: string) => image.startsWith("ployz-build/");
+/** Whether `image` is one a Server built, as `ployz_core::is_built_image` reads it. */
+export const built = (image: string) => image.startsWith("ployz-build/");
 
 /** Whether `pin` is `tag` pinned to a digest, as `ployz_core::authority::deploy::pins_tag` reads it. */
 export const pinsTag = (tag: string, pin: string) => pin.startsWith(`${tag}@`) && byDigest(pin) && pin.length === tag.length + 72;
 
-/** A running Service that deploys on push again, under the rule a person ended for its branch. */
-export type TurnsOn = {
-  readonly service: string;
-  readonly rule: string;
-  readonly repositoryId: number;
-  readonly branch: string;
-  /** The rule's other Services, whose branch no Server holds once this is signed. */
-  readonly forgets: ReadonlyArray<string>;
-};
+/** A branch that deploys on push again, by the rule a person ended for it. */
+export type TurnsOn = { readonly rule: string; readonly repositoryId: number; readonly branch: string };
 
 export type Prepared =
   | { readonly kind: "nothing" }
@@ -174,9 +168,12 @@ export function shippedNow(staged: Patch, added: ReadonlyArray<AddedFromGithub>)
   return now.length === 0 ? rest : { ...rest, new: now };
 }
 
-/** The branches a Deploy builds at once, each with the Services it starts or turns on. */
-export function firstBuildsOf({ added, turnsOn }: Pick<Extract<Prepared, { kind: "ready" }>, "added" | "turnsOn">) {
-  if (turnsOn !== null) return [{ repositoryId: turnsOn.repositoryId, branch: turnsOn.branch, services: [turnsOn.service] }];
+/** The branches a Deploy builds at once, each with the Services it starts, or those `summaries` turn on. */
+export function firstBuildsOf({ added, turnsOn }: Pick<Extract<Prepared, { kind: "ready" }>, "added" | "turnsOn">, summaries: ReadonlyArray<RuleSummary>) {
+  if (turnsOn !== null) {
+    const { repositoryId, branch } = turnsOn;
+    return [{ repositoryId, branch, services: summaries.flatMap(({ services }) => services.map(({ name }) => name)) }];
+  }
   const builds = new Map<string, { repositoryId: number; branch: string; services: string[] }>();
   for (const { spec, source: { repository_id: repositoryId, branch } } of added) {
     const key = `${repositoryId} ${branch}`;

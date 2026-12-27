@@ -99,7 +99,7 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
       await handOffDeployServerFn({ data: {
         organizationSlug, namespace, key: crypto.randomUUID().replaceAll("-", ""), plan: JSON.stringify({ specs, ...signed }),
         removals: [...prepared.removals], firstCopies: firstCopiesOf(namespace, prepared.specs, asked.running),
-        shipped: JSON.stringify(shippedNow(asked.staged, prepared.added)), builds: firstBuildsOf(prepared),
+        shipped: JSON.stringify(shippedNow(asked.staged, prepared.added)), builds: firstBuildsOf(prepared, push.summaries),
       } });
       return "handed";
     },

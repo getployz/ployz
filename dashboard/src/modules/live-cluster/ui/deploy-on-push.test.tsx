@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { toast } from "sonner";
 import { afterEach, expect, it, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
+import { containerFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import { organizationStateQueryOptions } from "#/modules/organization/organization-state.queries";
 import { Fleet } from "../live-cluster";
 import { LiveClusterContext } from "../live-cluster-provider";
@@ -26,9 +27,13 @@ afterEach(() => {
 type Held = ReadonlyArray<ReturnType<typeof generation>>;
 
 /** The Service page on `web-1`, which the rule names, and `web-2`, which it doesn't. Cloud says every tap worked. */
-async function turnOff(after: { readonly holder: Held | null; readonly other: Held }) {
+async function turnOff(after: { readonly holder: Held | null; readonly other: Held }, runs = `ployz-build/web@sha256:${"1".repeat(64)}`) {
   let tapped = false;
-  const server = (before: Held, later: Held | null) => asTestDouble<Machine>()({ call: async () => {
+  const { resolved_spec: spec, ...copy } = containerFixture("1".repeat(32), "a".repeat(64));
+  const web = { ...copy, namespace: NAMESPACE, resolved_spec: { ...spec, name: "web", container: { ...spec.container, image: runs } } };
+  const server = (before: Held, later: Held | null) => asTestDouble<Machine>()({ call: async (command: string) => {
+    if (command === "list_containers") return { containers: [web] };
+    if (command === "list_volumes") return { volumes: [] };
     const held = tapped ? later : before;
     if (held === null) throw new Error("no answer");
     return { rules: held };
@@ -64,6 +69,12 @@ it("says off, drops the branch and offers it again once the Server that deployed
   await waitFor(() => expect(success).toHaveBeenCalledWith("Pushes to acme/web main no longer deploy."));
   await screen.findByRole("button", { name: "Turn on deploy on push from acme/web main" });
   expect(screen.queryByText(/acme\/web/u)).toBeNull();
+});
+
+it("offers no branch to a Service added anew under the name that runs an image", async () => {
+  const success = await turnOff({ holder: [generation(2, true)], other: [] }, `nginx@sha256:${"1".repeat(64)}`);
+  await waitFor(() => expect(success).toHaveBeenCalled());
+  await waitFor(() => expect(screen.queryByText("Deploy on push")).toBeNull());
 });
 
 it.each([

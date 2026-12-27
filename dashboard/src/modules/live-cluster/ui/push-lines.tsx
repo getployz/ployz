@@ -11,7 +11,7 @@ export function PushLines({ push, landing }: { push: PushReview; landing: Extrac
   if (!push.ok) return <p role="alert" className="text-destructive">{push.why}</p>;
   if (push.summaries.length === 0) return null;
   const { tooOld, silent } = push;
-  const added = new Set([...landing.added.map(({ spec }) => spec.name), ...landing.turnsOn === null ? [] : [landing.turnsOn.service]]);
+  const added = new Set(landing.turnsOn === null ? landing.added.map(({ spec }) => spec.name) : push.summaries.flatMap(({ services }) => services.map(({ name }) => name)));
   const discarded = discardedFrom(push, landing);
   return (
     <>

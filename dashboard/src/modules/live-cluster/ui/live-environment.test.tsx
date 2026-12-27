@@ -27,10 +27,10 @@ const PLACE = { organizationSlug: "ada", projectSlug: "shop", environmentSlug: "
 const KEY = "3p7bfXt9wbTTW2HC7OQ1Nhm6ahdqYXLnXHLfjXaQHC8=";
 const image = (digit: string) => `nginx@sha256:${digit.repeat(64)}`;
 const serviceId = (name: string) => (name === "web" ? "a" : "b").repeat(32) as ServiceId;
-const running = (name: string) => {
+const running = (name: string, runs = image("1")) => {
   const copy = containerFixture("1".repeat(32), serviceId(name).repeat(2));
   return { ...copy, namespace: NAMESPACE, resolved_spec: {
-    ...copy.resolved_spec, service_id: serviceId(name), name, mode: { mode: "replicated", replicas: 1 }, container: { ...copy.resolved_spec.container, image: image("1") },
+    ...copy.resolved_spec, service_id: serviceId(name), name, mode: { mode: "replicated", replicas: 1 }, container: { ...copy.resolved_spec.container, image: runs },
   } } as ContainerObservation;
 };
 const { service_id: _, ...api } = running("api").resolved_spec;
@@ -48,10 +48,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** The Environment with `web` staged at `path`, and `unshipped` whose first builds run, its history beside it, on a Fleet that finished connecting or didn't yet. */
-async function openPage(settled: boolean, path = "?details=true", held: { rules: RuleInstall[] } | null = null, unshipped: RequestedServiceSpec[] = []) {
+/** The Environment, whose Services run the image `runs`, with `web` staged at `path`, and `unshipped` whose first builds run, its history beside it, on a Fleet that finished connecting or didn't yet. */
+async function openPage(settled: boolean, path = "?details=true", held: { rules: RuleInstall[] } | null = null, unshipped: RequestedServiceSpec[] = [], runs = image("1")) {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
-  const machine = { call: async (command: string) => command === "list_containers" ? { containers: [running("web"), running("db")] } : command === "list_rules" && held !== null ? held : {} } as Machine;
+  const machine = { call: async (command: string) => command === "list_containers" ? { containers: [running("web", runs), running("db", runs)] } : command === "list_rules" && held !== null ? held : {} } as Machine;
   const fleet = new Fleet([{ id: "1".repeat(32), name: "one", region: null, machine, problem: null }], held === null ? null : KEY, settled, "visit");
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const staging = stagingQueryOptions("ada", NAMESPACE).queryKey;
@@ -166,30 +166,32 @@ it("signs only what Details showed, and shows it again when a branch's rule chan
   await waitFor(() => expect(prompted).toHaveBeenCalledOnce());
 });
 
-it("turns a Service's ended branch on again for it alone, beside nothing staged, and builds the branch at once", async () => {
+it("turns a branch on again from one Service's page for all it stopped, beside nothing staged, and builds it at once", async () => {
   vi.spyOn(approval, "approve").mockImplementation(async ({ answer }) => answer(async (body) => ({ body, signatures: [] })));
   const handOff = vi.spyOn(functions, "handOffDeployServerFn").mockResolvedValue({ handedOff: true });
   const { autoDeployRuleEndBody } = await import("@ployz/sdk/authority");
-  const [on] = await ruleFor("web", "db");
+  const [on] = await ruleFor("web", "db", "gone");
   if (on === undefined) throw new Error("no rule");
   const { rule } = JSON.parse(on.rule.body);
   const end = autoDeployRuleEndBody({ namespace: NAMESPACE, rules: [on.rule], sources: [], target: [] }, { rule, issued_at: Date.now(), signer: "passkey" });
-  const { unstage } = await openPage(true, `/services/${serviceId("web")}`, { rules: [{ ...on, rule: { body: end.body, signatures: [] } }] });
+  const { unstage } = await openPage(true, `/services/${serviceId("web")}`, { rules: [{ ...on, rule: { body: end.body, signatures: [] } }] }, [], `ployz-build/web@sha256:${"1".repeat(64)}`);
 
   await unstage();
   fireEvent.click(await screen.findByRole("button", { name: "Turn on deploy on push from acme/shop main" }));
   const details = await screen.findByRole("region", { name: "Resource inspector" });
-  expect((await within(details).findByText(/^Deploy on push:/u)).textContent).toBe("Deploy on push: acme/shop main → web. Anyone who can push to main can ship to it.");
-  expect(within(details).getByText(/^Deploys the newest commit on/u).textContent).toContain("Dockerfile");
-  expect(within(details).getByText(/stays off/u).textContent).toBe("db stays off. To deploy it on push later, remove it and add it from GitHub.");
+  expect((await within(details).findByText(/^Deploy on push:/u)).textContent).toBe("Deploy on push: acme/shop main → db, web. Anyone who can push to main can ship to them.");
+  expect(within(details).getByText(/^Deploys the newest commit on/u)).toBeTruthy();
+  expect(within(within(details).getByRole("list", { name: "Services" })).getAllByRole("listitem").map((line) => line.textContent)).toEqual([
+    expect.stringMatching(/^db: Dockerfile/u), expect.stringMatching(/^web: Dockerfile/u),
+  ]);
   await act(async () => { fireEvent.click(within(details).getByRole("button", { name: "Deploy" })); });
 
   await waitFor(() => expect(handOff).toHaveBeenCalledOnce());
   const sent = handOff.mock.calls[0]?.[0].data;
-  expect(sent).toMatchObject({ builds: [{ repositoryId: 42, branch: "main", services: ["web"] }], shipped: JSON.stringify({ namespace: NAMESPACE }), removals: [] });
+  expect(sent).toMatchObject({ builds: [{ repositoryId: 42, branch: "main", services: ["db", "web"] }], shipped: JSON.stringify({ namespace: NAMESPACE }), removals: [] });
   const plan = JSON.parse(sent?.plan ?? "");
   expect([plan.specs, plan.versions]).toEqual([[], []]);
-  expect(plan.rules.map((signed: RuleInstall) => JSON.parse(signed.rule.body))).toMatchObject([{ rule, ended: false, services: [{ name: "web" }] }]);
+  expect(plan.rules.map((signed: RuleInstall) => JSON.parse(signed.rule.body))).toMatchObject([{ rule, ended: false, services: [{ name: "db" }, { name: "web" }] }]);
 });
 
 it("keeps a Service whose first build runs on deploy on push when another's settings are signed, and names one that was discarded", async () => {

@@ -188,10 +188,12 @@ pub enum RuleDraftError {
     Nothing,
     #[error("There's no automatic deploy rule to turn off.")]
     NoRule,
-    #[error("Pushes already deploy {0}.")]
-    AlreadyOn(ServiceName),
-    #[error("Your servers no longer hold the branch {0} deployed from. Add it from GitHub again.")]
-    NoBranch(ServiceName),
+    #[error("Pushes to {repository} {branch} already deploy.")]
+    AlreadyOn { repository: String, branch: String },
+    #[error("Nothing this branch deployed is left to turn on. Add a service from GitHub instead.")]
+    NothingToTurnOn,
+    #[error("{0} may run on a server that didn't answer. Turn this on once that server is back.")]
+    Unseen(ServiceName),
     #[error("No service in this environment runs an image from {0}.")]
     NoImages(String),
     #[error("{service} builds from {repository}, so previews can't build it.")]

@@ -5,12 +5,11 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
 import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
-import { listNames } from "#/lib/plural";
 import { pieces } from "#/modules/drafts/patch-change";
 import { pendingImage } from "#/modules/drafts/staged-source";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import { CanvasInspectorHeader } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorHeader";
-import { type Checked, firstCopiesOf, type Review, type TurnsOn } from "../deploy-plan";
+import { type Checked, firstCopiesOf, type Review } from "../deploy-plan";
 import { type ServiceSummary, summarizeDeploy } from "../deploy-summary";
 import { useServerName } from "../live-cluster-provider";
 import type { Deploy } from "../use-deploy";
@@ -81,7 +80,7 @@ export function DeployDetails({ namespace, deploy }: { namespace: string; deploy
         {checked === null || checked.affected === null ? null : <Warning>{checked.affected}</Warning>}
         {checked === null || prepared.kind !== "ready" ? null
           : <PushLines push={checked.push} landing={prepared} />}
-        {turnsOn === null ? null : <TurnsOnLine review={shown} checked={checked} turnsOn={turnsOn} />}
+        {turnsOn === null ? null : <TurnsOnLines checked={checked} branch={turnsOn.branch} />}
         {prepared.kind === "ready" && turnsOn === null ? (
           <ul className="flex flex-col gap-2" aria-label="Changes">
             {summarizeDeploy(shown.signs, prepared.lines).map((summary) => (
@@ -103,18 +102,18 @@ export function DeployDetails({ namespace, deploy }: { namespace: string; deploy
   );
 }
 
-const buildsOf = (checked: Checked | null, service: string) =>
-  checked?.push.ok === true ? checked.push.summaries.flatMap(({ services }) => services).find(({ name }) => name === service)?.builds : undefined;
+const coveredBy = (checked: Checked | null) => checked?.push.ok === true ? checked.push.summaries.flatMap(({ services }) => services) : [];
 
-function TurnsOnLine({ review: { running, silent }, checked, turnsOn: { service, branch, forgets } }: { review: Review; checked: Checked | null; turnsOn: TurnsOn }) {
-  const builds = buildsOf(checked, service);
-  if (builds === undefined) return null;
-  const off = forgets.filter((name) => running.has(name) || silent.length > 0);
-  const them = off.length === 1 ? "it" : "them";
+/** What a branch turned on again ships now, and how each of its Services builds. */
+function TurnsOnLines({ checked, branch }: { checked: Checked | null; branch: string }) {
+  const services = coveredBy(checked);
+  if (services.length === 0) return null;
   return (
     <>
-      <p>Deploys the newest commit on <span className="font-mono text-xs wrap-anywhere">{branch}</span> now. Builds {builds}</p>
-      {off.length === 0 ? null : <p>{listNames(off)} {off.length === 1 ? "stays" : "stay"} off. To deploy {them} on push later, remove {them} and add {them} from GitHub.</p>}
+      <p>Deploys the newest commit on <span className="font-mono text-xs wrap-anywhere">{branch}</span> now.</p>
+      <ul className="flex flex-col gap-2" aria-label="Services">
+        {services.map(({ name, builds }) => <li key={name} className="wrap-anywhere"><span className="font-medium">{name}</span>: {builds}</li>)}
+      </ul>
     </>
   );
 }
@@ -129,7 +128,7 @@ function ServiceChange({ namespace, review: { prepared, running }, checked, summ
   const serverName = useServerName();
   if (prepared.kind !== "ready") return null;
   const specs = prepared.specs.filter((spec) => spec.name === service);
-  const builds = prepared.added.some(({ spec }) => spec.name === service) ? buildsOf(checked, service) : undefined;
+  const builds = prepared.added.some(({ spec }) => spec.name === service) ? coveredBy(checked).find(({ name }) => name === service)?.builds : undefined;
   const pinned = checked?.pinned.ok === true ? checked.pinned.specs.filter((spec) => spec.name === service) : [];
   return (
     <li>

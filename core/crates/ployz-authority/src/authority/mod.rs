@@ -92,7 +92,7 @@ pub use rule_draft::{
     RuleBasis, RuleDraft, RuleDraftError, RuleImageView, RuleSummary, RuleTerms, SourceSummary,
 };
 pub use rule_renewal::{
-    AddedFromGithub, RepositoryName, RuleInstall, RuleToSign, RulesAsked, ServiceSource, TurnedOn,
+    AddedFromGithub, RepositoryName, RuleInstall, RuleToSign, RulesAsked, ServiceSource,
 };
 pub use scope::{
     Ask, Cap, CapSet, Grant, GrantKind, GrantVolume, KeyKind, KeyName, KeyPlace, KeyPlaces,

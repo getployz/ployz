@@ -90,10 +90,10 @@ describe("reviewPush", () => {
     expect(await reviewPush(live(none), { ...nothing, added: [added] }, await readHeldRules(none))).toMatchObject({ ok: false });
   });
 
-  it("says to add a Service again when no Server holds the branch it is to turn on", async () => {
+  it("says to add a Service instead when no Server holds the branch to turn on", async () => {
     const forgot = fleet([], []);
-    const refused = await reviewPush(live(forgot), { ...nothing, turnsOn: { service: "web", rule: "0".repeat(32) } }, await readHeldRules(forgot));
-    expect(refused).toMatchObject({ ok: false, why: expect.stringContaining("Add it from GitHub again") });
+    const refused = await reviewPush(live(forgot), { ...nothing, turnsOn: { rule: "0".repeat(32) } }, await readHeldRules(forgot));
+    expect(refused).toMatchObject({ ok: false, why: expect.stringContaining("Add a service from GitHub instead") });
   });
 
   it("never takes a Server that fails for one that holds no rule", async () => {
