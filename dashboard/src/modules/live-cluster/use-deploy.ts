@@ -112,19 +112,19 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
         card: clickStillCounts() ? "skipped" : "shown",
         answer: (sign) => sign(bundle),
       }));
-      await handOffDeployServerFn({ data: {
+      const { waits } = await handOffDeployServerFn({ data: {
         organizationSlug, namespace, key: crypto.randomUUID().replaceAll("-", ""), plan: JSON.stringify({ specs, ...signed }),
         removals: [...prepared.removals], firstCopies: firstCopiesOf(namespace, prepared.specs, asked.running),
         shipped: JSON.stringify(shippedNow(asked.staged, prepared.added)), builds: firstBuildsOf(prepared, push.summaries),
       } });
-      return "handed";
+      return waits ? "waits" : "runs";
     },
     onSuccess: (outcome, { asked, seen }) => {
       if (outcome === "look") {
         setLooks((count) => count + 1);
         return void openDetails();
       }
-      toast.success("Deploying. It finishes even if you close this tab.");
+      toast.success(`${outcome === "waits" ? "Deploying once the deploy before it ends" : "Deploying"}. It finishes even if you close this tab.`);
       void queryClient.invalidateQueries({ queryKey: ["live-namespace", namespace] });
       void queryClient.invalidateQueries({ queryKey: stagingQueryOptions(organizationSlug, namespace).queryKey });
       void queryClient.invalidateQueries({ queryKey: firstBuildsQueryOptions(organizationSlug, namespace, true).queryKey });

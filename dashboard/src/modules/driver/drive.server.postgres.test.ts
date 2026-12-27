@@ -5,7 +5,7 @@ import { Effect, Schema } from "effect";
 import { Inngest } from "inngest";
 import { expect, it, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
-import { dropShippedStaging, editStaging, readStaging, saveStaging } from "#/modules/drafts/drafts.server";
+import { dropShippedStaging, editStaging, endHandOff, handOffStaging, readStaging, saveStaging } from "#/modules/drafts/drafts.server";
 import { GithubAuthority } from "#/modules/github/github-authority.server";
 import { GithubApi, GithubReadLimited } from "#/modules/github/github-observation.api";
 import { linkGithubInstallation, upsertCachedGithubRepositories } from "#/modules/github/github.repository";
@@ -382,7 +382,7 @@ it("keeps a value set back while the Deploy that changed it runs, until that Dep
     await end(b, landed);
     expect((await staging()).patch).toEqual(patch(grace(62, 41)));
     // One lane, or the first could land last.
-    expect(new Set(lanes).size).toBe(1);
+    expect(new Set(lanes.slice(-2)).size).toBe(1);
 
     // A refused one is over too, so what it would have set no longer holds the change in staging.
     await end(await deploy(), landed);
@@ -396,6 +396,35 @@ it("keeps a value set back while the Deploy that changed it runs, until that Dep
     const lost = await deploy();
     await harness.runEffect(closeLostPlan(shop, "k", lost));
     expect((await staging()).landing).toEqual([]);
+  } finally { await harness.stop(); }
+});
+
+it("has a Deploy wait only for an unfinished one that leaves a Service of its with other settings", async () => {
+  const harness = await startPostgresTestHarness();
+  try {
+    const shop = randomUUID();
+    await harness.pool.query("insert into organization(id,name,slug) values($1,'Shop','shop')", [shop]);
+    await harness.runEffect(editStaging(shop, "shop", [], { kind: "import" }));
+    const sets = (services: Record<string, number>): Patch => ({ namespace: "shop", services: Object.fromEntries(
+      Object.entries(services).map(([name, to]) => [(name === "web" ? "1" : "2").repeat(32), { edit: { name, edits: [{ stop_timeout: { from: 30, to } }] } }]),
+    ) });
+    const laneOf = (patch: Patch, own: string) => harness.runEffect(Effect.map(handOffStaging(shop, "shop", JSON.stringify(patch), own), ({ lane }) => lane));
+    const end = (patch: Patch) => harness.runEffect(endHandOff(shop, "shop", JSON.stringify(patch)));
+
+    expect(await laneOf(sets({ web: 40 }), "a")).toBe("a");
+    expect(await laneOf(sets({ db: 40 }), "b")).toBe("b");
+    // The first one's change is still staged, so it goes along with the next Service's.
+    expect(await laneOf(sets({ web: 40, db: 40 }), "c")).toBe("c");
+    await end(sets({ web: 40, db: 40 }));
+    expect(await laneOf(sets({ web: 41 }), "d")).toBe("a");
+    expect(await laneOf({ namespace: "shop", services: { ["2".repeat(32)]: { remove: { name: "db" } } } }, "e")).toBe("b");
+    // Over two of them, it waits for the newest.
+    expect(await laneOf(sets({ web: 42, db: 42 }), "f")).toBe("b");
+
+    // Its end also ends what ran before it in its lane, though nobody noted that.
+    await end(sets({ web: 42, db: 42 }));
+    expect(await laneOf(sets({ db: 43 }), "g")).toBe("g");
+    expect(await laneOf(sets({ web: 43 }), "h")).toBe("a");
   } finally { await harness.stop(); }
 });
 

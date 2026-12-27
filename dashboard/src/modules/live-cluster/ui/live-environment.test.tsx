@@ -234,7 +234,7 @@ it.each([
   { live: ["slow"], covers: "db, slow, web" },
 ])("turns a branch on again from one Service's page for all it stopped, beside nothing staged, and builds only those at once, while $live already deploys", async ({ live, covers }) => {
   vi.spyOn(approval, "approve").mockImplementation(async ({ answer }) => answer(async (body) => ({ body, signatures: [] })));
-  const handOff = vi.spyOn(functions, "handOffDeployServerFn").mockResolvedValue({ handedOff: true });
+  const handOff = vi.spyOn(functions, "handOffDeployServerFn").mockResolvedValue({ handedOff: true, waits: false });
   const { autoDeployRuleEndBody } = await import("@ployz/sdk/authority");
   const [on] = await ruleFor("web", "db", "gone");
   if (on === undefined) throw new Error("no rule");

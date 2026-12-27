@@ -9,7 +9,8 @@ To start one, see [Deploy your changes](deployments.md).
 ## When another deployment is running
 
 An environment runs one deploy at a time on each server. A deploy that reaches a server another
-deploy holds waits for it, then goes on.
+deploy holds waits for it, then goes on. Two dashboard deploys that change the same service run in
+the order you started them, so your last change is the one that stays.
 
 ## See how a deploy went
 

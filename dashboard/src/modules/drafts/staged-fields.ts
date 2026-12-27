@@ -40,6 +40,18 @@ const countedOver = (edit: PatchEdit, over: PatchEdit) => ({ [Object.keys(edit)[
 
 const editOf = (patch: Patch, id: string, field: string) => editsOn(patch, id).find((edit) => fieldOf(edit) === field);
 
+/** What `patch` does to each Service, by its name. */
+const changesIn = (patch: Patch) => new Map<string, PatchServiceChange | RequestedServiceSpec>([
+  ...Object.values(patch.services ?? {}).map((change) => ["edit" in change ? change.edit.name : change.remove.name, change] as const),
+  ...(patch.new ?? []).map((spec) => [spec.name, spec] as const),
+]);
+
+/** Whether it matters which of `patch` and `other` lands last: they leave a Service both change with other settings. */
+export function orderMatters(patch: Patch, other: Patch): boolean {
+  const theirs = changesIn(other);
+  return [...changesIn(patch)].some(([name, change]) => theirs.has(name) && !sameValue(theirs.get(name), change));
+}
+
 /** `patch` with only the edits and new Services these keep, and every removal. */
 function keeping(patch: Patch, edit: (id: string, edit: PatchEdit) => boolean, draft: (spec: RequestedServiceSpec) => boolean): Patch {
   const services = Object.entries(patch.services ?? {}).flatMap(([id, change]): Array<[string, PatchServiceChange]> => {
