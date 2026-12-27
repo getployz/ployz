@@ -27,8 +27,8 @@ Variables arrive as typed, but the dashboard puts a JSON secret on one line.
 generated values don't exist yet.
 
 Ployz adds two variables of its own: `PLOYZ_MACHINE_ID`, the ID of the server a container runs on,
-in every container, and `PLOYZ_HOOK_PRE_DEPLOY=true` in a pre-deploy command's container. A service
-a push rule builds also gets `PORT=8080` unless you set it.
+in every container, and `PLOYZ_HOOK_PRE_DEPLOY=true` in a pre-deploy command's container. It sets no
+`PORT`: if your app reads one, add it.
 
 ## Seal a secret
 
