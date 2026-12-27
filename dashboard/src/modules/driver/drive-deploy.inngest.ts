@@ -5,7 +5,7 @@ import { requiredEventData } from "#/modules/inngest/define-event";
 import { attemptRunLifecycle } from "#/modules/inngest/attempt-lifecycle";
 import { type EffectRunner, runInngestEffect } from "#/modules/inngest/run.server";
 import { closeLostDrive } from "./branch-ship.server";
-import { allLanded, closeLostPlan, dropBuilds, heldBranches, listFollowedOrganizationIds, runDrive } from "./drive.server";
+import { allLanded, closeLostPlan, dropBuilds, heldBranches, listFollowedOrganizationIds, runDrive, shipOvertaken, signedSince } from "./drive.server";
 import { type BranchToShip, branchLane, type DriveAsk, DRIVE_LIMIT_HOURS, driveRequested, headKey, planKey } from "./driver.events";
 
 /** How often a registry rule's tags are read again. */
@@ -25,6 +25,8 @@ async function shipHeads(step: DriveStep, asked: Asked, branches: readonly Branc
   })));
 }
 
+const sameBranch = (left: BranchToShip, right: BranchToShip) => left.repositoryId === right.repositoryId && left.branch === right.branch;
+
 /**
  * Hand out signed rules, then queue the plan signed beside them as an ordinary `signed` drive, which an older worker can
  * take over. The plan carries its own signatures and needs no rule, so it is queued also when the hand-out failed or
@@ -35,13 +37,17 @@ async function handOutRules(step: DriveStep, asked: Asked, ask: Extract<DriveAsk
   const [handedOut] = await Promise.allSettled([handingOut]);
   const report = handedOut.status === "fulfilled" && "report" in handedOut.value ? handedOut.value.report : null;
   const held = report === null ? [] : heldBranches(report);
-  const isHeld = (build: BranchToShip) => held.some(({ repositoryId, branch }) => repositoryId === build.repositoryId && branch === build.branch);
+  const isHeld = (build: BranchToShip) => held.some((branch) => sameBranch(branch, build));
   const ships = ask.builds?.filter(isHeld) ?? held;
   const after = ask.plan === undefined ? asked.key : planKey(asked.key);
   if (ask.plan === undefined) await shipHeads(step, asked, ships);
   else {
-    const plan = { kind: "signed", ...ask.plan } as const;
-    await step.sendEvent("queue-plan", driveRequested.create({ ...asked, key: after, ask: ships.length === 0 ? plan : { ...plan, ships } }));
+    const others = held.filter((branch) => !ships.some((ship) => sameBranch(ship, branch)));
+    const since = others.length === 0 ? null : signedSince(ask.rules);
+    let plan: Extract<DriveAsk, { kind: "signed" }> = { kind: "signed", ...ask.plan };
+    if (ships.length > 0) plan = { ...plan, ships };
+    if (since !== null) plan = { ...plan, overtakes: { branches: others, since } };
+    await step.sendEvent("queue-plan", driveRequested.create({ ...asked, key: after, ask: plan }));
   }
   const refused = report === null ? [] : ask.builds?.filter((build) => !isHeld(build)) ?? [];
   if (refused.length > 0) {
@@ -63,10 +69,14 @@ export async function executeDriveDeploy({ event, step }: { event: { data: unkno
     await step.sendEvent("drive-again-in-a-new-run", driveRequested.create({ ...asked, waits: (asked.waits ?? 0) + 1 }));
   }
   if (asked.ask.kind === "signed" && "report" in result) {
-    const { ships = [] } = asked.ask;
+    const { ships = [], overtakes, shipped } = asked.ask;
     if (allLanded(result.report)) await shipHeads(step, asked, ships);
     else if (ships.length > 0) {
       await step.run("end-builds-after-a-stopped-deploy", () => runEffect(dropBuilds(asked.organizationId, asked.key, ships, STOPPED)));
+    }
+    if (overtakes !== undefined) {
+      const { namespace } = asked.ask;
+      await step.run("ship-pushes-the-plan-overtook", () => runEffect(shipOvertaken(asked.organizationId, { namespace, shipped, ...overtakes })));
     }
   }
   return result;

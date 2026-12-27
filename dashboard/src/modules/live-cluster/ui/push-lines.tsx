@@ -21,13 +21,14 @@ export function PushLines({ push, added }: { push: PushReview; added: ReadonlySe
 
 function PushLine({ summary: { source, ended, services }, added }: { summary: RuleSummary; added: ReadonlySet<string> }) {
   if (source.kind !== "github") return null;
-  const { repository, branch } = source;
+  const { repository, branch, renamed_from: was } = source;
   if (ended) return <p>Deploy on push ends for <Mono>{`${repository} ${branch}`}</Mono>.</p>;
   return (
     <p>
       Deploy on push: <Mono>{`${repository} ${branch}`}</Mono> → {services.map(({ name }) => name).join(", ")}
       {services.some(({ name }) => added.has(name))
         ? <>. Anyone who can push to <Mono>{branch}</Mono> can ship to {services.length === 1 ? "it" : "them"}.</> : null}
+      {was === undefined ? null : <>. <Mono>{repository}</Mono> was <Mono>{was}</Mono> on GitHub.</>}
     </p>
   );
 }

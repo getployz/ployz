@@ -16,7 +16,9 @@ const fleet = (...answers: ReadonlyArray<HeldRules["held"] | Error>) => new Flee
   id: String(index + 1).repeat(32), name: `web-${index + 1}`, region: null, problem: null,
   machine: asTestDouble<Machine>()({ call: async () => { if (answer instanceof Error) throw answer; return { rules: answer }; } }),
 })), CLUSTER);
-const live = (servers: Fleet) => asTestDouble<LiveNamespace>()({ fleet: servers, installed: [] });
+const live = (servers: Fleet, runs: ReadonlyArray<string> = ["web"], read: Partial<LiveNamespace> = { complete: true }) => asTestDouble<LiveNamespace>()({
+  fleet: servers, installed: [], lastRan: null, services: runs.map((name) => ({ id: name, name, copies: [] })), ...read,
+});
 const old = () => Object.assign(new Error("unknown command"), { code: "unsupported" });
 
 const spec = (image: string, greeting: string) => asTestDouble<RequestedServiceSpec>()({
@@ -27,19 +29,41 @@ const added = {
   spec: spec("ployz-build/web:pending", "one"),
   source: { repository: "acme/shop", repository_id: 42, owner_id: 7, branch: "main", root_dir: "/", build: { buildMethod: "dockerfile" as const, dockerfilePath: null, command: null } },
 };
-const nothing = { namespace: NAMESPACE, specs: [], removals: [], added: [] };
+const nothing = { namespace: NAMESPACE, specs: [], removals: [], added: [], staged: [], repositories: [] };
 /** What `answered` signs, each body riding a bundle a passkey answered. */
 const signed = (answered: Extract<Awaited<ReturnType<typeof reviewPush>>, { ok: true }>, specs: ReadonlyArray<RequestedServiceSpec>) =>
   signDeploy({ cluster: CLUSTER, namespace: NAMESPACE, specs, rules: answered.asked }, async (body) => ({ body, signatures: [] }));
 
 describe("reviewPush", () => {
+  it("lets go of a Service discarded before it ran, and signs the repository's present name, once settings change", async () => {
+    const servers = fleet([]);
+    const api = { ...added, spec: { ...added.spec, name: "api" } };
+    const both = await reviewPush(live(servers, []), { ...nothing, added: [added, api], staged: ["web", "api"] }, await readHeldRules(servers));
+    if (!both.ok) throw new Error(both.why);
+    const holding = fleet((await signed(both, [])).rules);
+    const read = async (from: LiveNamespace, staged: ReadonlyArray<string>) => {
+      const next = await reviewPush(from, {
+        ...nothing, specs: [spec(`ployz-build/web@${DIGEST}`, "two")], staged, repositories: [{ repository_id: 42, repository: "acme/store" }],
+      }, await readHeldRules(holding));
+      if (!next.ok) throw new Error(next.why);
+      return next.summaries.map(({ source, services }) => ({ source, services: services.map(({ name }) => name) }));
+    };
+
+    expect(await read(live(holding), [])).toMatchObject([{ source: { repository: "acme/store", renamed_from: "acme/shop" }, services: ["web"] }]);
+    // Still staged, or perhaps on a Server that is off: it wasn't discarded.
+    for (const kept of [read(live(holding), ["api"]), read(live(holding, ["web"], { complete: false }), []),
+      read(live(holding, ["web"], { complete: false, lastRan: { names: ["api"], hostnames: [] } }), [])]) {
+      expect(await kept).toMatchObject([{ services: ["api", "web"] }]);
+    }
+  });
+
   it("signs a covered Service's new settings into its rule, and nothing for one no rule covers", async () => {
     const servers = fleet([], []);
     const first = await reviewPush(live(servers), { ...nothing, added: [added] }, await readHeldRules(servers));
     if (!first.ok) throw new Error(first.why);
     const { rules, versions } = await signed(first, []);
     expect(versions).toEqual([]);
-    expect(first.summaries).toMatchObject([{ generation: 1, source: { repository: "acme/shop", branch: "main" }, services: [{ name: "web" }] }]);
+    expect(first.summaries).toMatchObject([{ source: { repository: "acme/shop", branch: "main" }, services: [{ name: "web" }] }]);
 
     const holding = fleet(rules, rules);
     const built = `ployz-build/web@${DIGEST}`;
@@ -47,7 +71,6 @@ describe("reviewPush", () => {
     const next = await reviewPush(live(holding), { ...nothing, specs: changed }, await readHeldRules(holding));
     if (!next.ok) throw new Error(next.why);
     const [renewed] = (await signed(next, changed)).rules;
-    expect(next.summaries).toMatchObject([{ generation: 2 }]);
     expect(renewed?.templates["web" as keyof typeof renewed.templates]?.container.environment).toEqual({ GREETING: "two" });
 
     const other = [{ ...spec(`nginx@${DIGEST}`, "two"), name: "proxy" as RequestedServiceSpec["name"] }];

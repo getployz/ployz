@@ -1,7 +1,7 @@
 import "@tanstack/react-start/server-only";
 import { randomUUID } from "node:crypto";
-import type { DriveReport, PushRule } from "@ployz/sdk";
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import type { DriveReport, LeftOut, PushRule } from "@ployz/sdk";
+import { and, desc, eq, gte, isNull, or, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { checkedNow } from "#/db/tables";
 import { within } from "#/modules/inngest/attempt-row.server";
@@ -51,6 +51,22 @@ export const askForHead = Effect.fn("BranchShip.ask")(function* (organizationId:
       organizationId, key, lane: branchLane(organizationId, source.repositoryId, source.branch), ask: { kind: "head", ...source },
     }));
   }));
+});
+
+/**
+ * Those of `branches` a drive may have landed on since `since`, each with the Services it ships. One still building
+ * counts only when it also ships to another Environment than `namespace`: it lands there last anyway.
+ */
+export const shippingSince = Effect.fn("BranchShip.since")(function* (
+  organizationId: string, { namespace, branches, since }: { namespace: string; branches: readonly BranchToShip[]; since: Date },
+) {
+  const { drizzle } = yield* Database;
+  const rows = yield* drizzle.select({ row: branchShip, building: isBuilding }).from(branchShip)
+    .where(and(eq(branchShip.organizationId, organizationId), or(isBuilding, gte(branchShip.endedAt, since))));
+  return rows.flatMap(({ row: { repositoryId, branch, services }, building }) => {
+    const asked = branches.some((one) => one.repositoryId === repositoryId && one.branch === branch);
+    return asked && (!building || services.some((ship) => ship.namespace !== namespace)) ? [{ repositoryId, branch, services }] : [];
+  });
 });
 
 /**
@@ -134,8 +150,15 @@ export const closeLostDrive = Effect.fn("BranchShip.close")(function* (organizat
 
 type Deploy = DriveReport["deploys"][number];
 
+const LEFT_OUT = {
+  stopped: "It's stopped, and a push doesn't start it. Start it, then push again.",
+  discarded: "It was discarded before it ever ran.",
+} as const satisfies Record<LeftOut, string>;
+
 const endOf = (deploy: Deploy | undefined, service: string): Pick<ServiceEnd, "state" | "reason"> => {
   if (deploy === undefined) return { state: "unknown", reason: "The servers didn't say how this deploy ended." };
+  const left = deploy.left_out?.[service];
+  if (left !== undefined) return { state: "failed", reason: LEFT_OUT[left] };
   const { ended } = deploy;
   if (ended.status === "unchanged") return { state: "unchanged", reason: null };
   if (ended.status === "refused") return { state: "failed", reason: within(ended.message) };

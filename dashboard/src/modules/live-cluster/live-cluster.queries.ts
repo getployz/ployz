@@ -1,9 +1,10 @@
 /** @data-source runtime: read by this browser straight from each Server over the relay once the visit connects, never from Cloud; an open canvas reads its Namespace again every 5 seconds and the Projects page every 15, which branches deploy on push every 15, a Service's kept versions and deploy history are read when its inspector or the History page opens, and what a silent Server last held and which rules a Deploy signs again when a person reaches for Deploy */
 import { type QueryClient, queryOptions, skipToken } from "@tanstack/react-query";
 import type { ResolvedServiceSpec, RowOp, RuntimeChange, Signed } from "@ployz/sdk";
+import { listGithubRepositoriesServerFn } from "#/modules/github/github.functions";
 import { type BranchRules, readBranchRules } from "./deploy-on-push";
 import { ANSWER_MS, ask, type Fleet, type LiveNamespace, readNamespace, readNamespaces, within } from "./live-cluster";
-import { readHeldRules } from "./push-rules";
+import { readHeldRules, type RepositoryName } from "./push-rules";
 
 const READ_EVERY_MS = 5_000;
 
@@ -140,4 +141,14 @@ export const heldRulesQuery = (fleet: Fleet | null) => queryOptions({
   queryFn: fleet === null ? skipToken : () => readHeldRules(fleet),
   staleTime: READ_EVERY_MS,
   structuralSharing: false,
+});
+
+/** What GitHub calls each repository now, as Cloud last read it, or none when Cloud can't say: a rule then keeps the name it has. */
+export const repositoryNamesQuery = (organizationSlug: string) => queryOptions({
+  queryKey: ["live-repository-names", organizationSlug] as const,
+  queryFn: async ({ signal }): Promise<RepositoryName[]> => {
+    const listed = await listGithubRepositoriesServerFn({ data: { organizationSlug }, signal }).catch(() => []);
+    return listed.map(({ repositoryId, fullName }) => ({ repository_id: repositoryId, repository: fullName }));
+  },
+  staleTime: 60_000,
 });

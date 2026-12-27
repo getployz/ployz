@@ -165,7 +165,7 @@ describe("needsLook", () => {
   const WEB = "a".repeat(32) as ServiceId;
   const signs: Patch = { namespace: "shop--prod", services: { [WEB]: { edit: { name: "web", edits: [{ command: { from: [], to: ["serve"] } }] } } } };
   const ready = { kind: "ready", lines: [], files: [], specs: [spec("nginx:1.29")], added: [], removals: [], tags: [] } as const;
-    const renews = { ok: true, summaries: [asTestDouble<RuleSummary>()({})], tooOld: [], silent: [] } as const;
+    const renews = { ok: true, summaries: [asTestDouble<RuleSummary>()({ source: { kind: "registry", repository: "ghcr.io/acme/web" } })], tooOld: [], silent: [] } as const;
   const plain: Review = { signs, staged: signs, prepared: ready, warnings: [], silent: [], running: new Set(["web"]) };
   const pinned = pinSpecs([], []);
   const off = (...held: string[]) => [{ name: "two", held: new Set(held) }];
@@ -185,6 +185,9 @@ describe("needsLook", () => {
     ["a removal alone, which no passkey confirms", { prepared: { ...ready, specs: [], removals: ["web"] } }, pinned, []],
     ["a Service everyone who can push will ship to", { prepared: { ...ready, added: [asTestDouble<AddedFromGithub>()({})] } }, pinned, []],
     ["a rule a silent Server misses", {}, pinned, [], { ...renews, silent: ["two"] }],
+    ["a repository GitHub renamed", {}, pinned, [], { ...renews, summaries: [asTestDouble<RuleSummary>()({
+      source: { kind: "github", repository: "acme/store", renamed_from: "acme/shop", branch: "main", workflow: "", builder: "", pinned: true },
+    })] }],
     ["a rule that can't be drafted", {}, pinned, [], { ok: false, why: "no" }],
   ])("shows Details first for %s", (_name, change, pins, known, push = NO_RULES) => {
     const review = { ...plain, ...change };

@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
-import type { Drive, DriveReport } from "@ployz/sdk";
-import { Effect, Schema } from "effect";
+import type { Drive, DriveReport, Patch, PushRule } from "@ployz/sdk";
+import { Effect, Option, Schema } from "effect";
 import { organizationAccess } from "#/modules/github/github-access";
 import { createHash } from "node:crypto";
 import { GithubAuthority } from "#/modules/github/github-authority.server";
@@ -16,10 +16,10 @@ import { type ConnectedRuntimeClient, OrganizationRuntime } from "#/modules/runt
 import { refusalWords, rpcErrorCode } from "#/modules/runtime/ployz.server";
 import { Database } from "#/server/database.server";
 import { Unavailable, Validation } from "#/server/public-error";
-import { dropShippedStaging, forgetUnshipped, noteUnshipped } from "#/modules/drafts/drafts.server";
-import { type BranchDrive, driveEnded, driveSkipped, driveStarted, dropAsk, endsOf, expectHead, NEVER_STARTED, servicesOf } from "./branch-ship.server";
+import { dropShippedStaging, forgetUnshipped, listDrafts, noteUnshipped, parsePatch } from "#/modules/drafts/drafts.server";
+import { askForHead, type BranchDrive, driveEnded, driveSkipped, driveStarted, dropAsk, endsOf, expectHead, NEVER_STARTED, servicesOf, shippingSince } from "./branch-ship.server";
 import { type BranchToShip, branchLane, branchToShip, type DriveAsk, driveRequested, headKey, planKey } from "./driver.events";
-import type { ServiceEnd } from "./tables";
+import type { ServiceEnd, ServiceRef } from "./tables";
 
 type Unbuilt = "actions" | "no_rule" | "unlinked" | "no_branch";
 
@@ -102,6 +102,13 @@ const commitToShip = Effect.fn("Driver.commitToShip")(function* (
   return head.state === "present" ? head.headSha : null;
 });
 
+/** The new Services staged in each Environment of `rules`: one that isn't, and never ran, was discarded. */
+const stagedBeside = Effect.fn("Driver.stagedBeside")(function* (organizationId: string, rules: readonly PushRule[]) {
+  const { staged } = yield* listDrafts(organizationId);
+  return Object.fromEntries(rules.map(({ namespace }) =>
+    [namespace, (staged.find((one) => one.namespace === namespace)?.patch.new ?? []).map(({ name }) => name)]));
+});
+
 /**
  * The Drive a push becomes, or why nothing builds it. Cloud reads the repository's code, its workflow included, only
  * once a rule the Servers hold, signed by a key they trust now, covers the push's branch, and only while the linking
@@ -119,7 +126,8 @@ const pushDrive = Effect.fn("Driver.pushDrive")(function* (organizationId: strin
   const push: PushAsk = { kind: "push", ...source, repositoryId: ask.repositoryId, branch: ask.branch, commit };
   if (yield* actionsBuildsPush(organizationId, push)) return { rules, commit, skipped: "actions" } as const;
   const reader = yield* (yield* GithubAuthority).readToken(source.installationId, { repositoryId: ask.repositoryId, permission: "contents" });
-  return { rules, commit, drive: { kind: "push", repository_id: ask.repositoryId, branch: ask.branch, commit, reader } satisfies Drive };
+  const staged = yield* stagedBeside(organizationId, rules);
+  return { rules, commit, drive: { kind: "push", repository_id: ask.repositoryId, branch: ask.branch, commit, reader, staged } satisfies Drive };
 }, Effect.catchIf(isGithubReadLimited, (error) => Effect.succeed({ waitSeconds: error.retryAfterSeconds })));
 
 function signedDrive(ask: SignedAsk | RulesAsk): Drive {
@@ -192,6 +200,36 @@ export const allLanded = (report: DriveReport) => report.deploys.every(landed);
 /** The branches the rules a Server holds now deploy. */
 export const heldBranches = (report: DriveReport): readonly BranchToShip[] => report.rules.flatMap(({ branch, held }) =>
   branch === undefined || held.length === 0 ? [] : [{ repositoryId: branch.repository_id, branch: branch.branch }]);
+
+const SignedRule = Schema.Struct({ rule: Schema.Struct({ body: Schema.fromJsonString(Schema.Struct({ issued_at: Schema.Number })) }) });
+
+/** When a person signed the first of `rules`, or null when none says. */
+export function signedSince(rules: readonly unknown[]) {
+  const signed = rules.flatMap((rule) => Option.match(Schema.decodeUnknownOption(SignedRule)(rule), { onNone: () => [], onSome: ({ rule: { body } }) => [body.issued_at] }));
+  return signed.length === 0 ? null : Math.min(...signed);
+}
+
+/** How long before a person signs their browser may have read what runs. */
+const READ_BEFORE_MS = 30_000;
+
+/** Whether `patch` picks the image of one of `services` in its Environment itself, as a rollback does. */
+const picksImage = (patch: Patch, services: readonly ServiceRef[]) => Object.values(patch.services ?? {}).some((change) => "edit" in change
+  && change.edit.edits.some((edit) => "image" in edit) && services.some(({ namespace, service }) => namespace === patch.namespace && service === change.edit.name));
+
+/**
+ * Ship again each of `branches` a push landed on since a person signed a plan for `namespace`: the plan carried the
+ * image from before that push. A branch stays on an image the person picked.
+ */
+export const shipOvertaken = Effect.fn("Driver.shipOvertaken")(function* (
+  organizationId: string, { namespace, shipped, branches, since }: { namespace: string; shipped: string | undefined; branches: readonly BranchToShip[]; since: number },
+) {
+  const picked = shipped === undefined ? null : yield* parsePatch(shipped, namespace);
+  const overtaken = yield* shippingSince(organizationId, { namespace, branches, since: new Date(since - READ_BEFORE_MS) });
+  for (const { services, ...branch } of overtaken) {
+    if (picked === null || !picksImage(picked, services)) yield* askForHead(organizationId, branch, services);
+  }
+  return overtaken.length;
+});
 
 /** How many of the Servers that missed a rule its log entry names; it counts the rest. */
 const MISSED_LOGGED = 5;

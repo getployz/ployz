@@ -8,11 +8,11 @@ import { toErrorMessage } from "#/lib/error-message";
 import { approve } from "#/modules/passkeys/passkey-approval";
 import { problemOf } from "#/modules/passkeys/passkey-statement";
 import { inspectorExit } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorHeader";
-import { type Checked, checkedOf, firstBuildsOf, firstCopiesOf, needsLook, type Pinned, pinSpecs, type Review, reviewOf, shippedNow, signDeploy } from "./deploy-plan";
+import { type Checked, checkedOf, firstBuildsOf, firstCopiesOf, needsLook, type Pinned, pinSpecs, type Review, reviewOf, shippedNow, signDeploy, stillAsShown } from "./deploy-plan";
 import { stagedCount } from "./environment-model";
 import type { LiveNamespace } from "./live-cluster";
 import { handOffDeployServerFn } from "./live-cluster.functions";
-import { heldRulesQuery, lastKnownQuery } from "./live-cluster.queries";
+import { heldRulesQuery, lastKnownQuery, repositoryNamesQuery } from "./live-cluster.queries";
 import { useLiveCluster } from "./live-cluster-provider";
 import { NO_RULES, type PushReview, reviewPush } from "./push-rules";
 import { firstBuildsQueryOptions, stagingQueryOptions, tagPinsQueryOptions } from "./staging.queries";
@@ -20,10 +20,6 @@ import { stagingKey, useStaging } from "./use-staging";
 
 /** Whether a passkey prompt may open now: Safari allows one only soon after a click. */
 const clickStillCounts = () => navigator.userActivation?.isActive !== false;
-
-/** Whether two reviews sign the same rules, so none changed on the Servers since the person read them. */
-const sameRules = (left: Readable, right: Readable) => JSON.stringify(left.summaries) === JSON.stringify(right.summaries);
-type Readable = Extract<PushReview, { ok: true }>;
 
 /** A part of staging to sign alone, and staging's own copy of it. */
 export type Part = { readonly signs: Patch; readonly staged: Patch };
@@ -58,7 +54,10 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
   const checkPush = async ({ prepared }: Review, specs: ReadonlyArray<RequestedServiceSpec>): Promise<PushReview> => {
     if (prepared.kind !== "ready" || live === undefined) return NO_RULES;
     try {
-      return await reviewPush(live, { ...prepared, namespace, specs }, await queryClient.fetchQuery(heldRulesQuery(fleet)));
+      const rules = await queryClient.fetchQuery(heldRulesQuery(fleet));
+      const staged = (patch.new ?? []).map(({ name }) => name);
+      const repositories = rules.held.length === 0 ? [] : await queryClient.fetchQuery(repositoryNamesQuery(organizationSlug));
+      return await reviewPush(live, { ...prepared, namespace, specs, staged, repositories }, rules);
     } catch (error) {
       return { ok: false, why: toErrorMessage(error, "Couldn't read which branches deploy on push.") };
     }
@@ -86,7 +85,8 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
       if (prepared.kind !== "ready" || !checked.pinned.ok || (seen === undefined && needsLook(asked, checked))) return "look";
       const { specs } = checked.pinned;
       const push = seen === undefined ? checked.push : await checkPush(asked, specs);
-      if (!push.ok || !checked.push.ok || !sameRules(push, checked.push)) return "look";
+      const now = seen === undefined ? asked : review(asked);
+      if (!push.ok || now === null || !stillAsShown(asked, checked, now, push)) return "look";
       const cluster = fleet?.cluster;
       if (cluster === null || cluster === undefined) throw new Error("The server this browser entered by holds no Sealing Key, which a version signs for.");
       const signed = await signDeploy({ cluster, namespace, specs, rules: push.asked }, (bundle) => approve({
@@ -143,6 +143,7 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
       void import("@ployz/sdk/authority");
       const prepared = review(null)?.prepared;
       void queryClient.prefetchQuery(heldRulesQuery(fleet));
+      void queryClient.prefetchQuery(repositoryNamesQuery(organizationSlug));
       if (prepared?.kind === "ready") void queryClient.prefetchQuery(tagPinsQueryOptions(organizationSlug, prepared.tags));
     },
     start: (of: Part | null = null) => {
