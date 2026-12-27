@@ -91,7 +91,7 @@ async function openPage(settled: boolean, path = "?details=true", held: { rules:
     const silent = { call: async (_command: string) => await new Promise<object>(() => {}) } as Machine;
     const settledFleet = new Fleet([{ id: "1".repeat(32), name: "one", region: null, machine: silent, problem: null }], KEY, true, "visit");
     for (const each of [fleet, settledFleet]) {
-      client.setQueryData(serviceVersionsQuery(each, serviceId("web")).queryKey, [{ digest: `sha256:${"9".repeat(64)}`, spec: running("web").resolved_spec, signed: [] }]);
+      client.setQueryData(serviceVersionsQuery(each, serviceId("web")).queryKey, [{ digest: `sha256:${"9".repeat(64)}`, spec: { ...running("web").resolved_spec, container: { ...running("web").resolved_spec.container, image: image("9") } }, signed: [], kept_at: 1, buildGone: false }]);
     }
     rerender(page(settledFleet));
   };
@@ -176,20 +176,24 @@ it("deploys a change this page's last read of the Servers doesn't fit, once a fr
   await waitFor(() => expect(prompted).toHaveBeenCalledOnce());
 });
 
-it("turns a branch on again from one Service's page for all it stopped, beside nothing staged, and builds it at once", async () => {
+it.each([
+  { live: [], covers: "db, web" },
+  { live: ["slow"], covers: "db, slow, web" },
+])("turns a branch on again from one Service's page for all it stopped, beside nothing staged, and builds only those at once, while $live already deploys", async ({ live, covers }) => {
   vi.spyOn(approval, "approve").mockImplementation(async ({ answer }) => answer(async (body) => ({ body, signatures: [] })));
   const handOff = vi.spyOn(functions, "handOffDeployServerFn").mockResolvedValue({ handedOff: true });
   const { autoDeployRuleEndBody } = await import("@ployz/sdk/authority");
   const [on] = await ruleFor("web", "db", "gone");
   if (on === undefined) throw new Error("no rule");
   const { rule } = JSON.parse(on.rule.body);
+  const added = live.length === 0 ? [] : await ruleFor(...live);
   const end = autoDeployRuleEndBody({ namespace: NAMESPACE, rules: [on.rule], sources: [], target: [] }, { rule, issued_at: Date.now(), signer: "passkey" });
-  const { unstage } = await openPage(true, `/services/${serviceId("web")}`, { rules: [{ ...on, rule: { body: end.body, signatures: [] } }] }, [], `ployz-build/web@sha256:${"1".repeat(64)}`);
+  const { unstage } = await openPage(true, `/services/${serviceId("web")}`, { rules: [{ ...on, rule: { body: end.body, signatures: [] } }, ...added] }, [], `ployz-build/web@sha256:${"1".repeat(64)}`);
 
   await unstage();
   fireEvent.click(await screen.findByRole("button", { name: "Turn on deploy on push from acme/shop main" }));
   const details = await screen.findByRole("region", { name: "Resource inspector" });
-  expect((await within(details).findByText(/^Deploy on push:/u)).textContent).toBe("Deploy on push: acme/shop main → db, web. Anyone who can push to main can ship to them.");
+  expect((await within(details).findByText(/^Deploy on push:/u)).textContent).toBe(`Deploy on push: acme/shop main → ${covers}. Anyone who can push to main can ship to them.`);
   expect(within(details).getByText(/^Deploys the newest commit on/u)).toBeTruthy();
   expect(within(within(details).getByRole("list", { name: "Services" })).getAllByRole("listitem").map((line) => line.textContent)).toEqual([
     expect.stringMatching(/^db: Dockerfile/u), expect.stringMatching(/^web: Dockerfile/u),
@@ -201,7 +205,7 @@ it("turns a branch on again from one Service's page for all it stopped, beside n
   expect(sent).toMatchObject({ builds: [{ repositoryId: 42, branch: "main", services: ["db", "web"] }], shipped: JSON.stringify({ namespace: NAMESPACE }), removals: [] });
   const plan = JSON.parse(sent?.plan ?? "");
   expect([plan.specs, plan.versions]).toEqual([[], []]);
-  expect(plan.rules.map((signed: RuleInstall) => JSON.parse(signed.rule.body))).toMatchObject([{ rule, ended: false, services: [{ name: "db" }, { name: "web" }] }]);
+  expect(plan.rules.map((signed: RuleInstall) => JSON.parse(signed.rule.body))).toMatchObject([{ ended: false, services: covers.split(", ").map((name) => ({ name })) }]);
 });
 
 it("keeps a Service whose first build runs on deploy on push when another's settings are signed, and names one that was discarded", async () => {
@@ -209,7 +213,7 @@ it("keeps a Service whose first build runs on deploy on push when another's sett
   const slow = { ...api, name: "slow", container: { ...api.container, image: "ployz-build/slow:pending" } } as RequestedServiceSpec;
   await openPage(true, "?details=true", held, [slow]);
   const line = () => screen.findByText(/^Deploy on push:/u).then((found) => found.textContent);
-  expect(await line()).toBe("Deploy on push: acme/shop main → slow, web");
+  expect(await line()).toBe("Deploy on push: acme/shop main → slow, web.");
 
   cleanup();
   await openPage(true, "?details=true", held);

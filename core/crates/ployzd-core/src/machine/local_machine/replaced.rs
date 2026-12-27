@@ -183,7 +183,8 @@ impl LocalMachine {
     ) -> Result<Option<KeptServiceVersion>, Error> {
         let kept = self.docker()?.specs().kept_versions(service_id).await;
         let mut kept = kept.map_err(crate::docker::Error::from)?.into_iter();
-        let Some(mut kept) = kept.find(|kept| kept.digest == digest) else {
+        let Some(mut kept) = kept.find(|kept| kept.digest == digest && !kept.signed.is_empty())
+        else {
             return Ok(None);
         };
         kept.signed.insert(0, version.clone());

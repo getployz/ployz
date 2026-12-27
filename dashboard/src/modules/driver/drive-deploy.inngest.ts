@@ -6,7 +6,7 @@ import { attemptRunLifecycle } from "#/modules/inngest/attempt-lifecycle";
 import { type EffectRunner, runInngestEffect } from "#/modules/inngest/run.server";
 import { closeLostDrive } from "./branch-ship.server";
 import { allLanded, closeLostPlan, dropBuilds, heldBranches, listFollowedOrganizationIds, readReplaced, runDrive, shipOvertaken } from "./drive.server";
-import { type BranchToShip, branchLane, type DriveAsk, DRIVE_LIMIT_HOURS, driveRequested, headKey, planKey } from "./driver.events";
+import { type BranchBuild, type BranchToShip, branchLane, type DriveAsk, DRIVE_LIMIT_HOURS, driveRequested, headKey, planKey } from "./driver.events";
 
 /** How often a registry rule's tags are read again. */
 const FOLLOW_EVERY_MINUTES = 5;
@@ -17,11 +17,11 @@ type Asked = ReturnType<typeof driveRequested.create>["data"];
 const STOPPED = "The rest of the deploy stopped first, so it wasn't built.";
 
 /** Ship each branch's newest commit in the branch's own lane, so it reads the head once earlier pushes are done. */
-async function shipHeads(step: DriveStep, asked: Asked, branches: readonly BranchToShip[]) {
+async function shipHeads(step: DriveStep, asked: Asked, branches: readonly BranchBuild[]) {
   if (branches.length === 0) return;
-  await step.sendEvent("ship-heads-after-queued-pushes", branches.map(({ repositoryId, branch }) => driveRequested.create({
+  await step.sendEvent("ship-heads-after-queued-pushes", branches.map(({ repositoryId, branch, services }) => driveRequested.create({
     organizationId: asked.organizationId, key: headKey(asked.key, { repositoryId, branch }),
-    lane: branchLane(asked.organizationId, repositoryId, branch), ask: { kind: "head", repositoryId, branch },
+    lane: branchLane(asked.organizationId, repositoryId, branch), ask: { kind: "head", repositoryId, branch, services },
   })));
 }
 
@@ -38,14 +38,14 @@ async function handOutRules(step: DriveStep, asked: Asked, ask: Extract<DriveAsk
   const report = handedOut.status === "fulfilled" && "report" in handedOut.value ? handedOut.value.report : null;
   const held = report === null ? [] : heldBranches(report);
   const isHeld = (build: BranchToShip) => held.some((branch) => sameBranch(branch, build));
-  const ships = ask.builds?.filter(isHeld) ?? held;
+  const ships: readonly BranchBuild[] = ask.builds?.filter(isHeld) ?? held;
   const after = ask.plan === undefined ? asked.key : planKey(asked.key);
   if (ask.plan === undefined) await shipHeads(step, asked, ships);
   else {
-    const others = held.filter((branch) => !ships.some((ship) => sameBranch(ship, branch)));
+    const overtakes = held.filter((branch) => !ships.some((ship) => ship.services === undefined && sameBranch(ship, branch)));
     let plan: Extract<DriveAsk, { kind: "signed" }> = { kind: "signed", ...ask.plan };
     if (ships.length > 0) plan = { ...plan, ships };
-    if (others.length > 0) plan = { ...plan, overtakes: others };
+    if (overtakes.length > 0) plan = { ...plan, overtakes };
     await step.sendEvent("queue-plan", driveRequested.create({ ...asked, key: after, ask: plan }));
   }
   const refused = report === null ? [] : ask.builds?.filter((build) => !isHeld(build)) ?? [];

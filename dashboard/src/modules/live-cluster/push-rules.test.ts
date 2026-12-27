@@ -17,7 +17,7 @@ const fleet = (...answers: ReadonlyArray<HeldRules["held"] | Error>) => new Flee
   machine: asTestDouble<Machine>()({ call: async () => { if (answer instanceof Error) throw answer; return { rules: answer }; } }),
 })), CLUSTER);
 const live = (servers: Fleet, runs: ReadonlyArray<string> = ["web"], read: Partial<LiveNamespace> = { complete: true }) => asTestDouble<LiveNamespace>()({
-  fleet: servers, installed: [], lastRan: null, services: runs.map((name) => ({ id: name, name, copies: [] })), ...read,
+  fleet: servers, installed: [], lastRan: null, unanswered: [], services: runs.map((name) => ({ id: name, name, copies: [] })), ...read,
 });
 const old = () => Object.assign(new Error("unknown command"), { code: "unsupported" });
 

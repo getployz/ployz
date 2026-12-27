@@ -1,12 +1,12 @@
 //! `ployz history` and `ployz deployment`: what each Server keeps of an Environment's
 //! Services, read from every Server that answers. A Server keeps the last signed versions
-//! it created a copy under, and how its last creations ended. `history restore` stages the
+//! and pushes it created a copy under, and how its last creations ended. `history restore` stages the
 //! change from what runs back to a kept version, which `ployz deploy` signs like any other.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use clap::ArgMatches;
-use ployz_core::authority::{PayloadDigest, Timestamp};
+use ployz_core::authority::{CommitSha, PayloadDigest, Timestamp};
 use ployz_core::patch::{ServiceChange, edits_to};
 use ployz_core::{
     CreationOutcome, DeploymentLogId, Hint, ListDeployHistoryRequest, ListServiceVersionsRequest,
@@ -26,20 +26,23 @@ use crate::ui::{self, Answer, Done, Gaps, Table};
 struct ServiceHistory {
     service: ServiceName,
     service_id: ServiceId,
-    /// Newest first, one row per signed spec.
+    /// Newest first, one row per spec.
     versions: Vec<Version>,
     /// Every creation a Server recorded, newest first.
     #[serde(skip)]
     records: Vec<Record>,
 }
 
-/// A spec the Servers created copies of under signed versions.
+/// A spec the Servers created copies of under signed versions or for a push.
 #[derive(Serialize)]
 struct Version {
     digest: PayloadDigest,
     image: String,
     /// The signer's clock when it signed the newest version kept for it.
     signed_at: Option<Timestamp>,
+    /// The commit a push built it from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    commit: Option<CommitSha>,
     /// When a Server last created a copy under it, on that Server's clock.
     kept_at: Timestamp,
     /// The Servers that keep it.
@@ -170,12 +173,14 @@ async fn read(
                     digest: row.digest,
                     image: row.spec.container.image.clone(),
                     signed_at,
+                    commit: row.commit,
                     kept_at: row.kept_at,
                     servers: BTreeSet::new(),
                     running: runs_only(&running, &row.spec),
                     spec: row.spec.clone(),
                 });
                 version.servers.insert(server.clone());
+                version.commit = version.commit.or(row.commit);
                 if row.kept_at > version.kept_at {
                     version.kept_at = row.kept_at;
                     version.signed_at = signed_at.or(version.signed_at);
@@ -239,7 +244,9 @@ pub(super) fn history(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
             }
         }
         let mut table = Table::new(
-            ["SERVICE", "VERSION", "IMAGE", "SIGNED", "SERVERS", "STATE"],
+            [
+                "SERVICE", "VERSION", "COMMIT", "IMAGE", "SIGNED", "SERVERS", "STATE",
+            ],
             "No Service runs here yet, so no Server keeps a version.",
         );
         for history in &histories {
@@ -247,6 +254,7 @@ pub(super) fn history(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
                 table.row([
                     history.service.to_string(),
                     short(&version.digest),
+                    (version.commit).map_or_else(|| "-".into(), |commit| commit.short()),
                     version.image.clone(),
                     version.signed_at.map_or_else(|| "-".into(), when),
                     super::joined(&version.servers.iter().collect::<Vec<_>>()),
