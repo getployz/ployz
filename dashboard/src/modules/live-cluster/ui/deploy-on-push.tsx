@@ -46,26 +46,48 @@ const Source = ({ repository, branch }: Pick<BranchRule, "repository" | "branch"
   <span className="font-mono text-xs wrap-anywhere">{repository} {branch}</span>;
 
 const stillDeploys = (servers: ReadonlyArray<string>) => `${listNames([...servers])} still ${servers.length === 1 ? "deploys" : "deploy"} each push`;
+const onceBack = (servers: ReadonlyArray<string>) => `once ${servers.length === 1 ? "it's" : "they're"} back`;
+
+/** Whether a branch has a line: a finished turn-off has none, and one still waited on only once every Server had its chance to answer. */
+const hasLine = ({ state }: BranchRule, settled: boolean) =>
+  state.kind === "on" || (state.kind === "turning_off" && (settled || state.on.length > 0));
 
 /** Whether pushes deploy, only as the Servers answered it. */
-function RuleState({ rule, settled }: { rule: BranchRule; settled: boolean }) {
-  const { ended, on, silent, services } = rule;
-  if (!ended) return <p className="text-sm">Each push to <Source {...rule} /> deploys {listNames([...services])}.</p>;
-  if (on.length > 0) return <p className="text-sm text-warning">Turned off, but {stillDeploys(on)} to <Source {...rule} />.</p>;
-  if (!settled && silent.length > 0) return <p className="text-sm text-muted-foreground">Asking {listNames([...silent])} about <Source {...rule} />.</p>;
+function RuleState({ rule }: { rule: BranchRule }) {
+  const { state, services } = rule;
+  if (state.kind === "off") return null;
+  if (state.kind === "on") return <p className="text-sm">Each push to <Source {...rule} /> deploys {listNames([...services])}.</p>;
+  if (state.on.length > 0) return <p className="text-sm text-warning">Turned off, but {stillDeploys(state.on)} to <Source {...rule} />.</p>;
   return (
-    <>
-      <p className="text-sm text-muted-foreground">Off for <Source {...rule} />.</p>
-      {silent.length > 0 ? <p className="text-xs text-warning">{listNames([...silent])} didn't answer. It turns off there once {silent.length === 1 ? "it's" : "they're"} back.</p> : null}
-    </>
+    <p className="text-sm text-warning">
+      Turning off for <Source {...rule} />. {listNames([...state.silent])} didn't answer. It turns off there {onceBack(state.silent)}.
+    </p>
   );
 }
+
+/** Why Servers still deploy a branch someone just turned off, or null when its own line says all there is. */
+function whyStillOn(before: BranchRule, { state, generation }: BranchRule, reason: string | null): string | null {
+  if (state.kind === "off") return null;
+  if (state.kind === "on" && generation > before.generation) return "Someone turned this on again, so it's still on.";
+  if (state.on.length > 0) return `${stillDeploys(state.on)}. ${reason ?? "Try again."}`;
+  if (state.kind === "turning_off") return null;
+  return `${listNames([...state.silent])} didn't answer, so pushes still deploy there. Turn it off again ${onceBack(state.silent)}.`;
+}
+
+/** What a tap asks for: the person's signature, then Cloud to carry it, whose answer says why a Server refused and nothing more. */
+type Tap = {
+  readonly sign: typeof signEnd;
+  readonly turnOffServerFn: (sent: { data: { organizationSlug: string; install: string } }) => Promise<ReadonlyArray<{ readonly machine: string; readonly message: string }>>;
+};
+const TAP: Tap = { sign: signEnd, turnOffServerFn: (sent) => turnOffDeployOnPushServerFn(sent) };
+
+const canTurnOff = ({ state }: BranchRule) => state.kind === "on" || (state.kind === "turning_off" && state.on.length > 0);
 
 /**
  * Turn a branch off with the person's passkey. Cloud carries what they signed; whether it is off is then read from each
  * Server, so nothing here takes Cloud's word for it.
  */
-function TurnOff({ rule, settled, service }: { rule: BranchRule; settled: boolean; service?: string }) {
+function TurnOff({ rule, settled, service, tap = TAP }: { rule: BranchRule; settled: boolean; service?: string; tap?: Tap }) {
   const { organizationSlug } = useLiveCluster();
   const fleet = useFleet();
   const queryClient = useQueryClient();
@@ -73,19 +95,23 @@ function TurnOff({ rule, settled, service }: { rule: BranchRule; settled: boolea
   const source = `${rule.repository} ${rule.branch}`;
   const turnOff = useMutation({
     mutationFn: async () => {
-      const install = JSON.stringify(await signEnd(rule));
-      const missed = await turnOffDeployOnPushServerFn({ data: { organizationSlug, install } });
-      const held = await queryClient.fetchQuery({ ...branchRulesQuery(fleet, rule.namespace), staleTime: 0 });
-      const now = held.rules.find((one) => one.rule === rule.rule);
-      const reasons = missed.filter(({ machine }) => fleet?.servers.some(({ id, name }) => id === machine && now?.on.includes(name)));
-      return { on: now?.on ?? [], silent: now?.silent ?? [], reason: reasons[0]?.message ?? null };
+      const install = JSON.stringify(await tap.sign(rule));
+      const missed = await tap.turnOffServerFn({ data: { organizationSlug, install } });
+      const query = branchRulesQuery(fleet, rule.namespace);
+      const begunBeforeTheEnd = { queryKey: query.queryKey };
+      await queryClient.cancelQueries(begunBeforeTheEnd);
+      const { rules } = await queryClient.fetchQuery({ ...query, staleTime: 0 });
+      const now = rules.find((one) => one.rule === rule.rule) ?? rule;
+      const { state } = now;
+      const refused = missed.find(({ machine }) => state.kind !== "off" && fleet?.servers.some(({ id, name }) => id === machine && state.on.includes(name)));
+      return { now, why: whyStillOn(rule, now, refused?.message ?? null) };
     },
-    onSuccess: ({ on, silent }) => {
-      if (on.length === 0 && silent.length === 0) toast.success(`Pushes to ${source} no longer deploy.`);
+    onSuccess: ({ now }) => {
+      if (now.state.kind === "off") toast.success(`Pushes to ${source} no longer deploy.`);
       void queryClient.invalidateQueries({ queryKey: pushedServicesQueryOptions(organizationSlug, rule.namespace, true).queryKey });
     },
   });
-  const left = turnOff.data;
+  const why = turnOff.data?.why ?? null;
   const others = rule.services.filter((name) => name !== service);
   return (
     <div className="flex flex-col gap-2">
@@ -103,8 +129,7 @@ function TurnOff({ rule, settled, service }: { rule: BranchRule; settled: boolea
         <ProblemAlert organizationSlug={organizationSlug} from="deploy"
           problem={problemOf(turnOff.error, (error) => toErrorMessage(error, "Couldn't check whether it's off. Try again."))} />
       ) : null}
-      {left !== undefined && left.on.length > 0
-        ? <p role="alert" className="text-sm text-destructive">{stillDeploys(left.on)}. {left.reason ?? "Try again."}</p> : null}
+      {why === null ? null : <p role="alert" className="text-sm text-destructive wrap-anywhere">{why}</p>}
       <ConfirmDialog
         open={asking}
         onOpenChange={setAsking}
@@ -132,11 +157,12 @@ function useBranchRules(namespace: string) {
   const pushed = useQuery(pushedServicesQueryOptions(organizationSlug, namespace, offered)).data ?? [];
   const lastOf = (rule: BranchRule, service: string) => pushed.find((one) =>
     one.service === service && one.repositoryId === rule.repositoryId && one.branch === rule.branch)?.last ?? null;
-  return { offered, rules: rules.data?.rules ?? [], settled: rules.data?.fleet.settled === true, unread: rules.isError && rules.data === undefined, lastOf };
+  const settled = rules.data?.fleet.settled === true;
+  return { offered, rules: rules.data?.rules.filter((rule) => hasLine(rule, settled)) ?? [], settled, unread: rules.isError && rules.data === undefined, lastOf };
 }
 
 /** One Service's own branch in the inspector: whether pushes deploy it, how the last one went, and Turn off. */
-export function ServiceDeployOnPush({ namespace, service }: { namespace: string; service: string }) {
+export function ServiceDeployOnPush({ namespace, service, tap }: { namespace: string; service: string; tap?: Tap }) {
   const { offered, rules, settled, unread, lastOf } = useBranchRules(namespace);
   const covering = rules.filter((rule) => rule.services.includes(service));
   if (!offered || (covering.length === 0 && !unread)) return null;
@@ -148,9 +174,9 @@ export function ServiceDeployOnPush({ namespace, service }: { namespace: string;
         const last = lastOf(rule, service);
         return (
           <div key={rule.rule} className="flex flex-col gap-2">
-            <RuleState rule={rule.ended ? rule : { ...rule, services: [service] }} settled={settled} />
-            {last !== null && !rule.ended ? <LastPushLine last={last} /> : null}
-            {!rule.ended || rule.on.length > 0 ? <TurnOff rule={rule} settled={settled} service={service} /> : null}
+            <RuleState rule={{ ...rule, services: [service] }} />
+            {last !== null && rule.state.kind === "on" ? <LastPushLine last={last} /> : null}
+            {canTurnOff(rule) ? <TurnOff rule={rule} settled={settled} service={service} tap={tap} /> : null}
           </div>
         );
       })}
@@ -158,7 +184,7 @@ export function ServiceDeployOnPush({ namespace, service }: { namespace: string;
   );
 }
 
-/** Every branch that deploys the Environment on push, above its history. */
+/** Every branch that deploys the Environment on push, or that a Server hasn't confirmed off, above its history. */
 export function EnvironmentDeployOnPush({ namespace }: { namespace: string }) {
   const { rules, settled, lastOf } = useBranchRules(namespace);
   if (rules.length === 0) return null;
@@ -168,12 +194,12 @@ export function EnvironmentDeployOnPush({ namespace }: { namespace: string }) {
       <ul className="flex flex-col gap-4">
         {rules.map((rule) => (
           <li key={rule.rule} className="flex flex-col gap-2">
-            <RuleState rule={rule} settled={settled} />
-            {rule.ended ? null : rule.services.map((service) => {
+            <RuleState rule={rule} />
+            {rule.state.kind !== "on" ? null : rule.services.map((service) => {
               const last = lastOf(rule, service);
               return last === null ? null : <LastPushLine key={service} last={last} service={rule.services.length > 1 ? service : undefined} />;
             })}
-            {!rule.ended || rule.on.length > 0 ? <TurnOff rule={rule} settled={settled} /> : null}
+            {canTurnOff(rule) ? <TurnOff rule={rule} settled={settled} /> : null}
           </li>
         ))}
       </ul>
