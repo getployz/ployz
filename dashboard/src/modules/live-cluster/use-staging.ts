@@ -1,6 +1,6 @@
 import type { Patch } from "@ployz/sdk";
 import { dropShipped } from "@ployz/sdk/config";
-import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { stageDraftEditServerFn, stageGithubServiceServerFn } from "#/modules/drafts/drafts.functions";
 import type { StageAction, Staging } from "#/modules/drafts/drafts.server";
@@ -16,6 +16,9 @@ const NO_BUILDS: FirstBuilds = {};
 
 export const stagingKey = (namespace: string) => ["stage", namespace] as const;
 export const deployKey = (namespace: string) => ["deploy", namespace] as const;
+
+/** Whether a Deploy is being signed that Cloud doesn't hold yet: a value set back now would leave staging and still go live. */
+export const useSigning = (namespace: string) => useIsMutating({ mutationKey: deployKey(namespace) }) > 0;
 
 /** Show the staging an edit `saved`, and read the Servers again, so the next Deploy is signed over what the last one landed. */
 export function showSaved(client: QueryClient, organizationSlug: string, saved: Staging) {
