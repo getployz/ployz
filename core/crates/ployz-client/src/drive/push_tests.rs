@@ -10,12 +10,11 @@ use ployz_core::{
     BridgeEndpointCapacity, ContainerList, ContainerObservation, ContainerRuntimeObservation,
     ContainerWant, DeployLeaseAcquired, DeployLeaseId, DeploymentLogId, HeldRules,
     LocalMachinePhase, Machine, MachineDetails, MachineList, MachineObservation,
-    MembershipObservation, Namespace, OpaquePayload, RequestedServiceSpec, RestartPolicy, Row,
-    RowOp, RpcError, RpcRequestBody, RpcResponse, RuleInstall, RunTarget, RuntimeChange, ServiceId,
-    ServiceMode, ServiceName, TelemetryObservation,
+    MembershipObservation, Namespace, OpaquePayload, Row, RowOp, RpcError, RpcRequestBody,
+    RpcResponse, RuleInstall, RunTarget, RuntimeChange, ServiceId, ServiceMode, ServiceName,
+    TelemetryObservation,
     authority::{AutoDeployRule, CommitSha, Signed, Signer},
     op,
-    patch::{Base, Change, Edit, Patch, overlay},
 };
 use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status, Streaming};
@@ -256,6 +255,10 @@ async fn a_service_whose_server_is_off_starts_elsewhere_under_its_own_id() {
 /// Deploy's settings back out. The person who signed is told instead, and nothing starts.
 #[tokio::test(start_paused = true)]
 async fn a_signed_change_never_takes_back_a_setting_deployed_since() {
+    use ployz_core::{
+        RequestedServiceSpec, RestartPolicy,
+        patch::{Base, Change, Edit, Patch, overlay},
+    };
     let [up, _] = servers();
     let read = || {
         requested(ServiceMode::Replicated {
