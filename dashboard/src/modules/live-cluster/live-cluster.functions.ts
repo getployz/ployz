@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { Schema } from "effect";
+import { pushedServices, turnOffDeployOnPush } from "#/modules/live-cluster/deploy-on-push.server";
 import { browserTerms, dropRanStaging, environmentStaging, handOffDeploy, pinTags, trustBrowserKey } from "#/modules/live-cluster/live-cluster.server";
 import { controlService } from "#/modules/live-cluster/service-control.server";
 import { authenticated, OrganizationSlugInput, runActor, strictValidator } from "#/server/tanstack";
@@ -56,3 +57,13 @@ export const controlServiceServerFn = createServerFn({ method: "POST" })
     action: Schema.Literals(["restart", "stop", "start"]),
   })))
   .handler(({ context, data }) => runActor(context, controlService(context.actor, data)));
+
+export const pushedServicesServerFn = createServerFn({ method: "GET" })
+  .middleware(authenticated)
+  .validator(strictValidator(Schema.Struct({ ...OrganizationSlugInput.fields, namespace: Namespace })))
+  .handler(({ context, data }) => runActor(context, pushedServices(context.actor, data)));
+
+export const turnOffDeployOnPushServerFn = createServerFn({ method: "POST" })
+  .middleware(authenticated)
+  .validator(strictValidator(Schema.Struct({ ...OrganizationSlugInput.fields, install: JsonText })))
+  .handler(({ context, data }) => runActor(context, turnOffDeployOnPush(context.actor, data)));
