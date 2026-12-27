@@ -5,7 +5,7 @@ import { Effect, Schema } from "effect";
 import { Inngest } from "inngest";
 import { expect, it, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
-import { dropShippedStaging, editStaging, readStaging, saveStaging } from "#/modules/drafts/drafts.server";
+import { dropShippedStaging, editStaging, endHandOff, handOffStaging, readStaging, saveStaging } from "#/modules/drafts/drafts.server";
 import { GithubAuthority } from "#/modules/github/github-authority.server";
 import { GithubApi, GithubReadLimited } from "#/modules/github/github-observation.api";
 import { linkGithubInstallation, upsertCachedGithubRepositories } from "#/modules/github/github.repository";
@@ -310,6 +310,121 @@ it("tells the driver which earlier deploys set the same field, and stages it fro
     // Staged again later, it counts from what runs: anyone may have changed it since.
     await stage(image("3", "4"));
     expect((await deploy()).after).toBeUndefined();
+  } finally { await harness.stop(); }
+});
+
+it("keeps a value set back while the Deploy that changed it runs, until that Deploy ended or it is deployed itself", async () => {
+  const harness = await startPostgresTestHarness();
+  try {
+    const [shop, ada] = [randomUUID(), randomUUID()];
+    await harness.pool.query("insert into organization(id,name,slug) values($1,'Shop','shop')", [shop]);
+    await harness.pool.query("insert into \"user\"(id,name,email) values($1,'Ada','ada@example.com')", [ada]);
+    await harness.pool.query("insert into member(user_id,organization_id,role) values($1,$2,'owner')", [ada, shop]);
+    const inngest = new Inngest({ id: "driver-test" });
+    const send = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
+    const web = "1".repeat(32);
+    const grace = (from: number, to: number): PatchEdit => ({ stop_timeout: { from, to } });
+    const patch = (...edits: PatchEdit[]): Patch => ({ namespace: "shop", services: { [web]: { edit: { name: "web", edits } } } });
+    const nothing: Patch = { namespace: "shop" };
+    const stage = (from: number, to: number) => harness.runEffect(editStaging(shop, "shop", [{ stage: { service_id: web, name: "web", edit: grace(from, to) } }], { kind: "person", userId: ada }));
+    const staging = () => harness.runEffect(readStaging(shop, "shop"));
+    const lanes: string[] = [];
+    const deploy = async () => {
+      await harness.runEffect(handOffSignedPlan({ userId: ada }, {
+        organizationId: shop, key: randomUUID(), namespace: "shop", specs: [{ name: "web" }], versions: [], shipped: JSON.stringify((await staging()).patch),
+      }).pipe(Effect.provideService(InngestClient, inngest)));
+      const event = send.mock.lastCall?.[0] as ReturnType<typeof driveRequested.create> | undefined;
+      if (event?.data.ask.kind !== "signed") throw new Error("no signed drive");
+      lanes.push(event.data.lane);
+      return event.data.ask;
+    };
+    type Run = DriveReport["deploys"][number];
+    const asked: Drive[] = [];
+    const end = (ask: Awaited<ReturnType<typeof deploy>>, ended: Run["ended"]) => harness.runEffect(runDrive(shop, ask, "k").pipe(
+      Effect.provideService(GithubApi, fakeGithubApiBy(() => undefined).service),
+      Effect.provideService(GithubAuthority, fakeGithubAuthority().service),
+      Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()({
+        open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({
+          drive: (drive: Drive) => Effect.sync(() => { asked.push(drive); return { rules: [], deploys: [asTestDouble<Run>()({ ended })] }; }),
+        }) }),
+      })),
+    ));
+    const landed = asTestDouble<Run["ended"]>()({ status: "unchanged", left_behind: [] });
+    const refused = asTestDouble<Run["ended"]>()({ status: "refused", message: "machine-2 can't be reached." });
+
+    // Nothing deploys: setting it back is a change undone.
+    await stage(30, 40);
+    expect((await stage(30, 30)).patch).toEqual(nothing);
+
+    await stage(30, 40);
+    const first = await deploy();
+    expect((await stage(30, 30)).patch).toEqual(patch(grace(40, 30)));
+    // Again and again, the last value is what stays staged.
+    expect((await stage(40, 40)).patch).toEqual(patch(grace(30, 40)));
+    expect((await stage(30, 30)).patch).toEqual(patch(grace(40, 30)));
+    const second = await deploy();
+    await end(first, landed);
+    expect(await staging()).toMatchObject({ patch: patch(grace(40, 30)), landing: [patch(grace(40, 30))] });
+    await end(second, landed);
+    // Without the first, the driver would take its value for someone else's.
+    const drive = asked.at(-1);
+    expect(drive?.kind === "signed" ? drive.after?.map((one): Patch => JSON.parse(one)) : drive).toMatchObject([patch(grace(30, 40))]);
+    expect(await staging()).toMatchObject({ patch: nothing, landing: [] });
+
+    // 30, 41, 62, 41: the last one equals what the first of them runs, while the second is still on its way.
+    await stage(30, 41);
+    const a = await deploy();
+    await stage(30, 62);
+    const b = await deploy();
+    await stage(30, 41);
+    await end(a, landed);
+    expect((await staging()).patch).toEqual(patch(grace(30, 41)));
+    await end(b, landed);
+    expect((await staging()).patch).toEqual(patch(grace(62, 41)));
+    // One lane, or the first could land last.
+    expect(new Set(lanes.slice(-2)).size).toBe(1);
+
+    // A refused one is over too, so what it would have set no longer holds the change in staging.
+    await end(await deploy(), landed);
+    await stage(41, 50);
+    const never = await deploy();
+    await stage(41, 41);
+    await end(never, refused);
+    expect(await staging()).toMatchObject({ patch: patch(grace(50, 41)), landing: [], problem: null });
+    await harness.runEffect(dropShippedStaging(shop, "shop", JSON.stringify(patch(grace(50, 41)))));
+    await stage(41, 50);
+    const lost = await deploy();
+    await harness.runEffect(closeLostPlan(shop, "k", lost));
+    expect((await staging()).landing).toEqual([]);
+  } finally { await harness.stop(); }
+});
+
+it("has a Deploy wait only for an unfinished one that leaves a Service of its with other settings", async () => {
+  const harness = await startPostgresTestHarness();
+  try {
+    const shop = randomUUID();
+    await harness.pool.query("insert into organization(id,name,slug) values($1,'Shop','shop')", [shop]);
+    await harness.runEffect(editStaging(shop, "shop", [], { kind: "import" }));
+    const sets = (services: Record<string, number>): Patch => ({ namespace: "shop", services: Object.fromEntries(
+      Object.entries(services).map(([name, to]) => [(name === "web" ? "1" : "2").repeat(32), { edit: { name, edits: [{ stop_timeout: { from: 30, to } }] } }]),
+    ) });
+    const laneOf = (patch: Patch, own: string) => harness.runEffect(Effect.map(handOffStaging(shop, "shop", JSON.stringify(patch), own), ({ lane }) => lane));
+    const end = (patch: Patch) => harness.runEffect(endHandOff(shop, "shop", JSON.stringify(patch)));
+
+    expect(await laneOf(sets({ web: 40 }), "a")).toBe("a");
+    expect(await laneOf(sets({ db: 40 }), "b")).toBe("b");
+    // The first one's change is still staged, so it goes along with the next Service's.
+    expect(await laneOf(sets({ web: 40, db: 40 }), "c")).toBe("c");
+    await end(sets({ web: 40, db: 40 }));
+    expect(await laneOf(sets({ web: 41 }), "d")).toBe("a");
+    expect(await laneOf({ namespace: "shop", services: { ["2".repeat(32)]: { remove: { name: "db" } } } }, "e")).toBe("b");
+    // Over two of them, it waits for the newest.
+    expect(await laneOf(sets({ web: 42, db: 42 }), "f")).toBe("b");
+
+    // Its end also ends what ran before it in its lane, though nobody noted that.
+    await end(sets({ web: 42, db: 42 }));
+    expect(await laneOf(sets({ db: 43 }), "g")).toBe("g");
+    expect(await laneOf(sets({ web: 43 }), "h")).toBe("a");
   } finally { await harness.stop(); }
 });
 

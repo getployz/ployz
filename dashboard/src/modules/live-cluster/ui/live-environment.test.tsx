@@ -5,8 +5,11 @@ import type { Machine } from "@ployz/sdk/browser";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { toast } from "sonner";
 import { afterEach, expect, it, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
+import * as drafts from "#/modules/drafts/drafts.functions";
+import type { Staging } from "#/modules/drafts/drafts.server";
 import { containerFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import { organizationStateQueryOptions } from "#/modules/organization/organization-state.queries";
 import * as approval from "#/modules/passkeys/passkey-approval";
@@ -35,11 +38,12 @@ const running = (name: string, runs = image("1")) => {
 };
 const { service_id: _, ...api } = running("api").resolved_spec;
 const greeting = { namespace: NAMESPACE, services: { [serviceId("web")]: { edit: { name: "web", edits: [{ var: { key: "GREETING", from: null, to: "two" } }] } } } } as Patch;
-const staged = (...names: string[]) => ({
-  namespace: NAMESPACE, sources: {}, revision: names.length, updatedAt: null, author: null, problem: null, handed: [],
+const toImage = (from: string, to: string): Patch => ({ namespace: NAMESPACE, services: { [serviceId("web")]: { edit: { name: "web", edits: [{ image: { from: image(from), to: image(to) } }] } } } });
+const staged = (...names: string[]): Staging => ({
+  namespace: NAMESPACE, sources: {}, revision: names.length, updatedAt: null, author: null, problem: null, handed: [], landing: [],
   patch: { namespace: NAMESPACE, services: Object.fromEntries(names.map((name) =>
     [serviceId(name), { edit: { name, edits: [{ image: { from: image("1"), to: image("2") } }] } }])),
-    new: [api] } as Patch,
+    new: [api] },
 });
 
 afterEach(() => {
@@ -58,7 +62,7 @@ async function openPage(settled: boolean, path = "?details=true", held: { rules:
   client.setQueryData(liveNamespaceQuery(fleet, NAMESPACE).queryKey, await readNamespace(fleet, NAMESPACE));
   client.setQueryData(repositoryNamesQuery("ada").queryKey, []);
   client.setQueryData(organizationStateQueryOptions("ada").queryKey, asTestDouble<never>()({ addFromGithub: true }));
-  const stage = (now: ReturnType<typeof staged>) => {
+  const stage = (now: Staging) => {
     vi.spyOn(functions, "environmentStagingServerFn").mockResolvedValue(now);
     client.setQueryData(staging, now);
   };
@@ -110,7 +114,7 @@ async function openPage(settled: boolean, path = "?details=true", held: { rules:
   });
   const rereadRules = () => act(() => client.invalidateQueries({ queryKey: heldRulesQuery(fleet).queryKey }));
   const unstage = () => act(() => stage({ ...staged(), patch: { namespace: NAMESPACE } }));
-  return { settle, firstBuild, unstage, pushLands, rereadRules, restage: (...names: string[]) => act(() => stage(staged(...names))) };
+  return { settle, firstBuild, unstage, pushLands, rereadRules, restage: (...names: string[]) => act(() => stage(staged(...names))), hold: (now: Partial<Staging>) => act(() => stage({ ...staged(), ...now })) };
 }
 
 it("leaves only the Deploy in Details within reach while Details is open, so an edit it doesn't show is never signed", async () => {
@@ -177,11 +181,60 @@ it("deploys a change this page's last read of the Servers doesn't fit, once a fr
 });
 
 it.each([
+  ["set back while the Deploy that changed it still runs", image("1"), toImage("2", "1"), [toImage("1", "2")]],
+  ["changed again once the first Deploy of it landed", image("2"), toImage("1", "3"), []],
+])("deploys an image %s", async (_, runs, patch, landing) => {
+  const prompted = vi.fn(async () => null);
+  Object.defineProperty(navigator, "credentials", { configurable: true, value: { get: prompted } });
+  const { hold } = await openPage(true, "", { rules: [] }, [], runs);
+  await hold({ patch, handed: [toImage("1", "2")], landing });
+  fireEvent.click(await screen.findByRole("button", { name: "Deploy" }));
+  await waitFor(() => expect(prompted).toHaveBeenCalledOnce());
+});
+
+it("stages a setting over the value its page shows, and refuses one that was staged elsewhere since", async () => {
+  const save = vi.spyOn(drafts, "stageDraftEditServerFn").mockImplementation(async () => ({ ...staged(), patch: { namespace: NAMESPACE } }));
+  const { hold } = await openPage(true, `/services/${serviceId("web")}`, { rules: [] });
+  await hold({ patch: { namespace: NAMESPACE } });
+  const type = async (to: string) => {
+    await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>(/^Image/u).value).toBe(image("1")));
+    const box = screen.getByLabelText<HTMLInputElement>(/^Image/u);
+    fireEvent.change(box, { target: { value: to } });
+    await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
+  };
+  const latest = vi.spyOn(functions, "environmentStagingServerFn").mockResolvedValue({ ...staged(), patch: toImage("1", "2") });
+  const refused = vi.spyOn(toast, "error");
+  await type(image("3"));
+  await waitFor(() => expect(refused).toHaveBeenCalledWith("web changed elsewhere. Check it and set yours again."));
+  expect(save).not.toHaveBeenCalled();
+
+  latest.mockResolvedValue({ ...staged(), patch: { namespace: NAMESPACE } });
+  await hold({ patch: { namespace: NAMESPACE } });
+  await type(image("4"));
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+});
+
+it("takes no edit while a Deploy is being signed, so a value set back then isn't unstaged and live all the same", async () => {
+  Object.defineProperty(navigator, "credentials", { configurable: true, value: { get: () => new Promise(() => {}) } });
+  await openPage(true, `/services/${serviceId("web")}`, { rules: [] });
+  const box = await screen.findByLabelText<HTMLInputElement>(/^Image/u);
+  await waitFor(() => expect(box.disabled).toBe(false));
+  fireEvent.click(await screen.findByRole("button", { name: "Deploy" }));
+  await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>(/^Image/u).disabled).toBe(true));
+});
+
+it("keeps a new Service's page open once it runs under its own ID", async () => {
+  const { hold } = await openPage(true, "/services/new:web");
+  await hold({ patch: { namespace: NAMESPACE } });
+  expect(await screen.findByLabelText(/^Image/u)).toBeTruthy();
+});
+
+it.each([
   { live: [], covers: "db, web" },
   { live: ["slow"], covers: "db, slow, web" },
 ])("turns a branch on again from one Service's page for all it stopped, beside nothing staged, and builds only those at once, while $live already deploys", async ({ live, covers }) => {
   vi.spyOn(approval, "approve").mockImplementation(async ({ answer }) => answer(async (body) => ({ body, signatures: [] })));
-  const handOff = vi.spyOn(functions, "handOffDeployServerFn").mockResolvedValue({ handedOff: true });
+  const handOff = vi.spyOn(functions, "handOffDeployServerFn").mockResolvedValue({ handedOff: true, waits: false });
   const { autoDeployRuleEndBody } = await import("@ployz/sdk/authority");
   const [on] = await ruleFor("web", "db", "gone");
   if (on === undefined) throw new Error("no rule");

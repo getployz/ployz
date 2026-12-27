@@ -16,7 +16,7 @@ import { type ConnectedRuntimeClient, OrganizationRuntime } from "#/modules/runt
 import { refusalWords, rpcErrorCode } from "#/modules/runtime/ployz.server";
 import { Database } from "#/server/database.server";
 import { Unavailable, Validation } from "#/server/public-error";
-import { dropShippedStaging, handOffStaging, listDrafts, noteUnshipped, parsePatch } from "#/modules/drafts/drafts.server";
+import { dropShippedStaging, endHandOff, handOffStaging, listDrafts, noteUnshipped, parsePatch } from "#/modules/drafts/drafts.server";
 import { stagedServices } from "#/modules/drafts/staged-source";
 import {
   among, askedOf, askForHead, type BranchDrive, driveEnded, driveSkipped, driveStarted, dropAsk, dropPicks, endsOf, expectHead, keepPicks, NEVER_STARTED, readPicks,
@@ -211,6 +211,7 @@ export const closeLostPlan = Effect.fn("Driver.closePlan")(function* (organizati
   const dropped = yield* dropBuilds(organizationId, key, ask.ships ?? [], NEVER_STARTED);
   if (ask.shipped === undefined) return dropped;
   yield* noteUnshipped(organizationId, ask.namespace, ask.shipped, LOST);
+  yield* endHandOff(organizationId, ask.namespace, ask.shipped);
   return dropped + 1;
 });
 
@@ -336,6 +337,7 @@ export const runDrive = Effect.fn("Driver.run")(function* (organizationId: strin
     if (ask.handedAt !== undefined && allLanded(report)) yield* keepPicks(organizationId, picksOf(yield* parsePatch(ask.shipped, ask.namespace)), ask.handedAt);
     if (report.deploys.every(ranEverywhere)) yield* dropShippedStaging(organizationId, ask.namespace, ask.shipped);
     else yield* noteUnshipped(organizationId, ask.namespace, ask.shipped, within(unshipped(report)));
+    yield* endHandOff(organizationId, ask.namespace, ask.shipped);
   }
   return { report } satisfies DriveResult;
 }, Effect.scoped);
@@ -434,8 +436,10 @@ export const handOffSignedPlan = Effect.fn("Driver.handOff")(function* (caller: 
   const { organizationId, namespace } = input;
   const key = `signed:${input.key}`;
   const builds = input.builds?.map(({ services, ...branch }) => ({ ...branch, services: services.map((service) => ({ namespace, service })) }));
-  yield* (yield* Database).transaction(Effect.gen(function* () {
-    const before = input.shipped === undefined ? [] : yield* handOffStaging(organizationId, namespace, input.shipped);
+  const own = `${organizationId}:${key}`;
+  const waits = yield* (yield* Database).transaction(Effect.gen(function* () {
+    const { before, lane } = input.shipped === undefined ? { before: [], lane: own }
+      : yield* handOffStaging(organizationId, namespace, input.shipped, own);
     const plan = {
       namespace, specs: input.specs, versions: input.versions, removals: input.removals, firstCopies: input.firstCopies,
       shipped: input.shipped, after: newestWithin(spare, before), handedAt: yield* shipClock(),
@@ -445,9 +449,10 @@ export const handOffSignedPlan = Effect.fn("Driver.handOff")(function* (caller: 
       yield* expectHead({ organizationId, key: headKey(deploys ? planKey(key) : key, branch), ...branch }, services);
     }
     yield* sendInngestEvent(driveRequested.create({
-      organizationId, key, lane: `${organizationId}:${key}`,
+      organizationId, key, lane,
       ask: rules.length === 0 ? { kind: "signed", ...plan } : { kind: "signed_rules", rules, plan: deploys ? plan : undefined, builds },
     }));
+    return lane !== own;
   }));
-  return { handedOff: true } as const;
+  return { handedOff: true, waits } as const;
 });

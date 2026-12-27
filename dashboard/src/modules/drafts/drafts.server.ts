@@ -6,8 +6,8 @@ import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { Effect, Schema } from "effect";
 import { namesAnotherService, plainOverSecret } from "#/modules/drafts/proposed-changes";
 import { pendingImage, type StagedSource, type StagedSources, sourcesIn } from "#/modules/drafts/staged-source";
-import { sharedWith } from "#/modules/drafts/staged-fields";
-import { type DraftAuthor, draftPatch, type ImportSkip } from "#/modules/drafts/tables";
+import { mayLeave, orderMatters, sharedWith, stageOver } from "#/modules/drafts/staged-fields";
+import { type DraftAuthor, draftPatch, type ImportSkip, type Landing } from "#/modules/drafts/tables";
 import { type Caller, throughAgent } from "#/modules/identity/actor";
 import { stagedCount } from "#/modules/live-cluster/environment-model";
 import { Database } from "#/server/database.server";
@@ -30,6 +30,8 @@ export type Staging = {
   readonly problem: string | null;
   /** What was already deployed of the fields staged now, the newest last: a field staged again counts from its value. */
   readonly handed: ReadonlyArray<Patch>;
+  /** What the Deploys that haven't ended yet are setting, the newest last. */
+  readonly landing: ReadonlyArray<Patch>;
 };
 
 export type Proposal = {
@@ -187,20 +189,34 @@ const problemOf = ({ patch, unshipped }: typeof draftPatch.$inferSelect) =>
 const handedOf = ({ patch, handed }: Pick<typeof draftPatch.$inferSelect, "patch" | "handed">) =>
   handed.flatMap((sent) => sharedWith(sent, patch) ?? []);
 
+/**
+ * `landing` once the Deploy of `sent` ended. An earlier one in its lane is over too, so one whose end was never noted
+ * holds its fields no longer than the next Deploy that sets them otherwise.
+ */
+function landingAfter(landing: ReadonlyArray<Landing>, sent: Patch) {
+  const ended = landing.findIndex(({ patch }) => isDeepStrictEqual(patch, sent));
+  return landing.filter(({ lane }, at) => at > ended || (at < ended && lane !== landing[ended]?.lane));
+}
+
+const patchesOf = (landing: ReadonlyArray<Landing>) => landing.map(({ patch }) => patch);
+
 const stagingOf = (namespace: string, row: typeof draftPatch.$inferSelect | undefined): Staging =>
   row === undefined
-    ? { namespace, patch: emptyPatch(namespace), sources: {}, revision: 0, updatedAt: null, author: null, problem: null, handed: [] }
-    : { namespace, patch: row.patch, sources: sourcesIn(row.patch, row.sources), revision: row.revision, updatedAt: row.updatedAt.toISOString(), author: row.author, problem: problemOf(row), handed: handedOf(row) };
+    ? { namespace, patch: emptyPatch(namespace), sources: {}, revision: 0, updatedAt: null, author: null, problem: null, handed: [], landing: [] }
+    : { namespace, patch: row.patch, sources: sourcesIn(row.patch, row.sources), revision: row.revision, updatedAt: row.updatedAt.toISOString(), author: row.author, problem: problemOf(row), handed: handedOf(row), landing: patchesOf(row.landing) };
 
 const ofOrganization = (organizationId: string, namespace: string) =>
   and(eq(draftPatch.organizationId, organizationId), eq(draftPatch.namespace, namespace));
 
-export const readStaging = Effect.fn("Drafts.readStaging")(function* (organizationId: string, namespace: string) {
+const readStagingRow = Effect.fn("Drafts.readStagingRow")(function* (organizationId: string, namespace: string) {
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select().from(draftPatch)
     .where(and(ofOrganization(organizationId, namespace), eq(draftPatch.kind, "staging"))).limit(1);
-  return stagingOf(namespace, row);
+  return row;
 });
+
+export const readStaging = (organizationId: string, namespace: string) =>
+  Effect.map(readStagingRow(organizationId, namespace), (row) => stagingOf(namespace, row));
 
 /** Drop the reason `row` holds once none of its changes are staged, so staging one again starts clean. One noted since stays. */
 const forgetReasonIn = Effect.fn("Drafts.forgetReason")(function* ({ id, revision, unshipped }: typeof draftPatch.$inferSelect) {
@@ -262,7 +278,7 @@ export const editStaging = Effect.fn("Drafts.editStaging")(function* (
     const why = clash(current.patch);
     if (why !== null) return yield* new Conflict({ message: why, userFacing: true });
     const patch = yield* Effect.try({
-      try: () => actions.reduce<Patch>((staged, action) => stagePatch(staged, action), current.patch),
+      try: () => actions.reduce<Patch>((staged, action) => stageOver(staged, action, current.landing), current.patch),
       catch: (cause) => new Validation({ message: cause instanceof Error ? cause.message : String(cause), userFacing: true }),
     });
     const saved = yield* saveStaging(organizationId, namespace, patch, current.revision, author, sourcesIn(patch, { ...current.sources, ...picked }));
@@ -273,16 +289,19 @@ export const editStaging = Effect.fn("Drafts.editStaging")(function* (
 
 /**
  * Take what a Deploy shipped out of the Environment's staging, as `ployz deploy` does once every Server ran it: a
- * Service someone staged more on since keeps its changes. An unreadable `shipped` drops nothing.
+ * Service someone staged more on since keeps its changes, and so does one another Deploy still changes. An unreadable
+ * `shipped` drops nothing.
  */
 export const dropShippedStaging = Effect.fn("Drafts.dropShipped")(function* (organizationId: string, namespace: string, shipped: string) {
   const sent = yield* Effect.option(parsePatch(shipped, namespace));
   if (sent._tag === "None") return;
   for (let attempt = 1; attempt <= EDIT_ATTEMPTS; attempt += 1) {
-    const current = yield* readStaging(organizationId, namespace);
-    const left = dropShipped(current.patch, sent.value, sent.value);
+    const current = yield* readStagingRow(organizationId, namespace);
+    if (current === undefined) return;
+    const went = mayLeave(sent.value, current.patch, patchesOf(landingAfter(current.landing, sent.value)));
+    const left = dropShipped(current.patch, went, went);
     if (JSON.stringify(left) === JSON.stringify(current.patch)) return;
-    const saved = yield* saveStaging(organizationId, namespace, left, current.revision, current.author ?? { kind: "import" });
+    const saved = yield* saveStaging(organizationId, namespace, left, current.revision, current.author);
     if (saved.saved) return;
   }
 });
@@ -307,18 +326,36 @@ const MAX_HANDED = 8;
 
 /**
  * Note that `shipped` is being deployed from the Environment's staging, and forget why the last Deploy left it staged.
- * Answers what was deployed before it of the same fields, the newest last.
+ * Answers what was deployed `before` it of the same fields, the newest last, and the `lane` it runs in: behind the newest
+ * unfinished Deploy it has to land after, or else its `own`, so no other Deploy holds it up. It waits only on Deploys
+ * handed off before it, so no two wait for each other.
  */
-export const handOffStaging = Effect.fn("Drafts.handOff")(function* (organizationId: string, namespace: string, shipped: string) {
+export const handOffStaging = Effect.fn("Drafts.handOff")(function* (organizationId: string, namespace: string, shipped: string, own: string) {
+  const alone = { before: [], lane: own };
   const sent = yield* Effect.option(parsePatch(shipped, namespace));
-  if (sent._tag === "None") return [];
+  if (sent._tag === "None") return alone;
   const { drizzle } = yield* Database;
   const staging = and(ofOrganization(organizationId, namespace), eq(draftPatch.kind, "staging"));
   const [row] = yield* drizzle.select().from(draftPatch).where(staging).for("update");
-  if (row === undefined) return [];
+  if (row === undefined) return alone;
+  const lane = row.landing.filter(({ patch }) => orderMatters(sent.value, patch)).at(-1)?.lane ?? own;
   const before = handedOf(row).filter((one) => !isDeepStrictEqual(one, sharedWith(sent.value, one)));
-  yield* drizzle.update(draftPatch).set({ unshipped: null, handed: [...before, sent.value].slice(-MAX_HANDED) }).where(staging);
-  return before.flatMap((one) => sharedWith(one, sent.value) ?? []);
+  yield* drizzle.update(draftPatch).set({
+    unshipped: null, handed: [...before, sent.value].slice(-MAX_HANDED), landing: [...row.landing, { patch: sent.value, lane }].slice(-MAX_HANDED),
+  }).where(staging);
+  return { before: before.flatMap((one) => sharedWith(one, sent.value) ?? []), lane };
+});
+
+/** Note that a Deploy of `shipped` ended, however it did: what the Servers run is no longer about to change to it. */
+export const endHandOff = Effect.fn("Drafts.endHandOff")(function* (organizationId: string, namespace: string, shipped: string) {
+  const sent = yield* Effect.option(parsePatch(shipped, namespace));
+  if (sent._tag === "None") return;
+  const database = yield* Database;
+  yield* database.transaction(Effect.gen(function* () {
+    const staging = and(ofOrganization(organizationId, namespace), eq(draftPatch.kind, "staging"));
+    const [row] = yield* database.drizzle.select().from(draftPatch).where(staging).for("update");
+    if (row !== undefined) yield* database.drizzle.update(draftPatch).set({ landing: landingAfter(row.landing, sent.value) }).where(staging);
+  }));
 });
 
 /** Stage a new Service `name` that builds from `source`. */

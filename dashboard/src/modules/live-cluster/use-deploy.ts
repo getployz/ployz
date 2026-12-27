@@ -19,7 +19,7 @@ import { branchRulesQuery, heldRulesQuery, lastKnownQuery, liveNamespaceQuery, r
 import { useLiveCluster } from "./live-cluster-provider";
 import { discardedFrom, NO_RULES, type PushReview, reviewPush } from "./push-rules";
 import { firstBuildsQueryOptions, stagingQueryOptions, tagPinsQueryOptions } from "./staging.queries";
-import { stagingKey, useStaging } from "./use-staging";
+import { deployKey, stagingKey, useSigning, useStaging } from "./use-staging";
 
 /** Whether a passkey prompt may open now: Safari allows one only soon after a click. */
 const clickStillCounts = () => navigator.userActivation?.isActive !== false;
@@ -44,11 +44,11 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
   const [part, setPart] = useState<Part | null>(null);
   const [looks, setLooks] = useState(0);
   const saving = useIsMutating({ mutationKey: stagingKey(namespace) }) > 0;
-  const mutationKey = ["deploy", namespace];
-  const pending = useIsMutating({ mutationKey }) > 0;
+  const mutationKey = deployKey(namespace);
+  const pending = useSigning(namespace);
   const count = stagedCount(patch);
 
-  const reviewOver = (of: Part, read: LiveNamespace) => reviewOf(of, read, sealed, sources, staging.data?.handed);
+  const reviewOver = (of: Part, read: LiveNamespace) => reviewOf(of, read, sealed, sources, staging.data);
   const review = (of: Part | null = part) => live === undefined ? null : reviewOver(of ?? { signs: patch, staged: patch }, live);
   const readNow = () => queryClient.fetchQuery({ ...liveNamespaceQuery(fleet, namespace), staleTime: 0 });
   const overWhatJustLanded = async (asked: Review) => asked.prepared.kind === "conflicts" ? reviewOver(asked, await readNow()) : asked;
@@ -112,19 +112,19 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
         card: clickStillCounts() ? "skipped" : "shown",
         answer: (sign) => sign(bundle),
       }));
-      await handOffDeployServerFn({ data: {
+      const { waits } = await handOffDeployServerFn({ data: {
         organizationSlug, namespace, key: crypto.randomUUID().replaceAll("-", ""), plan: JSON.stringify({ specs, ...signed }),
         removals: [...prepared.removals], firstCopies: firstCopiesOf(namespace, prepared.specs, asked.running),
         shipped: JSON.stringify(shippedNow(asked.staged, prepared.added)), builds: firstBuildsOf(prepared, push.summaries),
       } });
-      return "handed";
+      return waits ? "waits" : "runs";
     },
     onSuccess: (outcome, { asked, seen }) => {
       if (outcome === "look") {
         setLooks((count) => count + 1);
         return void openDetails();
       }
-      toast.success("Deploying. It finishes even if you close this tab.");
+      toast.success(`${outcome === "waits" ? "Deploying once the deploy before it ends" : "Deploying"}. It finishes even if you close this tab.`);
       void queryClient.invalidateQueries({ queryKey: ["live-namespace", namespace] });
       void queryClient.invalidateQueries({ queryKey: stagingQueryOptions(organizationSlug, namespace).queryKey });
       void queryClient.invalidateQueries({ queryKey: firstBuildsQueryOptions(organizationSlug, namespace, true).queryKey });

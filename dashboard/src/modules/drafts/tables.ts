@@ -11,6 +11,9 @@ export type DraftAuthor =
   | { readonly kind: "agent"; readonly userId: string; readonly client: string | null }
   | { readonly kind: "import" };
 
+/** A Deploy that hasn't ended: what it sets, and the lane it runs in. */
+export type Landing = { readonly patch: Patch; readonly lane: string };
+
 /** A setting of a Config Store draft the import couldn't carry into the Patch, and why. */
 export type ImportSkip = { readonly service: string | null; readonly setting: string; readonly why: string };
 
@@ -32,6 +35,8 @@ export const draftPatch = pgTable("draft_patch", {
   unshipped: jsonb("unshipped").$type<{ readonly patch: Patch; readonly why: string }>(),
   /** What was deployed from this staging while the same fields are still staged, the newest last. */
   handed: jsonb("handed").notNull().default([]).$type<ReadonlyArray<Patch>>(),
+  /** What the Deploys of this staging that haven't ended are setting, the newest last. */
+  landing: jsonb("landing").notNull().default([]).$type<ReadonlyArray<Landing>>(),
   revision: integer("revision").notNull().default(1),
   /** What made this proposal, once: a second import of the same Config Store Environment finds it here. */
   sourceKey: text("source_key"),
