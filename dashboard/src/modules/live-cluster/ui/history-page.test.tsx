@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import type { ContainerObservation, ServiceId } from "@ployz/sdk";
+import type { ContainerObservation, ServiceId, Signed } from "@ployz/sdk";
 import type { Machine } from "@ployz/sdk/browser";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
@@ -23,7 +23,7 @@ const copyOf = (digit: string) => {
   } } as ContainerObservation;
 };
 /** What a Server keeps of the push of commit `digit`, which it ran at `at`. */
-const push = (digit: string, at: number) => ({ digest: `sha256:${digit.repeat(64)}`, spec: copyOf(digit).resolved_spec, signed: [], commit: digit.repeat(40), kept_at: at });
+const push = (digit: string, at: number) => ({ digest: `sha256:${digit.repeat(64)}`, spec: copyOf(digit).resolved_spec, signed: new Array<Signed>(), commit: digit.repeat(40) as string | undefined, kept_at: at });
 
 afterEach(() => {
   cleanup();
@@ -42,8 +42,13 @@ it("lists what the last pushes ran by commit, from every Server, and rolls back 
       }
     } } as Machine,
   });
-  // The one copy ran on web-1 until the newest push put it on web-2.
-  const fleet = new Fleet([server("1", [], [push("2", 2), push("1", 1)], ["2"]), server("2", [copyOf("3")], [push("3", 3)], ["3"])], null);
+  // The one copy ran on web-1 until the newest push put it on web-2, which ran push 2 later without its commit or signature.
+  const signedAt = Date.UTC(2026, 0, 2);
+  const signed = [{ body: JSON.stringify({ signed_at: signedAt }), signatures: [] }];
+  const fleet = new Fleet([
+    server("1", [], [{ ...push("2", 1.5), signed }, push("1", 1)], ["2"]),
+    server("2", [copyOf("3")], [push("3", 3), { ...push("2", 2), commit: undefined }], ["3"]),
+  ], null);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(stagingQueryOptions("ada", NAMESPACE).queryKey, {
     namespace: NAMESPACE, sources: {}, revision: 0, updatedAt: null, author: null, problem: null, patch: { namespace: NAMESPACE },
@@ -66,6 +71,7 @@ it("lists what the last pushes ran by commit, from every Server, and rolls back 
   expect(rows.map((row) => [/^\d{7}/u.exec(row.textContent ?? "")?.[0], within(row).queryByText("Running") !== null, within(row).queryByRole("button") !== null])).toEqual([
     ["3333333", true, false], ["2222222", false, true], ["1111111", false, false],
   ]);
+  expect(rows[1]?.textContent).toContain(new Date(signedAt).toLocaleString());
   fireEvent.click(screen.getByRole("button", { name: "Roll back to this" }));
   await waitFor(() => expect(JSON.stringify(stage.mock.calls)).toContain(build("2")));
 });

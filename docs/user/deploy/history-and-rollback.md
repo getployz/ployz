@@ -23,17 +23,17 @@ of one deploy ended.
 
 ## Roll back a service
 
-1. In **History**, click **Roll back to this** beside the version you want back. That stages the
-   changes from what runs now to that version.
-2. Click **Review and deploy**, then **Deploy** in the bottom bar.
+1. In **History**, click **Roll back to this** beside the version you want. That stages it.
+2. Click **Review and deploy**, then **Deploy** in the bottom bar. If settings change too, you
+   see them first.
 3. Approve with your passkey.
 
 From the CLI, `ployz history restore web 3f9a2c1d7b40` stages the same rollback, by the version
 `ployz history` shows, and `ployz deploy` ships it.
 
-It restores the version's settings and image digest, but keeps today's replicas unless the
-version splits them by region. It lasts until a deploy changes the service, and each deploy moves
-a tag to its newest image. To keep it, set the image at its source.
+It restores the version's settings and image, but keeps today's replicas unless the
+version splits them by region. A push that's still building leaves it alone; the next one ships.
+Each deploy moves a tag to its newest image, so set an older one at its source.
 
 ## When a version can't come back
 

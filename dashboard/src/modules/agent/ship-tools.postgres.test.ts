@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { DriveReport, JsonValue, PushRule } from "@ployz/sdk";
+import type { Drive, DriveReport, JsonValue, PatchEdit, PushRule } from "@ployz/sdk";
 import { Effect } from "effect";
 import { Inngest } from "inngest";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
@@ -49,19 +49,21 @@ afterAll(() => harness.stop());
 beforeEach(async () => {
   send.mockClear();
   rules = [rule("shop--production", ["web", "worker"])];
-  await harness.pool.query("truncate branch_ship, operation_outbox");
+  await harness.pool.query("truncate branch_ship, service_pick, operation_outbox");
 });
 
 const github = fakeGithubApiBy((request): JsonValue | undefined => {
   if (request.path === `/repositories/${REPOSITORY}/collaborators/ada/permission`) return { permission: "admin" };
   return request.path.startsWith("/repos/acme/web/git/ref/") ? { ref: "refs/heads/main", object: { type: "commit", sha: HEAD } } : undefined;
 });
+const drives: Drive[] = [];
 const servers = (deploy: () => Effect.Effect<Ended>) => asTestDouble<OrganizationRuntimeService>()({
   open: () => Effect.succeed({
     status: "connected" as const,
     connected: asTestDouble<ConnectedRuntimeClient>()({
       pushRules: () => Effect.sync(() => rules),
-      drive: () => Effect.map(deploy(), (ended) => ({ rules: [], deploys: rules.map(({ rule: id, namespace }) => ({ rule: id, namespace, ended })) })),
+      drive: (asked: Drive) => Effect.map(Effect.suspend(() => { drives.push(asked); return deploy(); }),
+        (ended) => ({ rules: [], deploys: rules.map(({ rule: id, namespace }) => ({ rule: id, namespace, ended })) })),
     }),
   }),
 });
@@ -123,7 +125,7 @@ it("builds for the CLI that asks, and tells it how that goes", async () => {
 
 it("joins the ask that waits, and lets one more wait behind a build that already read the branch", async () => {
   for (let ask = 0; ask < 10; ask += 1) expect(await call("service_ship", ask % 2 === 0 ? "web" : "worker")).toMatchObject({ state: "waiting" });
-  expect(asked().map(({ data }) => data.ask)).toEqual([{ kind: "head", repositoryId: REPOSITORY, branch: "main" }]);
+  expect(asked().map(({ data }) => data.ask)).toMatchObject([{ kind: "head", repositoryId: REPOSITORY, branch: "main" }]);
 
   await drive(lastAsk(), () => Effect.promise(async () => {
     expect(await call("service_ship_status")).toMatchObject({ state: "building", commit: HEAD, repository: "acme/web", branch: "main" });
@@ -135,6 +137,38 @@ it("joins the ask that waits, and lets one more wait behind a build that already
   expect(await call("service_ship_status")).toMatchObject({ state: "waiting", at: time, last: { state: "live", commit: HEAD, at: time } });
   await drive(lastAsk(), () => Effect.succeed({ status: "unchanged", left_behind: [] }));
   expect(await call("service_ship_status")).toMatchObject({ state: "unchanged", commit: HEAD });
+});
+
+it("keeps a Service a person rolled back on what they picked until a push sent after it", async () => {
+  const clock = Date.now();
+  const landed = () => Effect.succeed(deployed("success", { web: "new", worker: "new" }));
+  const run = async (ask: Asked["data"]["ask"]) => {
+    await drive(asTestDouble<Asked>()({ data: asTestDouble<Asked["data"]>()({ key: randomUUID(), ask }) }), landed);
+    const ran = drives.at(-1);
+    return ran?.kind === "push" ? ran.only : undefined;
+  };
+  const shipped = (edit: PatchEdit) => JSON.stringify({ namespace: "shop--production", services: { ["a".repeat(32)]: { edit: { name: "web", edits: [edit] } } } });
+  const signed = (edit: PatchEdit, handedAt: number) =>
+    run({ kind: "signed", namespace: "shop--production", specs: [], versions: [], shipped: shipped(edit), handedAt });
+  const push = (sentAt: number) => run({ kind: "push", installationId: 7, repositoryId: REPOSITORY, repository: "acme/web", branch: "main", commit: HEAD, sentAt });
+  const workerAlone = { "shop--production": ["worker"] };
+
+  await signed({ var: { key: "A", from: null, to: "b" } }, clock);
+  expect(await push(clock - 1)).toBeUndefined();
+  await signed({ image: { from: "web:2", to: "web:1" } }, clock);
+  // It waited behind another build when the person rolled back.
+  expect(await push(clock - 1)).toEqual(workerAlone);
+  expect(await call("service_ship_status")).toMatchObject({ state: "unchanged", message: expect.stringContaining("The next push ships") });
+  expect(await call("service_ship_status", "worker")).toMatchObject({ state: "live" });
+  expect(await run({ kind: "head", repositoryId: REPOSITORY, branch: "main" })).toEqual(workerAlone);
+  expect(await push(clock + 1)).toBeUndefined();
+  expect(await call("service_ship_status")).toMatchObject({ state: "live" });
+});
+
+it("ships only the Services it was asked for, and leaves their neighbours' code alone", async () => {
+  await call("service_ship");
+  await drive(lastAsk(), () => Effect.succeed(deployed("success", { web: "new" })));
+  expect(drives.at(-1)).toMatchObject({ only: { "shop--production": ["web"] } });
 });
 
 it("says how the drive left each Service, and never calls one live that may not be", async () => {
@@ -150,6 +184,7 @@ it("says how the drive left each Service, and never calls one live that may not 
   ];
   for (const [ended, web, worker, message] of cases) {
     await call("service_ship");
+    await call("service_ship", "worker");
     await drive(lastAsk(), () => Effect.succeed(ended));
     expect(await call("service_ship_status")).toMatchObject({ state: web, commit: HEAD, message: expect.stringContaining(message) });
     expect(await call("service_ship_status", "worker")).toMatchObject({ state: worker });

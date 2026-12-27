@@ -349,8 +349,8 @@ impl Rebuilt {
         server
     }
 
-    /// Ask for a copy of `service` from its build of `commit()`, finished long ago.
-    async fn present(&self, service: &str) -> Result<RuleAdmitted, Error> {
+    /// The proof of `service`'s build of `commit()`, finished long ago.
+    async fn proven(&self, service: &str) -> RuleProof {
         let claim = BuildClaim {
             service: ServiceName::parse(service).unwrap(),
             ..self.fixture.built(&self.rule, self.fixture.attest())
@@ -358,13 +358,17 @@ impl Rebuilt {
         let proof = self
             .fixture
             .proof(&self.rule, &claim, token_for(&claim, service));
-        let want = want_named(service);
-        let verified = self.fixture.issued(want.clone(), &proof).await;
+        let verified = self.fixture.issued(want_named(service), &proof).await;
+        Fixture::offline(&proof, verified)
+    }
+
+    /// Ask for a copy of `service` from its build of `commit()`.
+    async fn present(&self, service: &str) -> Result<RuleAdmitted, Error> {
         let (github, registry) = (github(commit()), NoRegistry);
         self.machine
             .admit_rule_deploy(
-                &want,
-                &Fixture::offline(&proof, verified),
+                &want_named(service),
+                &self.proven(service).await,
                 (&github, &registry),
                 now(),
                 &mut Budget::default(),
@@ -428,8 +432,13 @@ async fn a_finished_build_ships_only_while_its_commit_is_the_newest() {
 #[tokio::test]
 async fn a_push_is_kept_by_the_commit_it_runs_and_still_counts_as_its_build() {
     let server = Rebuilt::start().await;
-    let admitted = server.present("web").await.unwrap();
-    let kept = admitted.kept.unwrap();
+    let proof = server.proven("web").await;
+    let admitted = (server.machine)
+        .admit_spec(&want_named("web"), Some(&proof), &[], Admit::Record)
+        .await
+        .unwrap()
+        .unwrap();
+    let kept = admitted.kept().unwrap();
     assert_eq!((kept.commit, kept.signed.len()), (Some(commit()), 0));
 
     let ContainerWant::Running {
@@ -441,12 +450,12 @@ async fn a_push_is_kept_by_the_commit_it_runs_and_still_counts_as_its_build() {
     };
     let (namespace, spec) = (new.slot.namespace, new.resolved_spec);
     let specs = server.machine.docker().unwrap().specs();
-    (specs.test_made_by(1, (&namespace, &spec), Some(&kept), &admitted.by)).await;
+    (specs.test_made_by(1, (&namespace, &spec), Some(kept), admitted.by())).await;
     let serving = ployz_core::RecallVersionsRequest {
         namespace,
         service: spec.name,
         service_id: spec.service_id,
-        versions: admitted.by.rule_build().into_iter().collect(),
+        versions: admitted.by().rule_build().into_iter().collect(),
         rule: None,
     };
     let memories = specs.recall_versions(serving).await.unwrap();

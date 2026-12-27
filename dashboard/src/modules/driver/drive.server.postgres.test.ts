@@ -291,7 +291,11 @@ it("shows a first build waiting from the moment it is signed, and why one that n
       await executeDriveDeploy({ event, step: asTestDouble<Parameters<typeof executeDriveDeploy>[0]["step"]>()({
         run: async <T,>(id: string, work: () => T) => id === "drive" || id === "hand-out-rules" ? result : work(),
         sendEvent: async (_id: string, events: Requested | Requested[]) => { queued.push(...[events].flat()); },
-      }) }, (effect) => harness.runEffect(effect as Effect.Effect<never>));
+      }) }, (effect) => harness.runEffect((effect as Effect.Effect<never, unknown, OrganizationRuntime>).pipe(
+        Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()({ open: () => Effect.succeed({
+          status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({ installedSpecs: () => Effect.succeed({ specs: [], complete: true }) }),
+        }) })),
+      )));
       return queued;
     };
     const m1 = machineId("a".repeat(32));
@@ -308,9 +312,9 @@ it("shows a first build waiting from the moment it is signed, and why one that n
     await harness.runEffect(driveStarted({ organizationId: shop, key: head?.data.key ?? "", repositoryId: REPOSITORY, branch: "main" }, HEAD, [{ namespace: "shop", service: "web" }]));
     expect(await ship("web")).toMatchObject({ state: "building", commit: HEAD });
 
-    // Another Service of the branch waits for the plan signed beside it, which stops.
+    // Another Service of the branch waits for the plan signed beside it, which stops. Its neighbour doesn't wait with it.
     const [plan] = await run(await tap(["api"], [{ name: "db" }]), rules(true));
-    expect([(await ship("api"))?.state, (await ship("web"))?.state]).toEqual(["waiting", "waiting"]);
+    expect([(await ship("api"))?.state, (await ship("web"))?.state]).toEqual(["waiting", "building"]);
     await run(plan as Requested, { report: { rules: [], deploys: [{ namespace: "shop", ended: { status: "refused", message: "no" } }] } });
     expect(await ship("api")).toMatchObject({ state: "failed", reason: expect.stringContaining("stopped first") });
 
@@ -379,11 +383,14 @@ it("ships a branch again when a push landed on it while a person signed settings
     expect(await overtook(["main"], "a")).toEqual([]);
     expect(await overtook(["main"], "a", { meanwhile: () => landed("main") })).toEqual(["main"]);
 
-    // A push still building lands after the plan by itself, unless it is past this Environment and at the next one.
+    // A push still building lands after the plan by itself, unless it is past this Environment and at the next one. It
+    // takes an image the plan replaced for the person's pick, so what it leaves alone ships after it.
     await landed("main", undefined, false);
-    expect(await overtook(["main"], "b")).toEqual([]);
-    await landed("main", [{ namespace: "shop", service: "web" }, { namespace: "lab", service: "web" }], false);
+    expect(await overtook(["main"], "a")).toEqual([]);
+    expect(await overtook(["main"], "b", { picked: "main" })).toEqual([]);
     expect(await overtook(["main"], "b")).toEqual(["main"]);
+    await landed("main", [{ namespace: "shop", service: "main" }, { namespace: "lab", service: "main" }], false);
+    expect(await overtook(["main"], "a")).toEqual(["main"]);
   } finally { await harness.stop(); }
 });
 

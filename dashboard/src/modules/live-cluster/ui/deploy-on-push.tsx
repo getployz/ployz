@@ -28,7 +28,7 @@ function lastWords({ state, commit, reason, at }: LastPush): string {
     case "waiting": return "A push is waiting to build.";
     case "building": return commit === null ? "Building." : `Building ${shortSha(commit)}.`;
     case "live": return [`${push} went live${ago}.`, reason].filter((line) => line !== null).join(" ");
-    case "unchanged": return `${push} changed nothing.`;
+    case "unchanged": return [`${push} changed nothing.`, reason].filter((line) => line !== null).join(" ");
     case "failed": return `${push} failed${ago}. ${reason ?? ""}`.trimEnd();
     case "unknown": return reason ?? `${push} ended without a result.`;
   }

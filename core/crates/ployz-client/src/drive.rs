@@ -86,6 +86,11 @@ pub enum Drive {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         staged: Option<BTreeMap<Namespace, BTreeSet<ServiceName>>>,
+        /// The only Services it ships, in each Environment. `None` ships every one its rules
+        /// cover.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        only: Option<BTreeMap<Namespace, BTreeSet<ServiceName>>>,
     },
     /// The digest each tag of a registry rule's running Services names now.
     Follow,
@@ -205,6 +210,7 @@ pub async fn drive(
                 client,
                 &namespace,
                 (specs, removals, first_copies),
+                None,
                 approvals,
                 cancellation,
             )
@@ -222,6 +228,7 @@ pub async fn drive(
             commit,
             reader,
             staged,
+            only,
         } => {
             let push = rules::Push {
                 repository_id,
@@ -229,6 +236,7 @@ pub async fn drive(
                 commit,
                 reader,
                 staged,
+                only,
             };
             rules::push(client, &push, cancellation).await?
         }
@@ -250,7 +258,9 @@ pub async fn push_rules(client: &mut Client) -> Result<Vec<PushRule>, RpcError> 
 
 /// Deploy `specs` in `namespace` and remove `removals`, nothing else, carrying `approvals`,
 /// under a Deploy lease on every Server the plan touches. Leases are taken in `MachineId`
-/// order; when the Servers the plan touches grow while they are taken, it plans again.
+/// order; when the Servers the plan touches grow while they are taken, it plans again. With
+/// `ran`, a Service whose image a person picked meanwhile stays on it, as read under the
+/// leases, where no rollback can land before the rollout.
 async fn deploy(
     client: &mut Client,
     namespace: &Namespace,
@@ -259,10 +269,11 @@ async fn deploy(
         Vec<ServiceName>,
         BTreeMap<DockerVolumeName, MachineId>,
     ),
+    mut ran: Option<&mut rules::Ran>,
     approvals: Approvals,
     cancellation: &CancellationToken,
 ) -> Ended {
-    let changed: BTreeSet<ServiceName> = (specs.iter().map(|spec| spec.name.clone()))
+    let mut changed: BTreeSet<ServiceName> = (specs.iter().map(|spec| spec.name.clone()))
         .chain(removals.iter().cloned())
         .collect();
     let options = PlanOptions {
@@ -287,6 +298,19 @@ async fn deploy(
     let mut leases: Option<Leases> = None;
     let mut leased = BTreeSet::new();
     for _ in 0..PLAN_ATTEMPTS {
+        if leases.is_some()
+            && let Some(ran) = ran.as_deref_mut()
+        {
+            ran.leave_picked(client, namespace, &mut changed).await;
+            (intent.target).retain(|spec| changed.contains(&spec.name));
+            (intent.options.selected).retain(|service| changed.contains(&service.name));
+            if changed.is_empty() {
+                release(client, leases).await;
+                return Ended::Unchanged {
+                    left_behind: BTreeSet::new(),
+                };
+            }
+        }
         let mut every = BTreeSet::new();
         let mut unread = Unread::default();
         let planned = match client.machines().await {

@@ -77,6 +77,9 @@ export function DeployDetails({ namespace, deploy }: { namespace: string; deploy
         {checked === null || checked.pinned.ok ? null : <p role="alert" className="text-destructive">{checked.pinned.why}</p>}
         {warnings.map((words, index) => <Warning key={index}>{pieces(words)}</Warning>)}
         {checked === null || checked.affected === null ? null : <Warning>{checked.affected}</Warning>}
+        {checked === null || checked.settingsBack.length === 0 ? null : (
+          <p>Rolling back {new Intl.ListFormat("en").format(checked.settingsBack)} also brings back the settings {checked.settingsBack.length === 1 ? "it" : "they"} had then.</p>
+        )}
         {checked === null || prepared.kind !== "ready" ? null
           : <PushLines push={checked.push} landing={prepared} />}
         {prepared.kind === "ready" ? (

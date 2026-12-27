@@ -18,7 +18,10 @@ import { Database } from "#/server/database.server";
 import { Unavailable, Validation } from "#/server/public-error";
 import { dropShippedStaging, forgetUnshipped, listDrafts, noteUnshipped, parsePatch } from "#/modules/drafts/drafts.server";
 import { stagedServices } from "#/modules/drafts/staged-source";
-import { askForHead, type BranchDrive, driveEnded, driveSkipped, driveStarted, dropAsk, endsOf, expectHead, NEVER_STARTED, servicesOf, shipClock, shipsReplaced } from "./branch-ship.server";
+import {
+  among, askedOf, askForHead, type BranchDrive, driveEnded, driveSkipped, driveStarted, dropAsk, dropPicks, endsOf, expectHead, keepPicks, NEVER_STARTED, readPicks,
+  servicesOf, shipClock, shipsReplaced,
+} from "./branch-ship.server";
 import { type BranchToShip, branchLane, branchToShip, type DriveAsk, driveRequested, headKey, planKey } from "./driver.events";
 import type { ServiceEnd, ServiceRef } from "./tables";
 
@@ -110,13 +113,29 @@ const stagedBeside = Effect.fn("Driver.stagedBeside")(function* (organizationId:
     [namespace, stagedServices(staged.find((one) => one.namespace === namespace)?.patch ?? {})]));
 });
 
+/** `rules` with only the Services that `ships`, less each rule none of whose do. */
+const onlyOf = (rules: readonly PushRule[], ships: (service: ServiceRef) => boolean) => rules.flatMap((rule) => {
+  const services = rule.services.filter((service) => ships({ namespace: rule.namespace, service }));
+  return services.length === 0 ? [] : [{ ...rule, services }];
+});
+
+/** The Services of `rules` by their Environment, as the Engine takes the only ones a drive ships. */
+const byNamespace = (rules: readonly PushRule[]) => {
+  const only: Record<string, string[]> = {};
+  for (const { namespace, services } of rules) only[namespace] = [...only[namespace] ?? [], ...services];
+  return only;
+};
+
 /**
  * The Drive a push becomes, or why nothing builds it. Cloud reads the repository's code, its workflow included, only
  * once a rule the Servers hold, signed by a key they trust now, covers the push's branch, and only while the linking
  * GitHub account can still read the repository.
  */
-const pushDrive = Effect.fn("Driver.pushDrive")(function* (organizationId: string, ask: PushAsk | HeadAsk, session: ConnectedRuntimeClient) {
-  const rules = (yield* session.pushRules()).filter(({ source }) => source.repository_id === ask.repositoryId && source.branch === ask.branch);
+const pushDrive = Effect.fn("Driver.pushDrive")(function* (
+  organizationId: string, ask: PushAsk | HeadAsk, session: ConnectedRuntimeClient, asked: readonly ServiceRef[] | undefined,
+) {
+  const covering = (yield* session.pushRules()).filter(({ source }) => source.repository_id === ask.repositoryId && source.branch === ask.branch);
+  const rules = asked === undefined ? covering : onlyOf(covering, among(asked));
   if (rules.length === 0) return { rules, commit: null, skipped: "no_rule" } as const;
   const source = yield* linkedSource(organizationId, ask);
   if (source === null || !(yield* linkStillReads(organizationId, { ...source, repositoryId: ask.repositoryId }))) {
@@ -128,7 +147,10 @@ const pushDrive = Effect.fn("Driver.pushDrive")(function* (organizationId: strin
   if (yield* actionsBuildsPush(organizationId, push)) return { rules, commit, skipped: "actions" } as const;
   const reader = yield* (yield* GithubAuthority).readToken(source.installationId, { repositoryId: ask.repositoryId, permission: "contents" });
   const staged = yield* stagedBeside(organizationId, rules);
-  return { rules, commit, drive: { kind: "push", repository_id: ask.repositoryId, branch: ask.branch, commit, reader, staged } satisfies Drive };
+  if (ask.kind === "push" && ask.sentAt !== undefined) yield* dropPicks(organizationId, servicesOf(rules), ask.sentAt);
+  const kept = (yield* readPicks(organizationId)).filter(among(servicesOf(rules)));
+  const only = asked === undefined && kept.length === 0 ? undefined : byNamespace(onlyOf(rules, (service) => !among(kept)(service)));
+  return { rules, commit, kept, drive: { kind: "push", repository_id: ask.repositoryId, branch: ask.branch, commit, reader, staged, only } satisfies Drive };
 }, Effect.catchIf(isGithubReadLimited, (error) => Effect.succeed({ waitSeconds: error.retryAfterSeconds })));
 
 function signedDrive(ask: SignedAsk | RulesAsk): Drive {
@@ -216,30 +238,28 @@ export const readReplaced = Effect.fn("Driver.replaced")(function* (organization
   const opened = yield* (yield* OrganizationRuntime).open(organizationId);
   if (opened.status !== "connected") return yield* new Unavailable({ message: UNREACHED, userFacing: true });
   const { specs: running } = yield* opened.connected.installedSpecs(namespace);
-  const services = specs.flatMap((spec) => {
-    const planned = Option.getOrUndefined(Schema.decodeUnknownOption(PlannedImage)(spec));
-    const newest = running.find(({ name }) => name === planned?.name);
-    return planned === undefined || newest === undefined || newest.container.image === planned.container.image ? [] : [planned.name];
+  const planned = specs.flatMap((spec) => Option.toArray(Schema.decodeUnknownOption(PlannedImage)(spec)));
+  const replaced = planned.filter(({ name, container }) => {
+    const newest = running.find((spec) => spec.name === name);
+    return newest !== undefined && newest.container.image !== container.image;
   });
-  return { at, services };
+  return { at, planned: planned.map(({ name }) => name), replaced: replaced.map(({ name }) => name) };
 }, Effect.scoped);
 
-/** Whether `patch` picks the image of one of `services` in its Environment itself, as a rollback does. */
-const picksImage = (patch: Patch, services: readonly ServiceRef[]) => Object.values(patch.services ?? {}).some((change) => "edit" in change
-  && change.edit.edits.some((edit) => "image" in edit) && services.some(({ namespace, service }) => namespace === patch.namespace && service === change.edit.name));
+/** The Services whose image `patch` picks itself, as a rollback does. */
+const picksOf = (patch: Patch): ServiceRef[] => Object.values(patch.services ?? {}).flatMap((change) =>
+  "edit" in change && change.edit.edits.some((edit) => "image" in edit) ? [{ namespace: patch.namespace, service: change.edit.name }] : []);
 
-/**
- * Ship again each of `branches` whose push a plan took the place of: the plan carried the image from before that push. A
- * branch stays on an image the person picked.
- */
+/** Ship again what a push shipped on `branches` and a plan took the place of, less each Service whose image the person picked in it. */
 export const shipOvertaken = Effect.fn("Driver.shipOvertaken")(function* (
   organizationId: string, { namespace, shipped }: Pick<SignedAsk, "namespace" | "shipped">, branches: readonly BranchToShip[],
-  { at, services: replaced }: Effect.Success<ReturnType<typeof readReplaced>>,
+  before: Effect.Success<ReturnType<typeof readReplaced>>,
 ) {
-  const picked = shipped === undefined ? null : yield* parsePatch(shipped, namespace);
-  const overtaken = yield* shipsReplaced(organizationId, branches, { at, namespace, services: replaced });
+  const picked = shipped === undefined ? [] : picksOf(yield* parsePatch(shipped, namespace));
+  const overtaken = yield* shipsReplaced(organizationId, branches, { ...before, namespace });
   for (const { services, ...branch } of overtaken) {
-    if (picked === null || !picksImage(picked, services)) yield* askForHead(organizationId, branch, services);
+    const ships = services.filter((service) => !among(picked)(service));
+    if (ships.length > 0) yield* askForHead(organizationId, branch, ships);
   }
   return overtaken.length;
 });
@@ -276,7 +296,7 @@ const runBranchDrive = Effect.fn("Driver.runBranch")(function* (
   organizationId: string, ask: PushAsk | HeadAsk, key: string, session: ConnectedRuntimeClient,
 ) {
   const branch: BranchDrive = { organizationId, key, repositoryId: ask.repositoryId, branch: ask.branch };
-  const asked = yield* pushDrive(organizationId, ask, session);
+  const asked = yield* pushDrive(organizationId, ask, session, ask.kind === "head" ? yield* askedOf(branch, ask.services) : undefined);
   if ("waitSeconds" in asked) {
     yield* Effect.logInfo("Push waits for the read limit.", { organizationId, repositoryId: ask.repositoryId, ...asked });
     return asked;
@@ -290,7 +310,7 @@ const runBranchDrive = Effect.fn("Driver.runBranch")(function* (
   }
   yield* driveStarted(branch, asked.commit, servicesOf(rules));
   const report = yield* driven(session, organizationId, asked.drive);
-  yield* driveEnded(branch, endsOf(rules, report));
+  yield* driveEnded(branch, endsOf(rules, report, asked.kept));
   return { report } satisfies DriveResult;
 });
 
@@ -313,6 +333,7 @@ export const runDrive = Effect.fn("Driver.run")(function* (organizationId: strin
     }
   }
   if (ask.kind === "signed" && ask.shipped !== undefined) {
+    if (ask.handedAt !== undefined && allLanded(report)) yield* keepPicks(organizationId, picksOf(yield* parsePatch(ask.shipped, ask.namespace)), ask.handedAt);
     if (report.deploys.every(ranEverywhere)) yield* dropShippedStaging(organizationId, ask.namespace, ask.shipped);
     else yield* noteUnshipped(organizationId, ask.namespace, ask.shipped, within(unshipped(report)));
   }
@@ -334,6 +355,7 @@ export const drivePush = Effect.fn("Driver.drivePush")(function* (push: BranchPu
   const organizations = yield* listLinkedOrganizationIds(push.installationId);
   // One send for every Organization, so a failure leaves none of them asked and GitHub's redelivery asks them all.
   if (organizations.length > 0) {
+    const sentAt = yield* shipClock();
     yield* sendInngestEvent(organizations.map((organizationId) => driveRequested.create({
       organizationId,
       key: `push:${push.deliveryId}`,
@@ -345,6 +367,7 @@ export const drivePush = Effect.fn("Driver.drivePush")(function* (push: BranchPu
         repository: push.repository,
         branch: push.branch,
         commit: push.commit,
+        sentAt,
       },
     })));
   }
@@ -396,15 +419,16 @@ export const handOffSignedPlan = Effect.fn("Driver.handOff")(function* (caller: 
   }
   const plan = {
     namespace: input.namespace, specs: input.specs, versions: input.versions,
-    removals: input.removals, firstCopies: input.firstCopies, shipped: input.shipped,
+    removals: input.removals, firstCopies: input.firstCopies, shipped: input.shipped, handedAt: yield* shipClock(),
   };
   if (input.shipped !== undefined) yield* forgetUnshipped(input.organizationId, input.namespace);
   const { organizationId, namespace } = input;
   const key = `signed:${input.key}`;
-  const builds = input.builds?.map(({ repositoryId, branch }) => ({ repositoryId, branch }));
+  const builds = input.builds?.map(({ services, ...branch }) => ({ ...branch, services: services.map((service) => ({ namespace, service })) }));
   yield* (yield* Database).transaction(Effect.gen(function* () {
-    for (const { services, ...branch } of input.builds ?? []) {
-      yield* expectHead({ organizationId, key: headKey(deploys ? planKey(key) : key, branch), ...branch }, services.map((service) => ({ namespace, service })));
+    for (const { services, ...branch } of builds ?? []) {
+      yield* dropPicks(organizationId, services);
+      yield* expectHead({ organizationId, key: headKey(deploys ? planKey(key) : key, branch), ...branch }, services);
     }
     yield* sendInngestEvent(driveRequested.create({
       organizationId, key, lane: `${organizationId}:${key}`,

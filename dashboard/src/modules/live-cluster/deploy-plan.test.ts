@@ -1,11 +1,11 @@
-import type { ContainerObservation, EnvValue, Patch, RequestedServiceSpec, ServiceId } from "@ployz/sdk";
+import type { ContainerObservation, EnvValue, Patch, RequestedServiceSpec, ResolvedServiceSpec, ServiceId } from "@ployz/sdk";
 import type { AddedFromGithub, RuleSummary } from "@ployz/sdk/authority";
 import type { Machine } from "@ployz/sdk/browser";
 import { asTestDouble } from "#/lib/test-double";
-import { environmentId } from "@ployz/sdk/config";
+import { editsTo, environmentId } from "@ployz/sdk/config";
 import { containerFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import { describe, expect, it } from "vitest";
-import { checkedOf, firstCopiesOf, needsLook, pinSpecs, prepare, ranOf, type Review, shippedNow } from "./deploy-plan";
+import { bringsBackSettings, checkedOf, firstCopiesOf, needsLook, pinSpecs, prepare, ranOf, type Review, rollbacksToCheck, shippedNow } from "./deploy-plan";
 import { Fleet, readNamespace } from "./live-cluster";
 import { NO_RULES, type PushReview } from "./push-rules";
 
@@ -161,6 +161,27 @@ describe("ranOf", () => {
   });
 });
 
+describe("bringsBackSettings", () => {
+  const WEB = "a".repeat(32) as ServiceId;
+  const ran = (image: string, environment: Readonly<Record<string, EnvValue>>) => ({
+    ...spec(`ployz-build/web@sha256:${image.repeat(64)}`), service_id: WEB,
+    container: { image: `ployz-build/web@sha256:${image.repeat(64)}`, pull_policy: "missing", environment },
+  }) as ResolvedServiceSpec;
+  const kept = [{ digest: DIGEST, spec: ran("1", { MODE: "old" }), signed: [], kept_at: 1, buildGone: false }];
+  const back = (running: ResolvedServiceSpec, edits = editsTo(running, ran("1", { MODE: "old" }))) =>
+    rollbacksToCheck({ namespace: "shop--prod", services: { [WEB]: { edit: { name: "web", edits } } } }).some((rollback) => bringsBackSettings(rollback, running, kept));
+
+  it("tells a rollback that changes settings from one that changes only the build", () => {
+    expect(back(ran("2", { MODE: "new" }))).toBe(true);
+    expect(back(ran("2", { MODE: "old" }))).toBe(false);
+  });
+
+  it("leaves out a setting the person staged beside a rollback of the build", () => {
+    const running = ran("2", { MODE: "old" });
+    expect(back(running, editsTo(running, ran("1", { MODE: "old", NEW: "1" })))).toBe(false);
+  });
+});
+
 describe("needsLook", () => {
   const WEB = "a".repeat(32) as ServiceId;
   const signs: Patch = { namespace: "shop--prod", services: { [WEB]: { edit: { name: "web", edits: [{ command: { from: [], to: ["serve"] } }] } } } };
@@ -193,5 +214,9 @@ describe("needsLook", () => {
   ])("shows Details first for %s", (_name, change, pins, known, push = NO_RULES) => {
     const review = { ...plain, ...change };
     expect(needsLook(review, checkedOf(review, pins, known, push))).toBe(true);
+  });
+
+  it("shows Details first for a rollback that brings settings back", () => {
+    expect(needsLook(plain, checkedOf(plain, pinned, [], NO_RULES, ["web"]))).toBe(true);
   });
 });
