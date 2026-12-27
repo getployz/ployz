@@ -214,6 +214,15 @@ it("stages a setting over the value its page shows, and refuses one that was sta
   await waitFor(() => expect(save).toHaveBeenCalledOnce());
 });
 
+it("takes no edit while a Deploy is being signed, so a value set back then isn't unstaged and live all the same", async () => {
+  Object.defineProperty(navigator, "credentials", { configurable: true, value: { get: () => new Promise(() => {}) } });
+  await openPage(true, `/services/${serviceId("web")}`, { rules: [] });
+  const box = await screen.findByLabelText<HTMLInputElement>(/^Image/u);
+  await waitFor(() => expect(box.disabled).toBe(false));
+  fireEvent.click(await screen.findByRole("button", { name: "Deploy" }));
+  await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>(/^Image/u).disabled).toBe(true));
+});
+
 it("keeps a new Service's page open once it runs under its own ID", async () => {
   const { hold } = await openPage(true, "/services/new:web");
   await hold({ patch: { namespace: NAMESPACE } });

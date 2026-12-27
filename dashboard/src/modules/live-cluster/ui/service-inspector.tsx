@@ -1,6 +1,6 @@
 import type { EnvValue, PatchEdit, PortPublication, SealedIdentity, Signed } from "@ployz/sdk";
 import { environmentId, sealedDigest } from "@ployz/sdk/config";
-import { useQuery } from "@tanstack/react-query";
+import { useIsMutating, useQuery } from "@tanstack/react-query";
 import { Option, Schema } from "effect";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -18,7 +18,7 @@ import { CanvasInspectorHeader } from "#/routes/_protected/cloud/$organizationSl
 import { portsAction } from "../domain-login";
 import { buildProblem, type CanvasService, copiesState, isBuilding, landEdits, stagedValue, stagedVars } from "../environment-model";
 import { useFleet, useLiveCluster, useLiveNamespace } from "../live-cluster-provider";
-import { useStaging } from "../use-staging";
+import { deployKey, useStaging } from "../use-staging";
 import { serviceVersionsQuery } from "../live-cluster.queries";
 import type { StageAction } from "#/modules/drafts/drafts.server";
 import { ConfigFilesSection } from "./config-files-section";
@@ -56,7 +56,9 @@ export function ServiceInspector({ params, namespace, service, takenHosts }: {
   const regions = [...new Set((fleet?.servers ?? []).flatMap((server) => server.region ?? []))];
   const state = copiesState(service);
   const building = isBuilding(service.build);
-  const locked = service.mixed || stage.isPending || building;
+  // Until Cloud holds what is being signed, a value set back would only unstage it, and still go live.
+  const signing = useIsMutating({ mutationKey: deployKey(namespace) }) > 0;
+  const locked = service.mixed || stage.isPending || building || signing;
 
   /** Stage what `sent` says. A refusal is a toast: this inspector starts over when what is staged here changes. */
   const send = (sent: Parameters<typeof stage.mutateAsync>[0], onRefused?: () => void) =>

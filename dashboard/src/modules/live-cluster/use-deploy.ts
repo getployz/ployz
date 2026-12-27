@@ -16,7 +16,7 @@ import { branchRulesQuery, heldRulesQuery, lastKnownQuery, liveNamespaceQuery, r
 import { useLiveCluster } from "./live-cluster-provider";
 import { discardedFrom, NO_RULES, type PushReview, reviewPush } from "./push-rules";
 import { firstBuildsQueryOptions, stagingQueryOptions, tagPinsQueryOptions } from "./staging.queries";
-import { stagingKey, useStaging } from "./use-staging";
+import { deployKey, stagingKey, useStaging } from "./use-staging";
 
 /** Whether a passkey prompt may open now: Safari allows one only soon after a click. */
 const clickStillCounts = () => navigator.userActivation?.isActive !== false;
@@ -41,7 +41,7 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
   const [part, setPart] = useState<Part | null>(null);
   const [looks, setLooks] = useState(0);
   const saving = useIsMutating({ mutationKey: stagingKey(namespace) }) > 0;
-  const mutationKey = ["deploy", namespace];
+  const mutationKey = deployKey(namespace);
   const pending = useIsMutating({ mutationKey }) > 0;
   const count = stagedCount(patch);
 

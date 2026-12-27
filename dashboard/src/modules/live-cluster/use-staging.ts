@@ -15,6 +15,7 @@ export type GithubPick = Omit<Parameters<typeof stageGithubServiceServerFn>[0]["
 const NO_BUILDS: FirstBuilds = {};
 
 export const stagingKey = (namespace: string) => ["stage", namespace] as const;
+export const deployKey = (namespace: string) => ["deploy", namespace] as const;
 
 /** Show the staging an edit `saved`, and read the Servers again, so the next Deploy is signed over what the last one landed. */
 export function showSaved(client: QueryClient, organizationSlug: string, saved: Staging) {
