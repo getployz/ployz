@@ -850,24 +850,31 @@ impl LocalMachineRecord {
         }
     }
 
-    /// The rule this Cluster holds under `id`, signed by a key trusted now.
+    /// The rule this Cluster holds under `id`, signed by a key trusted now. Two people can each
+    /// sign one while the Servers that took the other's are off. Every Server then picks the
+    /// same of the two: the newer generation, else the one that ends the rule, else the one
+    /// signed last.
     pub(crate) fn held_rule(&self, id: RuleId) -> Result<Option<HeldRule>, SettingConflict> {
-        match self.one(
-            &heads(&self.history, Subject::Rule(id)),
-            "automatic deploy rule",
-        )? {
-            None => Ok(None),
-            Some(Value::Rule(held)) => Ok(Some(HeldRule::clone(held))),
-            Some(
-                Value::Name(_)
-                | Value::Doors(_)
-                | Value::Bucket(_)
-                | Value::Certificate { .. }
-                | Value::Ingress { .. }
-                | Value::RegistryLogin(_)
-                | Value::Witness { .. },
-            ) => Err(SettingConflict("automatic deploy rule")),
+        let conflict = || SettingConflict("automatic deploy rule");
+        let heads = heads(&self.history, Subject::Rule(id));
+        let counts = self.counts();
+        if heads.iter().any(|(id, item)| !counts.counts(id, item)) {
+            return Err(conflict());
         }
+        let mut newest = None;
+        for held in self.rule_heads(id) {
+            let body = held.body().map_err(|_| conflict())?;
+            let order = (
+                body.generation,
+                body.ended,
+                body.issued_at,
+                held.signed.body.clone(),
+            );
+            if newest.as_ref().is_none_or(|(first, _)| *first < order) {
+                newest = Some((order, held));
+            }
+        }
+        Ok(newest.map(|(_, held)| held))
     }
 
     /// Every head Servers hold for rule `id`, counted or not.
@@ -887,7 +894,7 @@ impl LocalMachineRecord {
             .collect()
     }
 
-    /// Every rule this Cluster holds that counts, skipping one Servers disagree on.
+    /// Every rule this Cluster holds that counts, skipping one whose head no longer does.
     pub(crate) fn held_rules(&self) -> Vec<HeldRule> {
         let ids: BTreeSet<RuleId> = settings(&self.history)
             .filter_map(|(_, item)| match &item.value {

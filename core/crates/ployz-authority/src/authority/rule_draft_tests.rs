@@ -598,7 +598,8 @@ fn approving_again_takes_the_next_generation_and_names_what_changed() {
     view["target"][0] = spec_json("web", "changed");
     let basis = basis(view);
     let next = AutoDeployRule::draft(&mut basis.clone(), &web(), terms()).unwrap();
-    assert_eq!((next.rule, next.generation), (first.rule, 2));
+    assert_eq!(next.rule, first.rule);
+    assert!(next.generation > first.generation);
     let summary = next.summary(&basis);
     assert_eq!(summary.services[0].changes, ["settings", "build args"]);
     assert_eq!(
@@ -639,10 +640,8 @@ fn turning_off_signs_the_kept_rules_next_generation_ended() {
     let on = basis(kept(&first));
     let later = Timestamp::from_millis(5_000).unwrap();
     let ended = AutoDeployRule::ending(&on, first.rule, later, terms().signer).unwrap();
-    assert_eq!(
-        (ended.generation, ended.ended, ended.issued_at),
-        (2, true, later)
-    );
+    assert_eq!((ended.ended, ended.issued_at), (true, later));
+    assert!(ended.generation > first.generation);
     assert_eq!(ended.services, first.services);
     let off = basis_with(&ended);
     assert!(matches!(
@@ -653,6 +652,27 @@ fn turning_off_signs_the_kept_rules_next_generation_ended() {
         AutoDeployRule::ending(&basis(view_json()), first.rule, later, terms().signer),
         Err(RuleDraftError::NoRule)
     ));
+}
+
+/// Each person saw only the first generation, since the Servers with the other's were off.
+#[test]
+fn approvals_that_never_saw_each_other_differ_and_an_end_outlasts_them() {
+    let first: AutoDeployRule = canonical::from_canonical(&golden().body).unwrap();
+    let at = |millis| Timestamp::from_millis(millis).unwrap();
+    let on = basis(kept(&first));
+    let again = |on: &RuleBasis, millis| {
+        let mut terms = terms();
+        terms.issued_at = at(millis);
+        AutoDeployRule::draft(&mut on.clone(), &web(), terms).unwrap()
+    };
+    let (sooner, later) = (again(&on, 6_000), again(&on, 7_000));
+    assert!(first.generation < sooner.generation && sooner.generation < later.generation);
+    let end = AutoDeployRule::ending(&on, first.rule, at(5_000), terms().signer).unwrap();
+    assert!(end.generation > later.generation);
+    // Someone who saw the end turns it on again, even with a clock that is behind.
+    let on_again = again(&basis_with(&end), 1_000);
+    assert!(on_again.generation > end.generation);
+    canonical::to_canonical(&on_again).unwrap();
 }
 
 fn basis_with(rule: &AutoDeployRule) -> RuleBasis {

@@ -189,7 +189,7 @@ impl AutoDeployRule {
                         .github()
                         .is_some_and(|github| github.repository_id == repository_id) =>
             {
-                (kept.rule, kept.generation + 1)
+                (kept.rule, kept.next(terms.issued_at))
             }
             _ => (terms.new_rule, 1),
         };

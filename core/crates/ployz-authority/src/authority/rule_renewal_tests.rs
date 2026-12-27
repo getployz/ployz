@@ -3,7 +3,7 @@ use serde_json::json;
 use super::*;
 use crate::OperationId;
 use crate::authority::{
-    Budget,
+    Budget, SourceSummary,
     keys::{OwnPrompt, Signer},
     patch_versions::PatchVersionsAsked,
     proposal::ProposalApproval,
@@ -68,6 +68,8 @@ fn asked(held: Vec<RuleInstall>) -> RulesAsked {
         running: Vec::new(),
         removed: BTreeSet::new(),
         added: Vec::new(),
+        present: None,
+        repositories: Vec::new(),
         seed: RuleId::from_bytes([3; 16]),
     }
 }
@@ -141,7 +143,8 @@ fn a_changed_setting_signs_the_covering_rule_again_and_keeps_the_neighbour() {
     let [next] = sign(&asked(vec![held(&first)]), &[spec("web", "changed")])
         .try_into()
         .unwrap();
-    assert_eq!((next.rule.rule, next.rule.generation), (first.rule.rule, 2));
+    assert_eq!(next.rule.rule, first.rule.rule);
+    assert!(next.rule.generation > first.rule.generation);
     assert_eq!(
         (greets(&next, "web"), greets(&next, "api")),
         ("changed".to_owned(), "new".to_owned())
@@ -150,6 +153,79 @@ fn a_changed_setting_signs_the_covering_rule_again_and_keeps_the_neighbour() {
         next.rule.service(&name("api")),
         first.rule.service(&name("api"))
     );
+}
+
+/// `spec` as a Server runs it.
+fn runs(spec: &RequestedServiceSpec) -> ResolvedServiceSpec {
+    let id = crate::ServiceId::parse("a".repeat(32)).unwrap();
+    spec.to_resolved(id, Default::default()).unwrap()
+}
+
+/// `spec("web", "new")` with `field` of it set to `to`, by its path.
+fn with(field: &str, to: serde_json::Value) -> RequestedServiceSpec {
+    let mut web = serde_json::to_value(runs(&spec("web", "new")).to_requested()).unwrap();
+    *web.pointer_mut(field.rsplit_once('/').unwrap().0)
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .entry(field.rsplit_once('/').unwrap().1)
+        .or_insert(json!(null)) = to;
+    serde_json::from_value(web).unwrap()
+}
+
+/// None of these is in the digest a rule approves a Service by.
+#[test]
+fn copies_limits_order_placement_and_pull_policy_sign_the_rule_again() {
+    let mut asked = asked(vec![held(&shop())]);
+    asked.running = vec![runs(&spec("web", "new"))];
+    for landing in [
+        with("/mode", json!({"mode": "replicated", "replicas": 2})),
+        with("/container/resources", json!({"memory_bytes": 67_108_864})),
+        with("/update", json!({"order": "stop_first"})),
+        with(
+            "/placement",
+            json!({"constraints": [format!("node.id=={}", machine("1"))]}),
+        ),
+        with("/container/pull_policy", json!("always")),
+    ] {
+        let [next] = sign(&asked, &[landing.clone()]).try_into().unwrap();
+        assert_eq!(next.templates[&name("web")], templated(landing));
+        let web = (next.summary.services.iter()).find(|service| service.name == name("web"));
+        assert_eq!(web.unwrap().changes, ["settings"]);
+    }
+    // The same copy with the order its Servers picked, as a Patch lands a new image on it.
+    assert!(sign(&asked, &[runs(&spec("web", "new")).to_requested()]).is_empty());
+}
+
+#[test]
+fn a_rule_signed_again_drops_what_was_discarded_and_takes_the_repositorys_name_now() {
+    let mut asked = asked(vec![held(&shop())]);
+    asked.present = Some(BTreeSet::from([name("web")]));
+    asked.repositories = vec![RepositoryName {
+        repository_id: SHOP,
+        repository: "acme/store".to_owned(),
+    }];
+    // A CI key deploys a new image, and can't sign a rule.
+    assert!(sign(&asked, &[spec("web", "new")]).is_empty());
+    let [next] = sign(&asked, &[spec("web", "changed")]).try_into().unwrap();
+    assert_eq!((covers(&next), next.rule.ended), (vec!["web"], false));
+    let SourceSummary::Github {
+        repository,
+        renamed_from,
+        ..
+    } = &next.summary.source
+    else {
+        panic!("a branch's rule: {:?}", next.summary.source);
+    };
+    assert_eq!(
+        (repository.as_str(), renamed_from.as_deref()),
+        ("acme/store", Some("acme/shop"))
+    );
+    assert_eq!(next.rule.source.github().unwrap().repository, "acme/store");
+    // A Server that may still run it didn't say.
+    asked.present = None;
+    let [next] = sign(&asked, &[spec("web", "changed")]).try_into().unwrap();
+    assert_eq!(covers(&next), ["api", "web"]);
 }
 
 #[test]
@@ -197,12 +273,14 @@ fn removing_a_service_keeps_the_others_and_removing_the_last_ends_the_rule() {
 fn a_deploy_never_turns_an_ended_rule_back_on() {
     let first = shop();
     // One Server missed the end and still lists the live generation.
-    let mut asked = asked(vec![ended(&first), held(&first)]);
+    let off = ended(&first);
+    let mut asked = asked(vec![off.clone(), held(&first)]);
     assert!(sign(&asked, &[spec("web", "changed")]).is_empty());
 
     asked.added = vec![added("docs", "main")];
     let [next] = sign(&asked, &[spec("web", "changed")]).try_into().unwrap();
-    assert_eq!((next.rule.rule, next.rule.generation), (first.rule.rule, 3));
+    assert_eq!(next.rule.rule, first.rule.rule);
+    assert!(next.rule.generation > off.rule.open().unwrap().generation);
     assert_eq!((covers(&next), next.rule.ended), (vec!["docs"], false));
 }
 
@@ -241,7 +319,8 @@ fn an_added_service_joins_its_branchs_rule_or_starts_one() {
     let [main, next] = signing.as_slice() else {
         panic!("one rule per branch: {signing:?}");
     };
-    assert_eq!((main.rule.rule, main.rule.generation), (first.rule.rule, 2));
+    assert_eq!(main.rule.rule, first.rule.rule);
+    assert!(main.rule.generation > first.rule.generation);
     assert_eq!(covers(main), ["api", "docs"]);
     let docs = main.rule.service(&name("docs")).unwrap().policy.clone();
     assert_eq!(docs.unwrap().context, "apps/docs");
