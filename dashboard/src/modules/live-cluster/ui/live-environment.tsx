@@ -16,9 +16,9 @@ import { EnvironmentCanvas } from "./environment-canvas";
 /** Each Service the canvas draws: read from the Servers, with what is staged on it. `null` until the first read. */
 export function useEnvironmentServices(namespace: string) {
   const live = useLiveNamespace(namespace);
-  const { patch, sources } = useStaging(namespace);
+  const { patch, sources, builds } = useStaging(namespace);
   const serverName = useServerName();
-  return useMemo(() => live.data === undefined ? null : canvasServices(live.data, patch, serverName, sources), [live.data, patch, serverName, sources]);
+  return useMemo(() => live.data === undefined ? null : canvasServices(live.data, patch, serverName, sources, builds), [live.data, patch, serverName, sources, builds]);
 }
 
 /** The Environment as this browser reads it from the Servers, with the inbox's staged changes on top. */

@@ -4,10 +4,13 @@
  * Service in one passkey prompt. Nothing here takes a spec from Cloud: Cloud only names each tag's digest, which must be
  * that tag by digest, and the person reads the whole reference.
  */
-import type { Patch, PatchConflict, RequestedServiceSpec, SignedLine, Signed, StagedFile } from "@ployz/sdk";
+import type { Patch, PatchConflict, RequestedServiceSpec, RuleInstall, SignedLine, Signed, StagedFile } from "@ployz/sdk";
+import type { AddedFromGithub, RulesAsked } from "@ployz/sdk/authority";
 import { alreadyRuns, overlayPatch, signedLines, stagedFiles } from "@ployz/sdk/config";
+import { engineSources, pendingImage, type StagedSources } from "#/modules/drafts/staged-source";
 import { silentServers, secretWarnings, type LastKnown } from "./deploy-summary";
 import type { LiveNamespace } from "./live-cluster";
+import { discardedFrom, type PushReview, signingNow } from "./push-rules";
 
 const DIGEST = /@sha256:[0-9a-f]{64}$/u;
 
@@ -29,6 +32,8 @@ export type Prepared =
     /** Each config file it writes, whole. */
     readonly files: ReadonlyArray<StagedFile>;
     readonly specs: ReadonlyArray<RequestedServiceSpec>;
+    /** Each new Service that builds from GitHub: a rule covers it, and its first build starts it. */
+    readonly added: ReadonlyArray<AddedFromGithub>;
     readonly removals: ReadonlyArray<string>;
     /** The tags to pin before signing. */
     readonly tags: ReadonlyArray<string>;
@@ -51,15 +56,23 @@ export function ranOf(staged: Patch, live: LiveNamespace): Patch | null {
 }
 
 /** `staged` landed on what this browser read, or why it can't deploy yet. */
-export function prepare(staged: Patch, live: LiveNamespace, sealedHere: Iterable<string>): Prepared {
+export function prepare(staged: Patch, live: LiveNamespace, sealedHere: Iterable<string>, sources: StagedSources = {}): Prepared {
   const landed = overlayPatch(staged, live.installed, live.complete, copiesOf(live), live.lastRan);
   if (landed.conflicts.length > 0) return { kind: "conflicts", conflicts: landed.conflicts };
-  const specs = landed.targets.filter((target) => !target.settled).map((target) => target.spec);
-  if (specs.length === 0 && landed.removals.length === 0) return { kind: "nothing" };
+  const builds = engineSources(sources);
+  const added: AddedFromGithub[] = [];
+  const specs: RequestedServiceSpec[] = [];
+  for (const { spec, settled } of landed.targets) {
+    if (settled) continue;
+    const source = spec.container.image === pendingImage(spec.name) && Object.hasOwn(builds, spec.name) ? builds[spec.name] : undefined;
+    if (source === undefined) specs.push(spec);
+    else added.push({ spec, source });
+  }
+  if (specs.length === 0 && added.length === 0 && landed.removals.length === 0) return { kind: "nothing" };
   const tags = [...new Set(specs.map((spec) => spec.container.image).filter((image) => !byDigest(image) && !built(image)))];
   return {
     kind: "ready", lines: signedLines(staged, live.installed, live.complete, sealedHere, live.stopped, live.replaced),
-    files: stagedFiles(staged, live.installed, live.complete), specs, removals: landed.removals, tags };
+    files: stagedFiles(staged, live.installed, live.complete), specs, added, removals: landed.removals, tags };
 }
 
 export type Pinned = { readonly ok: true; readonly specs: RequestedServiceSpec[]; readonly pins: ReadonlyArray<{ readonly tag: string; readonly image: string }> }
@@ -79,7 +92,7 @@ export function pinSpecs(specs: ReadonlyArray<RequestedServiceSpec>, pins: Reado
       continue;
     }
     // A build's name alone would run whatever a later push put under it.
-    if (built(image)) return { ok: false, why: `${spec.name} runs a build no digest names. Deploy it through its automatic deploy rule. Nothing was signed.` };
+    if (built(image)) return { ok: false, why: `${spec.name} has no GitHub branch to build from here. Discard it and add it from GitHub again. Nothing was signed.` };
     const pin = byTag.get(image);
     if (pin === undefined) return { ok: false, why: `No digest was read for ${image}. Nothing was signed.` };
     pinned.push({ ...spec, container: { ...spec.container, image: pin } });
@@ -100,8 +113,10 @@ export type Review = {
   readonly running: ReadonlySet<string>;
 };
 
-export function reviewOf({ signs, staged }: Pick<Review, "signs" | "staged">, live: LiveNamespace, sealedHere: Iterable<string>): Review {
-  const prepared = prepare(signs, live, sealedHere);
+export function reviewOf(
+  { signs, staged }: Pick<Review, "signs" | "staged">, live: LiveNamespace, sealedHere: Iterable<string>, sources: StagedSources = {},
+): Review {
+  const prepared = prepare(signs, live, sealedHere, sources);
   const silent = live.unanswered.map(({ name }) => name);
   return {
     signs, staged, prepared, silent, running: new Set(live.installed.map((spec) => spec.name)),
@@ -109,14 +124,47 @@ export function reviewOf({ signs, staged }: Pick<Review, "signs" | "staged">, li
   };
 }
 
-/** What had to be asked before a Review can be signed: each tag's digest, and what each silent Server last held. */
-export type Checked = { readonly pinned: Pinned; readonly affected: string | null };
+/** What had to be asked before a Review can be signed: each tag's digest, what each silent Server last held, and the rules the Servers hold. */
+export type Checked = { readonly pinned: Pinned; readonly affected: string | null; readonly push: PushReview };
 
-export const checkedOf = ({ signs }: Review, pinned: Pinned, known: ReadonlyArray<LastKnown>): Checked => ({ pinned, affected: silentServers(signs, known) });
+export const checkedOf = ({ signs }: Review, pinned: Pinned, known: ReadonlyArray<LastKnown>, push: PushReview): Checked => ({ pinned, affected: silentServers(signs, known), push });
 
-/** Whether Deploy shows Details before it signs. A removal alone signs nothing, so no passkey would confirm it. */
-export const needsLook = ({ prepared, warnings }: Review, { pinned, affected }: Checked) =>
-  prepared.kind !== "ready" || prepared.specs.length === 0 || !pinned.ok || warnings.length > 0 || affected !== null;
+/**
+ * Whether Deploy shows Details before it signs. A removal alone may sign nothing, so no passkey would confirm it, and a
+ * Service added from GitHub hands what it runs to everyone who can push. A repository's new name is approved by eye, and
+ * so is what a push no longer ships.
+ */
+export const needsLook = ({ prepared, warnings }: Review, { pinned, affected, push }: Checked) =>
+  prepared.kind !== "ready" || prepared.specs.length === 0 || prepared.added.length > 0 || !pinned.ok || !push.ok
+  || warnings.length > 0 || affected !== null || push.silent.length > 0
+  || push.summaries.some(({ source }) => source.kind === "github" && source.renamed_from !== undefined)
+  || discardedFrom(push, prepared).length > 0;
+
+/** Whether a Deploy signed now signs what `seen` showed for `asked`: no push landed since, and no rule changed. */
+export const stillAsShown = (asked: Review, seen: Checked, now: Review, push: PushReview) => {
+  const lands = ({ prepared }: Review) => prepared.kind === "ready" ? JSON.stringify([prepared.specs, prepared.added, prepared.removals]) : null;
+  return seen.push.ok && push.ok && JSON.stringify(push.summaries) === JSON.stringify(seen.push.summaries)
+    && lands(asked) !== null && lands(now) === lands(asked);
+};
+
+/** `staged` less the Services in `added`, which leave staging once their first build runs. */
+export function shippedNow(staged: Patch, added: ReadonlyArray<AddedFromGithub>): Patch {
+  const { new: drafts = [], ...rest } = staged;
+  const now = drafts.filter(({ name }) => !added.some(({ spec }) => spec.name === name));
+  return now.length === 0 ? rest : { ...rest, new: now };
+}
+
+/** The branches `added` first builds from, each with the Services it starts. */
+export function firstBuildsOf(added: ReadonlyArray<AddedFromGithub>) {
+  const builds = new Map<string, { repositoryId: number; branch: string; services: string[] }>();
+  for (const { spec, source: { repository_id: repositoryId, branch } } of added) {
+    const key = `${repositoryId} ${branch}`;
+    const build = builds.get(key) ?? { repositoryId, branch, services: [] };
+    build.services.push(spec.name);
+    builds.set(key, build);
+  }
+  return [...builds.values()];
+}
 
 /**
  * Each Volume a new Service in the signed specs gives a birth naming its first Server, keyed by the name the Servers give it,
@@ -138,23 +186,21 @@ export function firstCopiesOf(namespace: string, specs: ReadonlyArray<RequestedS
   return Object.fromEntries(copies);
 }
 
-/** How long a Deploy's passkey answer stays open on the Servers. */
-const WINDOW_MS = 10 * 60_000;
-
 /**
- * One version of each spec, signed in one passkey prompt by `sign`, which answers the bundle. Each step rides the
- * answered bundle, as a Server checks it.
+ * One version of each spec and the rules a push deploys them by, signed in one passkey prompt by `sign`, which answers
+ * the bundle. Each step rides the answered bundle, as a Server checks it. Asks for no passkey when nothing needs one.
  */
-export async function signVersions(
-  asked: { readonly cluster: string; readonly namespace: string; readonly specs: ReadonlyArray<RequestedServiceSpec> },
+export async function signDeploy(
+  asked: {
+    readonly cluster: string; readonly namespace: string; readonly specs: ReadonlyArray<RequestedServiceSpec>;
+    readonly rules?: RulesAsked;
+  },
   sign: (bundle: string) => Promise<Signed>,
-): Promise<Signed[]> {
+): Promise<{ readonly versions: Signed[]; readonly rules: RuleInstall[] }> {
+  if (asked.specs.length === 0 && asked.rules === undefined) return { versions: [], rules: [] };
   const { patchVersions } = await import("@ployz/sdk/authority");
-  const now = Date.now();
-  const draft = patchVersions({
-    cluster: asked.cluster, namespace: asked.namespace, specs: asked.specs,
-    operation: crypto.randomUUID().replaceAll("-", ""), issued_at: now, expires_at: now + WINDOW_MS,
-  });
-  const bundle = await sign(draft.bundle);
-  return draft.steps.map((step) => ({ body: step.body, signatures: [], proposal: bundle }));
+  const { bundle, steps, rules = [] } = patchVersions({ ...asked, ...signingNow() });
+  const proposal = await sign(bundle);
+  const riding = (body: string): Signed => ({ body, signatures: [], proposal });
+  return { versions: steps.map(({ body }) => riding(body)), rules: rules.map(({ body, templates }) => ({ rule: riding(body), templates })) };
 }

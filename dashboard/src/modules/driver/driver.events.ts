@@ -2,7 +2,7 @@ import { Schema } from "effect";
 import { githubBranchNameSchema, githubExactShaSchema, githubIdSchema, githubNonEmptyStringSchema } from "#/modules/github/github-ingestion.contracts";
 import { defineEvent } from "#/modules/inngest/define-event";
 
-const branchToShip = Schema.Struct({ repositoryId: githubIdSchema, branch: githubBranchNameSchema });
+export const branchToShip = Schema.Struct({ repositoryId: githubIdSchema, branch: githubBranchNameSchema });
 export type BranchToShip = typeof branchToShip.Type;
 
 /** How long one drive's run may take before Inngest cancels it. */
@@ -34,13 +34,20 @@ export const DriveAsk = Schema.Union([
     ...signedPlan,
     /** Branches whose newest commit ships once this plan's Deploy landed: those of the rules a Server took beside it. */
     ships: Schema.optional(Schema.Array(branchToShip)),
+    /**
+     * The other branches of the rules signed beside this plan. One whose push the plan takes the place of ships again
+     * once the plan is done, because the plan names the image the person saw.
+     */
+    overtakes: Schema.optional(Schema.Array(branchToShip)),
   }),
   Schema.Struct({
     kind: Schema.Literal("signed_rules"),
     /** Rules handed to every Server they name, each with its Services' specs. */
     rules: Schema.Array(Schema.Unknown).check(Schema.isMinLength(1)),
-    /** The plan signed beside them; with none, the rules' branches ship straight away. */
+    /** The plan signed beside them; with none, what ships goes straight away. */
     plan: Schema.optional(Schema.Struct(signedPlan)),
+    /** The branches of Services added from GitHub, which alone ship; without it, every branch of the rules does. */
+    builds: Schema.optional(Schema.Array(branchToShip)),
   }),
   Schema.Struct({
     kind: Schema.Literal("push"),
@@ -68,6 +75,12 @@ export const driveRequested = defineEvent({
   }),
   id: ({ organizationId, key, waits }) => `drive:${organizationId}:${key}${waits === undefined ? "" : `:waited-${waits}`}`,
 });
+
+/** The key of the drive that ships `branch` once the drive `after` is done. */
+export const headKey = (after: string, { repositoryId, branch }: BranchToShip) => `${after}:head:${repositoryId}:${branch}`;
+
+/** The key of the plan queued once the rules signed beside it are handed out by the drive `rules`. */
+export const planKey = (rules: string) => `${rules}:plan`;
 
 /** Pushes to one branch run one at a time, in the order they came, so an older commit never lands last. */
 export const branchLane = (organizationId: string, repositoryId: number, branch: string) =>

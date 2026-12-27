@@ -6,6 +6,7 @@ import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
 import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
 import { pieces } from "#/modules/drafts/patch-change";
+import { pendingImage } from "#/modules/drafts/staged-source";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import { CanvasInspectorHeader } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorHeader";
 import { type Checked, firstCopiesOf, type Review } from "../deploy-plan";
@@ -13,6 +14,7 @@ import { type ServiceSummary, summarizeDeploy } from "../deploy-summary";
 import { useServerName } from "../live-cluster-provider";
 import type { Deploy } from "../use-deploy";
 import { ConfigContents } from "./config-contents";
+import { PushLines } from "./push-lines";
 import { SignedLines, Warning } from "./signed-lines";
 
 const isVarField = Schema.is(Schema.Struct({ var: Schema.Struct({ key: Schema.String }) }));
@@ -75,6 +77,8 @@ export function DeployDetails({ namespace, deploy }: { namespace: string; deploy
         {checked === null || checked.pinned.ok ? null : <p role="alert" className="text-destructive">{checked.pinned.why}</p>}
         {warnings.map((words, index) => <Warning key={index}>{pieces(words)}</Warning>)}
         {checked === null || checked.affected === null ? null : <Warning>{checked.affected}</Warning>}
+        {checked === null || prepared.kind !== "ready" ? null
+          : <PushLines push={checked.push} landing={prepared} />}
         {prepared.kind === "ready" ? (
           <ul className="flex flex-col gap-2" aria-label="Changes">
             {summarizeDeploy(shown.signs, prepared.lines).map((summary) => (
@@ -86,7 +90,7 @@ export function DeployDetails({ namespace, deploy }: { namespace: string; deploy
       {prepared.kind === "ready" ? (
         <div className="flex shrink-0 flex-col gap-2 border-t p-4">
           {deploy.problem === null ? null : <ProblemAlert problem={deploy.problem} organizationSlug={params.organizationSlug} from="deploy" />}
-          <Button className="self-end" disabled={checked === null || !checked.pinned.ok || pending} onClick={() => { if (checked !== null) deploy.sign(shown, checked); }}>
+          <Button className="self-end" disabled={checked === null || !checked.pinned.ok || !checked.push.ok || pending} onClick={() => { if (checked !== null) deploy.sign(shown, checked); }}>
             {checked === null || pending ? <Spinner data-icon="inline-start" /> : null}
             Deploy
           </Button>
@@ -106,6 +110,8 @@ function ServiceChange({ namespace, review: { prepared, running }, checked, summ
   const serverName = useServerName();
   if (prepared.kind !== "ready") return null;
   const specs = prepared.specs.filter((spec) => spec.name === service);
+  const builds = checked?.push.ok === true
+    ? checked.push.summaries.flatMap(({ services }) => services).find(({ name }) => name === service && prepared.added.some(({ spec }) => spec.name === name))?.builds : undefined;
   const pinned = checked?.pinned.ok === true ? checked.pinned.specs.filter((spec) => spec.name === service) : [];
   return (
     <li>
@@ -117,7 +123,8 @@ function ServiceChange({ namespace, review: { prepared, running }, checked, summ
           </span>
         </summary>
         <div className="flex flex-col gap-2 py-2 pl-4">
-          <SignedLines lines={lines} />
+          <SignedLines lines={lines.filter((line) => line.kind !== "field" || line.to !== pendingImage(service))} />
+          {builds === undefined ? null : <p>Builds {builds}</p>}
           {pinned.map(({ container }) => <p key={container.image}>Runs <span className="font-mono text-xs break-all">{container.image}</span></p>)}
           {Object.entries(firstCopiesOf(namespace, specs, running)).map(([volume, server]) => (
             <p key={volume}>New volume <span className="font-mono text-xs break-all">{volume}</span> on {serverName(server)}</p>

@@ -166,7 +166,7 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
         beside.push = on_push::review(&mut authoring, (&base, &landed), added, &held).await?;
         let push = &beside.push;
         let on_push: Vec<String> = (push.shown.iter().flatten())
-            .flat_map(|rule| on_push::lines(rule, &push.added))
+            .flat_map(|rule| on_push::lines(rule, &push.added, &landed.removals))
             .collect();
         let removals = landed.removals;
         if asked.plan {

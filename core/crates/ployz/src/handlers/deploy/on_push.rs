@@ -157,8 +157,13 @@ fn silent(machines: &[MachineObservation], silent: &BTreeSet<MachineId>) -> Opti
     })
 }
 
-/// `rule` as the person who signs it reads it, in full for the Services in `added`.
-pub(super) fn lines(rule: &RuleSummary, added: &[AddedFromGithub]) -> Vec<String> {
+/// `rule` as the person who signs it reads it, in full for the Services in `added`. One it lets
+/// go of that isn't in `removed` was discarded before it ran.
+pub(super) fn lines(
+    rule: &RuleSummary,
+    added: &[AddedFromGithub],
+    removed: &[ServiceName],
+) -> Vec<String> {
     let SourceSummary::Github {
         repository,
         renamed_from,
@@ -173,18 +178,24 @@ pub(super) fn lines(rule: &RuleSummary, added: &[AddedFromGithub]) -> Vec<String
     }
     let names: Vec<_> = rule.services.iter().map(|service| &service.name).collect();
     let ships = format!("Deploy on push: {repository} {branch} → {}", joined(&names));
+    let adds = |name: &ServiceName| added.iter().any(|added| added.spec.name == *name);
     let new: Vec<_> = (rule.services.iter())
-        .filter(|service| added.iter().any(|added| added.spec.name == service.name))
+        .filter(|service| adds(&service.name))
         .collect();
-    let renamed = (renamed_from.iter()).map(|was| format!("  {repository} was {was} on GitHub."));
+    let discarded = (rule.withdrawn.iter())
+        .filter(|name| !removed.contains(name) && !adds(name))
+        .map(|name| format!("  It ends for {name}, which was discarded."));
+    let told = (renamed_from.iter())
+        .map(|was| format!("  {repository} was {was} on GitHub."))
+        .chain(discarded);
     if new.is_empty() {
-        return std::iter::once(ships).chain(renamed).collect();
+        return std::iter::once(ships).chain(told).collect();
     }
     let mut lines = vec![format!(
         "{ships}. Anyone who can push to {branch} can ship to {}.",
         if names.len() == 1 { "it" } else { "them" }
     )];
-    lines.extend(renamed);
+    lines.extend(told);
     lines.extend(
         new.iter()
             .map(|service| format!("  {} builds {}", service.name, service.builds)),
@@ -416,6 +427,32 @@ mod tests {
         let live = running(None).take_out(&mut deploys, sources(&["web"]));
         assert_eq!(live, []);
         assert_eq!(deploys.new_services(), [plain]);
+    }
+
+    /// Its rule lets go of a Service nobody runs, so its next push would do nothing, untold.
+    #[test]
+    fn a_service_a_deploy_takes_off_deploy_on_push_is_named_unless_the_deploy_removes_it() {
+        let [api, db] = ["api", "db"].map(|name| ServiceName::parse(name).unwrap());
+        let rule = RuleSummary {
+            namespace: "shop--production".into(),
+            source: SourceSummary::Github {
+                repository: "acme/shop".into(),
+                renamed_from: None,
+                branch: "main".into(),
+                workflow: String::new(),
+                builder: String::new(),
+                pinned: true,
+            },
+            servers: 1,
+            ended: false,
+            services: Vec::new(),
+            withdrawn: vec![api, db.clone()],
+            preview: None,
+        };
+        let lines = lines(&rule, &[], &[db]);
+        let told: Vec<_> = lines.iter().filter(|line| line.contains("api")).collect();
+        assert_eq!(told, ["  It ends for api, which was discarded."]);
+        assert!(!lines.iter().any(|line| line.contains("db")), "{lines:?}");
     }
 
     #[test]

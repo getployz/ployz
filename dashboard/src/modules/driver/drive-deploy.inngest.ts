@@ -5,8 +5,8 @@ import { requiredEventData } from "#/modules/inngest/define-event";
 import { attemptRunLifecycle } from "#/modules/inngest/attempt-lifecycle";
 import { type EffectRunner, runInngestEffect } from "#/modules/inngest/run.server";
 import { closeLostDrive } from "./branch-ship.server";
-import { allLanded, closeLostPlan, heldBranches, listFollowedOrganizationIds, runDrive } from "./drive.server";
-import { type BranchToShip, branchLane, type DriveAsk, DRIVE_LIMIT_HOURS, driveRequested } from "./driver.events";
+import { allLanded, closeLostPlan, dropBuilds, heldBranches, listFollowedOrganizationIds, readReplaced, runDrive, shipOvertaken } from "./drive.server";
+import { type BranchToShip, branchLane, type DriveAsk, DRIVE_LIMIT_HOURS, driveRequested, headKey, planKey } from "./driver.events";
 
 /** How often a registry rule's tags are read again. */
 const FOLLOW_EVERY_MINUTES = 5;
@@ -14,14 +14,18 @@ const FOLLOW_EVERY_MINUTES = 5;
 type DriveStep = Pick<PloyzStepTools, "run" | "sleep" | "sendEvent">;
 type Asked = ReturnType<typeof driveRequested.create>["data"];
 
+const STOPPED = "The rest of the deploy stopped first, so it wasn't built.";
+
 /** Ship each branch's newest commit in the branch's own lane, so it reads the head once earlier pushes are done. */
 async function shipHeads(step: DriveStep, asked: Asked, branches: readonly BranchToShip[]) {
   if (branches.length === 0) return;
   await step.sendEvent("ship-heads-after-queued-pushes", branches.map(({ repositoryId, branch }) => driveRequested.create({
-    organizationId: asked.organizationId, key: `${asked.key}:head:${repositoryId}:${branch}`,
+    organizationId: asked.organizationId, key: headKey(asked.key, { repositoryId, branch }),
     lane: branchLane(asked.organizationId, repositoryId, branch), ask: { kind: "head", repositoryId, branch },
   })));
 }
+
+const sameBranch = (left: BranchToShip, right: BranchToShip) => left.repositoryId === right.repositoryId && left.branch === right.branch;
 
 /**
  * Hand out signed rules, then queue the plan signed beside them as an ordinary `signed` drive, which an older worker can
@@ -31,13 +35,23 @@ async function shipHeads(step: DriveStep, asked: Asked, branches: readonly Branc
 async function handOutRules(step: DriveStep, asked: Asked, ask: Extract<DriveAsk, { kind: "signed_rules" }>, runEffect: EffectRunner) {
   const handingOut = step.run("hand-out-rules", () => runEffect(runDrive(asked.organizationId, ask, asked.key)));
   const [handedOut] = await Promise.allSettled([handingOut]);
-  const ships = handedOut.status === "fulfilled" && "report" in handedOut.value ? heldBranches(handedOut.value.report) : [];
+  const report = handedOut.status === "fulfilled" && "report" in handedOut.value ? handedOut.value.report : null;
+  const held = report === null ? [] : heldBranches(report);
+  const isHeld = (build: BranchToShip) => held.some((branch) => sameBranch(branch, build));
+  const ships = ask.builds?.filter(isHeld) ?? held;
+  const after = ask.plan === undefined ? asked.key : planKey(asked.key);
   if (ask.plan === undefined) await shipHeads(step, asked, ships);
   else {
-    const plan = { kind: "signed", ...ask.plan } as const;
-    await step.sendEvent("queue-plan", driveRequested.create({
-      ...asked, key: `${asked.key}:plan`, ask: ships.length === 0 ? plan : { ...plan, ships },
-    }));
+    const others = held.filter((branch) => !ships.some((ship) => sameBranch(ship, branch)));
+    let plan: Extract<DriveAsk, { kind: "signed" }> = { kind: "signed", ...ask.plan };
+    if (ships.length > 0) plan = { ...plan, ships };
+    if (others.length > 0) plan = { ...plan, overtakes: others };
+    await step.sendEvent("queue-plan", driveRequested.create({ ...asked, key: after, ask: plan }));
+  }
+  const refused = report === null ? [] : ask.builds?.filter((build) => !isHeld(build)) ?? [];
+  if (refused.length > 0) {
+    const why = report?.rules.flatMap(({ missed }) => missed)[0]?.message ?? "None of them answered.";
+    await step.run("end-builds-no-server-took", () => runEffect(dropBuilds(asked.organizationId, after, refused, `No server took deploy on push. ${why}`)));
   }
   if (handedOut.status === "fulfilled") return handedOut.value;
   const cause: unknown = handedOut.reason;
@@ -46,14 +60,26 @@ async function handOutRules(step: DriveStep, asked: Asked, ask: Extract<DriveAsk
 
 export async function executeDriveDeploy({ event, step }: { event: { data: unknown }; step: DriveStep }, runEffect: EffectRunner) {
   const asked = requiredEventData(driveRequested)(event);
-  if (asked.ask.kind === "signed_rules") return handOutRules(step, asked, asked.ask, runEffect);
+  const { ask } = asked;
+  if (ask.kind === "signed_rules") return handOutRules(step, asked, ask, runEffect);
+  const replaced = ask.kind === "signed" && ask.overtakes !== undefined
+    ? await step.run("read-what-the-plan-replaces", () => runEffect(readReplaced(asked.organizationId, ask))) : null;
   // One step: a retry runs the whole drive again. A signed plan that already landed plans nothing; a push builds again.
-  const result = await step.run("drive", () => runEffect(runDrive(asked.organizationId, asked.ask, asked.key)));
+  const result = await step.run("drive", () => runEffect(runDrive(asked.organizationId, ask, asked.key)));
   if ("waitSeconds" in result) {
     await step.sleep("wait-for-read-limit", result.waitSeconds * 1000);
     await step.sendEvent("drive-again-in-a-new-run", driveRequested.create({ ...asked, waits: (asked.waits ?? 0) + 1 }));
   }
-  if (asked.ask.kind === "signed" && "report" in result && allLanded(result.report)) await shipHeads(step, asked, asked.ask.ships ?? []);
+  if (ask.kind === "signed" && "report" in result) {
+    const { ships = [], overtakes } = ask;
+    if (allLanded(result.report)) await shipHeads(step, asked, ships);
+    else if (ships.length > 0) {
+      await step.run("end-builds-after-a-stopped-deploy", () => runEffect(dropBuilds(asked.organizationId, asked.key, ships, STOPPED)));
+    }
+    if (overtakes !== undefined && replaced !== null) {
+      await step.run("ship-pushes-the-plan-overtook", () => runEffect(shipOvertaken(asked.organizationId, ask, overtakes, replaced)));
+    }
+  }
   return result;
 }
 
@@ -75,7 +101,8 @@ export const { createRun: createDriveDeploy, createCancel: createCancelDriveDepl
   triggeringOnFailure: true,
   closeRun: (_runId, end, triggering) => Option.match(triggering, {
     onNone: () => Effect.succeed(0),
-    onSome: ({ data }) => data.ask.kind === "signed" ? closeLostPlan(data.organizationId, data.ask) : closeLostDrive(data.organizationId, data.key, data.ask, end),
+    onSome: ({ data }) => data.ask.kind === "signed" || data.ask.kind === "signed_rules"
+      ? closeLostPlan(data.organizationId, data.key, data.ask) : closeLostDrive(data.organizationId, data.key, data.ask, end),
   }),
 });
 

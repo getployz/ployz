@@ -9,11 +9,11 @@ use ployz_build::remote::{Input, SourceAuthority};
 use ployz_core::{
     BridgeEndpointCapacity, ContainerList, ContainerObservation, ContainerRuntimeObservation,
     ContainerWant, DeployLeaseAcquired, DeployLeaseId, DeploymentLogId, HeldRules,
-    LocalMachinePhase, Machine, MachineDetails, MachineList, MachineObservation,
-    MembershipObservation, Namespace, OpaquePayload, Row, RowOp, RpcError, RpcRequestBody,
-    RpcResponse, RuleInstall, RunTarget, RuntimeChange, ServiceId, ServiceMode, ServiceName,
-    TelemetryObservation,
-    authority::{AutoDeployRule, CommitSha, Signed, Signer},
+    LIST_PEER_SPECS_CAPABILITY, LocalMachinePhase, Machine, MachineDetails, MachineList,
+    MachineObservation, MembershipObservation, Namespace, OpaquePayload, PeerSpec, PeerSpecs, Row,
+    RowOp, RpcError, RpcRequestBody, RpcResponse, RuleInstall, RunTarget, RuntimeChange, ServiceId,
+    ServiceMode, ServiceName, TelemetryObservation,
+    authority::{AutoDeployRule, CommitSha, Signed, Signer, Timestamp},
     op,
 };
 use tokio_util::sync::CancellationToken;
@@ -30,6 +30,10 @@ struct Shop {
     runs: Vec<ContainerObservation>,
     /// What `s2` last ran, by `s1`'s record.
     last_ran: Vec<ContainerObservation>,
+    /// `s1` started again since `s2` went off, and has no record of it.
+    forgot: bool,
+    /// What `s1` keeps of what other Servers ran.
+    kept: Vec<PeerSpec>,
     /// The generation each build was asked under.
     built: Mutex<Vec<u64>>,
     /// The IDs copies were started under.
@@ -57,8 +61,18 @@ impl Shop {
             RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
                 enrollment: None,
                 machines: (servers().into_iter())
-                    .map(|server| MachineObservation::new(server, MembershipObservation::Up))
+                    .map(|mut server| {
+                        if !self.kept.is_empty() {
+                            server.runtime.capabilities =
+                                [LIST_PEER_SPECS_CAPABILITY.into()].into();
+                        }
+                        MachineObservation::new(server, MembershipObservation::Up)
+                    })
                     .collect(),
+            }),
+            RpcRequestBody::ListPeerSpecs(_) => RpcResponse::from(PeerSpecs {
+                specs: self.kept.clone(),
+                whole: Vec::new(),
             }),
             RpcRequestBody::Inspect(_) => {
                 let [up, _] = servers();
@@ -156,15 +170,19 @@ impl Shop {
                     }
                     let ops = (shop.last_ran.iter().cloned())
                         .map(|copy| RowOp::Put(Row::Container(copy)))
-                        .chain(servers().map(|machine| {
-                            RowOp::Put(Row::Machine(ployz_core::MachineRow {
-                                machine,
-                                membership: MembershipObservation::Up,
-                                membership_evidence: None,
-                                heard: None,
-                                joined_at: None,
-                            }))
-                        }))
+                        .chain(
+                            (servers().into_iter())
+                                .filter(|server| !shop.forgot || server.id == up)
+                                .map(|machine| {
+                                    RowOp::Put(Row::Machine(ployz_core::MachineRow {
+                                        machine,
+                                        membership: MembershipObservation::Up,
+                                        membership_evidence: None,
+                                        heard: None,
+                                        joined_at: None,
+                                    }))
+                                }),
+                        )
                         .collect();
                     let changes = [
                         RuntimeChange::Snapshot { entry: up },
@@ -372,61 +390,92 @@ async fn a_push_leaves_alone_only_what_a_person_stopped_or_discarded() {
             parts.runtime = ContainerRuntimeObservation::Exited { code: 0 };
             parts.stopped = true;
             parts.handed_off = handed_off;
+            parts.created_at_unix_nanos = 1;
         })
         .unwrap();
         copy
     };
     let cut_short = DeploymentLogId::parse("d".repeat(32)).unwrap();
+    let left = machine('3', "s3");
+    let kept = PeerSpec {
+        machine_id: left.id,
+        machine_name: left.name.clone(),
+        namespace: app(),
+        r#gen: serde_json::from_value(1.into()).unwrap(),
+        stopped: false,
+        spec: running_on(&left, 'c').resolved_spec.clone(),
+        copied_at: Timestamp::now(),
+    };
     let staged = [api()];
-    for (case, runs, last_ran, staged, left) in [
-        (
-            "it runs",
-            vec![running_on(&up, 'c')],
-            vec![],
-            Some(&[][..]),
-            None,
-        ),
+    let nothing = Some(&[][..]);
+    let runs = |runs| Shop {
+        runs,
+        ..Shop::default()
+    };
+    for (case, shop, staged, left) in [
+        ("it runs", runs(vec![running_on(&up, 'c')]), nothing, None),
         (
             "a person stopped it",
-            vec![stopped(None)],
-            vec![],
+            runs(vec![stopped(None)]),
             None,
             Some(LeftOut::Stopped),
         ),
         (
+            "a person stopped its newest copy and an older one runs",
+            runs(vec![stopped(None), running_on(&up, 'e')]),
+            None,
+            None,
+        ),
+        (
             "a deploy cut short stopped it",
-            vec![stopped(Some(cut_short))],
-            vec![],
+            runs(vec![stopped(Some(cut_short))]),
             None,
             None,
         ),
         (
             "its Server is off",
-            vec![],
-            vec![running_on(&off, 'c')],
-            Some(&[][..]),
+            Shop {
+                last_ran: vec![running_on(&off, 'c')],
+                ..Shop::default()
+            },
+            nothing,
+            None,
+        ),
+        (
+            "nobody knows what the Server that is off ran",
+            Shop {
+                forgot: true,
+                ..Shop::default()
+            },
+            nothing,
+            None,
+        ),
+        (
+            "its Server left",
+            Shop {
+                kept: vec![kept],
+                ..Shop::default()
+            },
+            nothing,
             None,
         ),
         (
             "it waits for its first build",
-            vec![],
-            vec![],
+            Shop::default(),
             Some(&staged[..]),
             None,
         ),
         (
             "it was discarded",
-            vec![],
-            vec![],
-            Some(&[][..]),
+            Shop::default(),
+            nothing,
             Some(LeftOut::Discarded),
         ),
-        ("nobody says what is staged", vec![], vec![], None, None),
+        ("nobody says what is staged", Shop::default(), None, None),
     ] {
         let shop = Arc::new(Shop {
-            runs,
-            last_ran,
-            ..Shop::ruled([covering("app")])
+            rules: Mutex::new([covering("app")].into()),
+            ..shop
         });
         let deploys = shop.drive(push(staged)).await;
         let [deploy] = &deploys[..] else {

@@ -9,8 +9,8 @@ import { Ployz, type PloyzService, type PloyzSession } from "#/modules/runtime/p
 import { machineFixture, machineRowFixture, runtimeViewFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import { Database } from "#/server/database.server";
 import { machineId } from "#/test/ids";
-import { enrollStoreServer, seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
-import { browserTerms } from "./live-cluster.server";
+import { enrollStoreServer, seedStoreOrganization, sendsNowhere, storeTestCloud } from "#/test/store-cloud";
+import { browserTerms, handOffDeploy } from "./live-cluster.server";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000c750";
 const SECRET = "ppair_fixture_terms";
@@ -50,4 +50,20 @@ it.live("asks a passkey for a browser without waiting for an offline Server, and
       Effect.timeout("8 seconds"),
     ));
     expect(terms).toMatchObject({ kind: "ready", members: [{ id: UP }, { id: UNKNOWN }], servers: [{ id: UP }, { id: UNKNOWN }, { id: OFFLINE }] });
+  }), 30_000);
+
+it.live("hands the rules a person signed on to the Servers, and the first build they asked for", () =>
+  Effect.gen(function* () {
+    const inngest = sendsNowhere();
+    const services = yield* storeTestCloud({ inngest });
+    const provided = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(services)) as Effect.Effect<A, E, never>;
+    const userId = yield* provided(seedStoreOrganization(ORGANIZATION));
+    const rule = { rule: { body: "{}", signatures: [] }, templates: {} };
+    yield* provided(handOffDeploy({ userId }, {
+      organizationSlug: "shop", key: "k".repeat(32), namespace: "shop--prod", plan: JSON.stringify({ specs: [{ name: "db" }], versions: [], rules: [rule] }),
+      removals: [], firstCopies: {}, shipped: JSON.stringify({ namespace: "shop--prod" }), builds: [{ repositoryId: 42, branch: "main", services: ["web"] }],
+    }));
+    expect(inngest.send).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ ask: expect.objectContaining({
+      kind: "signed_rules", rules: [rule], builds: [{ repositoryId: 42, branch: "main" }], plan: expect.objectContaining({ specs: [{ name: "db" }] }),
+    }) }) }));
   }), 30_000);
