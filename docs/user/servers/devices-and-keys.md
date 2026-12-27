@@ -179,9 +179,9 @@ the key's Ployz Cloud token: revoke it under **Organization → Tokens**.
 Each server checks these itself:
 
 - **Deploys.** A server runs a service only from a spec an approved device or your passkey signed,
-  or under an [automatic deploy rule](../builds/overview.md). See
+  or from [a branch you approved](../deploy/github.md). See
   [Deploy from an approved device](../deploy/deployments.md#deploy-from-the-cli).
-- **Builds.** A server runs a build only when an approved device started it or a rule covers it.
+- **Builds.** A server runs a build only when an approved device started it or it comes from such a branch.
 - **Joins.** See [Approve a join](add-a-server.md#approve-a-join).
 - **`exec`, `service port-forward`, and approving or removing devices.** These need a direct
   connection from an approved device, or SSH to the server. Whoever can SSH into one server as root

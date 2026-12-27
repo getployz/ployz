@@ -5,7 +5,8 @@ description: Where Ployz builds your code, what it builds with, and what happens
 
 A service you [add from GitHub](../deploy/github.md#add-a-service-from-a-repository) is built on
 your own servers. When you push, one of them downloads that commit from GitHub, builds it into an
-image, and hands the image to the servers that run it. You need no registry and no CI.
+image, and hands it to the servers that run it. You need no registry and no CI. The build can read
+the service's variables and secrets.
 
 ## What it builds with
 
@@ -18,8 +19,8 @@ that builds needs to [reach them](../servers/add-a-server.md).
 
 ## When a build fails
 
-The version before keeps running. Click the service on the canvas: its panel says why the build
-failed. Push a fix, and it builds again.
+The version before keeps running, and the branch's other services wait too. Click the service on the
+canvas: its panel says why. Push a fix, and it builds again.
 
 ## Build somewhere else
 

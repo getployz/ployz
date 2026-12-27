@@ -35,4 +35,5 @@ changes. See
 ## Why Remote MCP needs you
 
 Your servers only run what a key you hold signed: your passkey or computer's device key.
-Ployz Cloud holds neither, so on its own Remote MCP only restarts, stops or starts what you deployed.
+Ployz Cloud holds neither, so on its own Remote MCP only restarts, stops or starts what you deployed, or
+ships a branch you approved.

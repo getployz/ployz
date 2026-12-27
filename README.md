@@ -58,7 +58,7 @@ $ ployz deploy
 | **Heavy stacks & volumes** | Native templates (25-service Sentry, 12-service Supabase). Capped volumes grow live and move across servers | Metered volumes, vendor lock-in | Uncapped host Docker volumes; one runaway disk can take the server down |
 | **Dashboard** | Free hosted Ployz Cloud, or self-host the Apache-2.0 dashboard | Managed | ~2 GB RAM and 30 GB disk living on your server |
 | **Security model** | Client-signed deploys, no standing root SSH, terminal-sealed secrets. Even a hacked dashboard can't push new code | Vendor-controlled | Panel holds SSH access to every managed server |
-| **Included stack** | Git push, staging sync, 30d logs & metrics, encrypted S3 backups, login-gated domains | Add-ons or separate tools for logs, metrics, backups | Deploy panel; bring your own mesh, monitoring, and LB |
+| **Included stack** | Git push, 30d logs & metrics, encrypted S3 backups, login-gated domains | Add-ons or separate tools for logs, metrics, backups | Deploy panel; bring your own mesh, monitoring, and LB |
 
 One platform replaces your metered PaaS, external load balancer, VPN mesh, database markup, log host, metrics tool, backup scripts, and internal auth proxy. Read the full [Ployz vs. Coolify comparison](https://ployz.dev/vs/coolify).
 
@@ -89,7 +89,7 @@ One platform replaces your metered PaaS, external load balancer, VPN mesh, datab
 
 ### Environments
 
-- **Staging with two-way sync.** Copy production into `staging` with empty volumes and fresh secrets, verify changes there, and sync diffs in either direction as a reviewable draft.
+- **Staging next to production.** Give `staging` its own services, variables, and volumes on the same servers. Nothing you do there touches production.
 
 ### Coding agents, MCP, and `ployz.ts`
 

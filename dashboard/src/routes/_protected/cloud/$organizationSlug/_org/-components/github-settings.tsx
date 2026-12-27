@@ -168,7 +168,7 @@ function AccountRow({ organizationSlug, account, canManage }: { organizationSlug
             title={`Disconnect ${account.login}?`}
             description={(
               <div className="flex flex-col gap-2">
-                <p>Only this organization loses access. Its builds running on GitHub stop. Other organizations keep it.</p>
+                <p>Only this organization loses access. Pushes to its repositories stop deploying here until you connect it again. What runs now keeps running.</p>
                 {failed !== null ? <p role="alert" className="text-destructive">{failed}</p> : null}
               </div>
             )}

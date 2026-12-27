@@ -33,9 +33,9 @@ The agent reads your servers live: which servers you have, what each service run
 service's latest logs, with every variable value scrubbed. It also reads the log and metric
 history Ployz Cloud keeps.
 
-It can [restart, stop and start](../services/services.md#restart-stop-or-open-a-shell) a service.
-Shipping a branch's newest commit takes an [automatic deploy rule](../builds/overview.md), which
-nothing in this release signs. Anything else it can only propose.
+It can [restart, stop and start](../services/services.md#restart-stop-or-open-a-shell) a service, and
+ship the newest commit of a branch you already approved for
+[deploy on push](../deploy/github.md#deploy-on-push). Anything else it can only propose.
 
 To read your servers, Ployz Cloud uses a visitor key that only reads. Your servers trust it once
 you run the command under **Organization → Agents** on an
