@@ -30,6 +30,7 @@ export function useStaging(namespace: string) {
   }, [staging.data, live, namespace]);
   useQuery(ranStagingQueryOptions(organizationSlug, namespace, staging.data?.revision ?? 0, ran));
   const { queryKey } = options;
+  const rereadWhatTheNextDeployBuildsOn = () => queryClient.invalidateQueries({ queryKey: ["live-namespace", namespace] });
   const stage = useMutation({
     mutationKey: stagingKey(namespace),
     /** Actions, or how to make them from the staging that stands when the edit is sent. */
@@ -40,8 +41,7 @@ export function useStaging(namespace: string) {
     },
     onSuccess: (saved) => {
       queryClient.setQueryData(queryKey, saved);
-      // The next Deploy signs whole specs from this read, and an earlier one may have landed since it was made.
-      void queryClient.invalidateQueries({ queryKey: ["live-namespace", namespace] });
+      void rereadWhatTheNextDeployBuildsOn();
     },
   });
   const stageFromGithub = useMutation({
