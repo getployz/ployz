@@ -33,7 +33,8 @@ agent or a link offers: **Stage** takes one into the draft. An agent never stage
 
 Your servers then run it, even if you close the tab: Ployz Cloud does only what you signed. A
 change leaves the draft once every server that needs it runs it, whoever deployed it. If a deploy is
-refused or stops, its changes stay staged and the bottom bar says why.
+refused or stops, its changes stay staged and the bottom bar says why. That includes one you signed
+before another deploy changed the same service: deploy again, and both changes run.
 
 ### What a deploy ships
 
@@ -80,8 +81,6 @@ run it. Answer no if you didn't expect a change, or the question names another e
   and a script or agent gets `Changes staged in Ployz Cloud deploy only after a person confirms them at a terminal; nothing was deployed.`
 - **Without Ployz Cloud,** the CLI keeps your staged changes in a file on this computer, and only
   this computer deploys them. A script deploys them without asking when there's no terminal.
-- **One deploy at a time.** If someone else is deploying the same environment, `ployz deploy` waits
-  for them, then deploys.
 
 To try one value without staging it, pass it to the deploy: `ployz deploy --image
 web=nginx:1.29-alpine`, `--var web.LOG_LEVEL=debug` or `--start-command 'web=npm start'`.
