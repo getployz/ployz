@@ -34,7 +34,7 @@ fn settings_of(spec: &RequestedServiceSpec) -> Vec<Shown> {
 const SEALED_A: &str = "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQQ==";
 
 /// The digest of the body [`golden`] drafts.
-const GOLDEN: &str = "e21671d6cb044ec756f2ad75cd7a1311e0a845321323ad362379e07e589219a5";
+const GOLDEN: &str = "b3bb8a9b0121ee29ffa9977d4bb42cd8d01aadabb2b1899ef42ce11fa364fce5";
 
 /// The rule view a Save's tap drafts from: one Git Service and one image
 /// Service, as the Store's `rule` view writes them.

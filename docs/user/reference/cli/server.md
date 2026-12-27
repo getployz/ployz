@@ -74,7 +74,7 @@ See [servers/add-a-server.md](../../servers/add-a-server.md).
 
 Clear this execution host user's Ployz build cache. Run on the build host as the user running its Builds (including the daemon). Refuses while a Build runs, or while any process of a Build that never confirmed its end still runs; preserves completed images and unrelated Docker data. No daemon is required.
 
-Host configuration: ~/.ployz/build.yaml. Optional cpu_cores and memory_bytes limit BuildKit and Railpack preparation, independently of Service runtime limits. Both are disabled when omitted. Optional cache_bytes and min_free_bytes are retention/GC targets, not hard peak disk quotas. Unconfigured GC uses pinned BuildKit defaults.
+Host configuration: ~/.ployz/build.yaml. Optional cpu_cores and memory_bytes limit BuildKit and Railpack preparation, independently of Service runtime limits. Without memory_bytes, each Build the daemon runs may use three quarters of the server's memory; CPU is unlimited when omitted. Optional cache_bytes and min_free_bytes are retention/GC targets, not hard peak disk quotas. Unconfigured GC uses pinned BuildKit defaults.
 
 ```sh
 ployz server build-cache-clear [OPTIONS]

@@ -298,7 +298,7 @@ mod tests {
     use ployz_core::{
         HeldRules, Machine, MachineList, MembershipObservation, RpcRequestBody, RpcResponse,
         RuleHeld, SealingPublicKey,
-        authority::rule::{Builder, GithubSource, RuleEvent, RuleSource, Runner},
+        authority::rule::{Builder, GithubSource, RuleEvent, RuleSource},
     };
     use tokio::sync::Mutex;
 
@@ -320,7 +320,7 @@ mod tests {
                 workflow: ".github/workflows/ployz-build.yml".into(),
                 events: vec![RuleEvent::Push],
                 builder: Builder::pinned(),
-                runner: Runner::GithubHosted,
+                legacy_runner: None,
             }),
             services: Vec::new(),
             issued_at: Timestamp::now(),

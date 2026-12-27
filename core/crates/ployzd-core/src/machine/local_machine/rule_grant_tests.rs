@@ -14,7 +14,7 @@ use ployz_core::{
     DeviceKey, EnvValue, MachineName, Namespace, SealedScope, SealingPublicKey, ServiceName,
     authority::{
         BuildPolicy, PayloadDigest, RuleId, RuleService, Signed, Signer, SignerKey,
-        rule::{Builder, GithubSource, PolicyCache, PolicyMethod, RuleEvent, RuleSource, Runner},
+        rule::{Builder, GithubSource, PolicyCache, PolicyMethod, RuleEvent, RuleSource},
     },
 };
 use serde_json::{Value, json};
@@ -175,7 +175,7 @@ pub fn rule_for(
                 r#ref: format!("Ployz-test/build/.github/workflows/build.yml@{BUILDER_SHA}"),
                 sha: CommitSha::parse(BUILDER_SHA).unwrap(),
             },
-            runner: Runner::GithubHosted,
+            legacy_runner: None,
         }),
         services: vec![RuleService {
             name: web(),

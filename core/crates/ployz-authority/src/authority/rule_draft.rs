@@ -17,7 +17,7 @@ use super::{
     keys::{Signed, SignerKey},
     rule::{
         AutoDeployRule, BuildPolicy, Builder, GithubSource, PolicyCache, PolicyMethod,
-        RegistrySource, RuleEvent, RuleService, RuleSource, Runner, SealedDigest, template,
+        RegistrySource, RuleEvent, RuleService, RuleSource, SealedDigest, template,
     },
     shown::Shown,
 };
@@ -486,7 +486,7 @@ impl AutoDeployRule {
                 // runs on a dispatch.
                 events: vec![RuleEvent::Push, RuleEvent::WorkflowDispatch],
                 builder: terms.builder,
-                runner: Runner::GithubHosted,
+                legacy_runner: None,
             }),
             services,
             issued_at: terms.issued_at,

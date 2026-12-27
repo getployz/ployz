@@ -189,6 +189,15 @@ impl OutputScrub {
                 step: scrub(step),
                 error: scrub(error),
             },
+            BuildError::OutOfMemory {
+                limit,
+                host_ran_out,
+                cause,
+            } => BuildError::OutOfMemory {
+                limit,
+                host_ran_out,
+                cause: Box::new(self.error(*cause)),
+            },
             BuildError::UncertainTermination(text) => BuildError::UncertainTermination(scrub(text)),
             BuildError::Quarantined(text) => BuildError::Quarantined(scrub(text)),
             BuildError::Unsupported { blocker, detail } => BuildError::Unsupported {

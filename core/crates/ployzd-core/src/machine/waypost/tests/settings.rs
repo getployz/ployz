@@ -715,10 +715,7 @@ fn held_rule(
 ) -> crate::machine::waypost::setting::HeldRule {
     use ployz_core::authority::{
         AutoDeployRule, BuildPolicy, CommitSha, RuleId, RuleService,
-        rule::{
-            Builder, GithubSource, PolicyCache, PolicyMethod, RuleEvent, RuleSource, Runner,
-            template,
-        },
+        rule::{Builder, GithubSource, PolicyCache, PolicyMethod, RuleEvent, RuleSource, template},
     };
     let record = local.record();
     let signer = ApprovingCluster::new(1).signer;
@@ -750,7 +747,7 @@ fn held_rule(
                 r#ref: format!("getployz/build/.github/workflows/build.yml@{builder}"),
                 sha: CommitSha::parse(builder).unwrap(),
             },
-            runner: Runner::GithubHosted,
+            legacy_runner: None,
         }),
         services: vec![RuleService {
             name: web.clone(),

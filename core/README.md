@@ -106,9 +106,10 @@ the builder.
 
 Configure the daemon user on each Build Machine in `~/.ployz/build.yaml`. If `HOME` is unset or empty, the user's account
 home is used. The file is read once at admission. All fields
-are optional; omitted CPU/memory limits are disabled. Without `cache_bytes` or
-`min_free_bytes`, GC keeps a fifth of the Docker root filesystem free, with no
-reserved cache floor:
+are optional. Without `memory_bytes`, each Build the daemon runs may use three
+quarters of the Machine's memory; without `cpu_cores`, CPU is unlimited. Without
+`cache_bytes` or `min_free_bytes`, GC keeps a fifth of the Docker root filesystem
+free, with no reserved cache floor:
 
 ```yaml
 cpu_cores: 0.5
@@ -124,6 +125,10 @@ its solve processes) and the separate Railpack preparation container. Memory
 limits also disable container swap. These settings are independent of Service
 runtime limits. Unsupported Docker resource
 controls and observed launch failures stop the attempt.
+
+Whatever the limits, Build processes run at the highest `oom_score_adj`, so when
+the Machine itself runs out of memory the kernel kills a Build before a Service.
+A Build that fails after such a kill says it ran out of memory.
 
 `cache_bytes` and `min_free_bytes` are retention/GC targets, **not hard peak disk
 quotas**. BuildKit owns eviction; Ployz also requests upstream GC after successful

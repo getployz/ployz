@@ -120,21 +120,10 @@ impl RuleEvent {
     }
 }
 
-/// Where the builder's job runs, as GitHub writes it in `runner_environment`. Only
-/// GitHub's own runners isolate one job from the next.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-pub enum Runner {
+pub enum LegacyRunner {
     #[serde(rename = "github-hosted")]
     GithubHosted,
-}
-
-impl Runner {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::GithubHosted => "github-hosted",
-        }
-    }
 }
 
 /// The reusable workflow that builds, pinned by commit.
@@ -248,7 +237,9 @@ pub struct GithubSource {
     #[serde(deserialize_with = "canonical::sorted_distinct")]
     pub events: Vec<RuleEvent>,
     pub builder: Builder,
-    pub runner: Runner,
+    #[serde(rename = "runner", default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub legacy_runner: Option<LegacyRunner>,
 }
 
 /// How a build describes its image, with the settings that method reads.
@@ -706,7 +697,7 @@ impl AutoDeployRule {
 
 impl GithubSource {
     /// Check `claims` came from this repository's workflow at `git_ref`, run by the pinned
-    /// builder on a GitHub-hosted runner for an event this source builds on.
+    /// builder for an event this source builds on.
     ///
     /// # Errors
     /// Returns [`AuthorityRefusal::Mismatch`] naming the first claim that does not match.
@@ -748,10 +739,6 @@ impl GithubSource {
             (
                 MismatchField::ClaimJobWorkflowRef,
                 claims.job_workflow_ref == self.builder.r#ref,
-            ),
-            (
-                MismatchField::ClaimRunnerEnvironment,
-                claims.runner_environment == self.runner.as_str(),
             ),
         ])
     }
@@ -1701,7 +1688,6 @@ pub struct GithubClaims {
     pub workflow_ref: String,
     pub job_workflow_ref: String,
     pub job_workflow_sha: CommitSha,
-    pub runner_environment: String,
     #[serde(deserialize_with = "decimal")]
     pub run_id: u64,
     #[serde(deserialize_with = "decimal")]
