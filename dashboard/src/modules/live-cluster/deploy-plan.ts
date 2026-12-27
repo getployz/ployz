@@ -11,7 +11,7 @@ import { hashKey } from "@tanstack/react-query";
 import { engineSources, isBuiltImage, pendingImage, type StagedSources } from "#/modules/drafts/staged-source";
 import { silentServers, secretWarnings, type LastKnown } from "./deploy-summary";
 import type { LiveNamespace } from "./live-cluster";
-import { discardedFrom, type PushReview, signingNow } from "./push-rules";
+import { discardedFrom, type PushReview, signingNow, startedBy } from "./push-rules";
 import type { KeptVersion } from "./service-versions";
 
 const DIGEST = /@sha256:[0-9a-f]{64}$/u;
@@ -201,7 +201,7 @@ export function shippedNow(staged: Patch, added: ReadonlyArray<AddedFromGithub>)
 export function firstBuildsOf({ added, turnsOn }: Pick<Extract<Prepared, { kind: "ready" }>, "added" | "turnsOn">, summaries: ReadonlyArray<RuleSummary>) {
   if (turnsOn !== null) {
     const { repositoryId, branch } = turnsOn;
-    return [{ repositoryId, branch, services: summaries.flatMap(({ services }) => services.map(({ name }) => name)) }];
+    return [{ repositoryId, branch, services: startedBy(summaries).map(({ name }) => name) }];
   }
   const builds = new Map<string, { repositoryId: number; branch: string; services: string[] }>();
   for (const { spec, source: { repository_id: repositoryId, branch } } of added) {

@@ -192,8 +192,14 @@ pub enum RuleDraftError {
     AlreadyOn { repository: String, branch: String },
     #[error("Nothing this branch deployed is left to turn on. Add a service from GitHub instead.")]
     NothingToTurnOn,
-    #[error("{0} may run on a server that didn't answer. Turn this on once that server is back.")]
-    Unseen(ServiceName),
+    #[error(
+        "{service} may run on {servers}, which didn't answer. Turn this on once it's back, or \
+         after you forget it."
+    )]
+    Unseen {
+        service: ServiceName,
+        servers: String,
+    },
     #[error("No service in this environment runs an image from {0}.")]
     NoImages(String),
     #[error("{service} builds from {repository}, so previews can't build it.")]
@@ -629,7 +635,10 @@ impl AutoDeployRule {
                             (None, None) => String::new(),
                         },
                         changes: match &kept {
-                            Some(kept) => changes(kept.service(&service.name), service),
+                            Some(kept) => changes(
+                                kept.service(&service.name).filter(|_| !kept.ended),
+                                service,
+                            ),
                             None => Vec::new(),
                         },
                         confirm: mounted.confirm.iter().map(ToString::to_string).collect(),
@@ -668,6 +677,7 @@ pub fn builds(policy: &BuildPolicy) -> Shown {
         cache,
     } = policy;
     let mut line = match method {
+        PolicyMethod::Dockerfile { path } if path == "Dockerfile" => Shown::words("Dockerfile"),
         PolicyMethod::Dockerfile { path } => Shown::words("Dockerfile ").and_text(path),
         PolicyMethod::Railpack { command: None } => {
             Shown::words("Railpack, with the build command it detects")

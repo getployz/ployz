@@ -2,6 +2,7 @@
 import type { ResolvedServiceSpec, Signed } from "@ployz/sdk";
 import { Option, Schema } from "effect";
 import { shortSha } from "#/lib/short-sha";
+import { isBuiltImage } from "#/modules/drafts/staged-source";
 import { ANSWER_MS, ask, type Fleet, within } from "./live-cluster";
 
 type Kept = {
@@ -19,8 +20,6 @@ export type KeptVersion = Kept & {
   /** Whether no Server that answered holds the image its build made any more. */
   readonly buildGone: boolean;
 };
-
-const built = (image: string) => image.startsWith("ployz-build/");
 
 /** The name a Server keeps a build under, which its image listing answers with. */
 const retentionTag = (image: string) => image.replace("@sha256:", ":ployz-sha256-");
@@ -46,7 +45,7 @@ export async function readVersions(fleet: Fleet, serviceId: string): Promise<Kep
   const tags = answers.some((answer) => answer.tags === null) ? null : new Set(answers.flatMap((answer) => answer.tags ?? []));
   return [...joined.values()].map((version) => {
     const { image } = version.spec.container;
-    return { ...version, buildGone: tags !== null && built(image) && !tags.has(retentionTag(image)) };
+    return { ...version, buildGone: tags !== null && isBuiltImage(image) && !tags.has(retentionTag(image)) };
   });
 }
 

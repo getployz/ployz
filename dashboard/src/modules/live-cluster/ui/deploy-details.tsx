@@ -12,6 +12,7 @@ import { CanvasInspectorHeader } from "#/routes/_protected/cloud/$organizationSl
 import { type Checked, firstCopiesOf, type Review } from "../deploy-plan";
 import { type ServiceSummary, summarizeDeploy } from "../deploy-summary";
 import { useServerName } from "../live-cluster-provider";
+import { startedBy } from "../push-rules";
 import type { Deploy } from "../use-deploy";
 import { ConfigContents } from "./config-contents";
 import { PushLines } from "./push-lines";
@@ -109,7 +110,7 @@ const coveredBy = (checked: Checked | null) => checked?.push.ok === true ? check
 
 /** What a branch turned on again ships now, and how each of its Services builds. */
 function TurnsOnLines({ checked, branch }: { checked: Checked | null; branch: string }) {
-  const services = coveredBy(checked);
+  const services = checked?.push.ok === true ? startedBy(checked.push.summaries) : [];
   if (services.length === 0) return null;
   return (
     <>

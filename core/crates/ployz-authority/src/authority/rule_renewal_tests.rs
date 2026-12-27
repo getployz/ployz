@@ -69,6 +69,7 @@ fn asked(held: Vec<RuleInstall>) -> RulesAsked {
         removed: BTreeSet::new(),
         added: Vec::new(),
         turned_on: None,
+        silent: Vec::new(),
         present: None,
         repositories: Vec::new(),
         seed: RuleId::from_bytes([3; 16]),
@@ -282,9 +283,34 @@ fn a_deploy_never_turns_an_ended_rule_back_on() {
 
     asked.added = vec![added("docs", "main")];
     let [next] = sign(&asked, &[spec("web", "changed")]).try_into().unwrap();
-    assert_eq!(next.rule.rule, first.rule.rule);
-    assert!(next.rule.generation > off.rule.open().unwrap().generation);
     assert_eq!((covers(&next), next.rule.ended), (vec!["docs"], false));
+}
+
+/// Signed under the ended rule, the Servers would forget where web and api build from.
+#[test]
+fn a_service_added_to_a_branch_that_is_off_leaves_the_others_their_turn_on() {
+    let first = shop();
+    let mut asked = asked(vec![ended(&first)]);
+    asked.seed = RuleId::from_bytes([4; 16]);
+    asked.added = vec![added("docs", "main")];
+    let [docs] = sign(&asked, &[]).try_into().unwrap();
+    assert_ne!(docs.rule.rule, first.rule.rule);
+
+    asked.held.push(held(&docs));
+    asked.added.clear();
+    asked.turned_on = Some(first.rule.rule);
+    asked.running = vec![runs(&spec("web", "new")), runs(&spec("api", "new"))];
+    // The first build of docs hasn't run yet.
+    asked.present = Some(BTreeSet::from([name("web"), name("api")]));
+    let [on] = sign(&asked, &[]).try_into().unwrap();
+    assert_eq!(on.rule.rule, docs.rule.rule);
+    assert!(on.rule.generation > docs.rule.generation);
+    assert_eq!(covers(&on), ["api", "docs", "web"]);
+    let turned_on: Vec<_> = (on.summary.services.iter())
+        .filter(|service| service.changes == ["new to the rule"])
+        .map(|service| service.name.as_str())
+        .collect();
+    assert_eq!(turned_on, ["api", "web"]);
 }
 
 /// What turning `off` on again refuses, beside `held` and with `running` in sight.
@@ -297,6 +323,7 @@ fn refused(
     asked.running = running.iter().map(runs).collect();
     asked.present = present;
     asked.turned_on = Some(shop().rule.rule);
+    asked.silent = vec!["s2".into()];
     (asked.draft((CLUSTER, &namespace()), &[], (at(5_000), PASSKEY))).unwrap_err()
 }
 
@@ -407,7 +434,7 @@ fn a_branch_that_is_on_forgotten_or_partly_out_of_sight_is_not_turned_on() {
     for present in [None, Some(everywhere)] {
         assert!(matches!(
             refused(vec![ended(&first)], &both[..1], present),
-            RuleDraftError::Unseen(service) if service == name("api")
+            RuleDraftError::Unseen { service, servers } if service == name("api") && servers == "s2"
         ));
     }
 }
