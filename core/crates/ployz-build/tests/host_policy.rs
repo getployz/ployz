@@ -207,6 +207,74 @@ exit 0
     assert!(Admission::try_acquire_with(&host.policy).is_ok());
 }
 
+/// The message a Build ends with on an 8 GB Machine whose kernel counts read `before` once
+/// its worker starts and `after` once its solve failed.
+fn failed_solve(before: &str, after: &str) -> String {
+    let host = Host::new(&format!(
+        r#"{}
+root=$(dirname "$0")
+case "$1 $2" in
+ 'context show') echo default ;;
+ 'info --format') echo '{{"DriverStatus":[["driver-type","io.containerd.snapshotter.v1"]],"Architecture":"amd64","OSType":"linux","CgroupVersion":"2"}}' ;;
+ 'buildx ls') echo '{{"Name":"{}","Nodes":[{{"Status":"running","Platforms":["linux/amd64"]}}]}}' ;;
+ 'buildx create')
+    case " $* " in *' memory=6000000000 '*' memory-swap=6000000000 '*) ;; *) echo 'default memory limit missing' >&2; exit 1 ;; esac ;;
+ 'exec worker') if [ -f "$root/solved" ]; then printf '{after}'; else printf '{before}'; fi ;;
+ 'inspect --format') case "$3" in *OOMKilled*) echo true ;; esac ;;
+ 'buildx bake') touch "$root/solved"; echo 'no active session' >&2; exit 1 ;;
+esac
+exit 0
+"#,
+        worker_started(),
+        ployz_build::builder_name()
+    ));
+    let policy = HostPolicy {
+        memory_total_bytes: Some(8_000_000_000),
+        ..host.policy.clone()
+    };
+    let targets = [Target {
+        name: "app".into(),
+        platforms: Vec::new(),
+    }];
+    let error = execute_admitted(
+        &Request {
+            image_contexts: &BTreeMap::new(),
+            compose_file: &host.file("compose.yaml"),
+            sealed_override: None,
+            cache_scope: None,
+            working_dir: &host.policy.state_directory,
+            environment: &BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]),
+            docker: Some(&host.policy.docker),
+            targets: &targets,
+            railpack: &[],
+            build_args: &[],
+            output: Output::Registry,
+            no_cache: false,
+            pull: false,
+            sealed: false,
+        },
+        Admission::try_acquire_with(&policy).unwrap(),
+        &|_| {},
+    )
+    .unwrap_err();
+    assert_eq!(error.stage(), Stage::Building, "{error}");
+    error.to_string()
+}
+
+#[test]
+fn a_failed_build_blames_memory_only_when_the_kernel_killed_it_during_that_build() {
+    let own_limit = failed_solve("oom 0\\noom_kill 0\\n", "oom 1\\noom_kill 1\\n");
+    assert!(
+        own_limit.starts_with("The build ran out of memory"),
+        "{own_limit}"
+    );
+    assert!(own_limit.contains("6 GB"), "{own_limit}");
+    let host = failed_solve("oom 0\\noom_kill 0\\n", "oom 0\\noom_kill 1\\n");
+    assert!(host.starts_with("The server ran out of memory"), "{host}");
+    let earlier = failed_solve("oom 2\\noom_kill 1\\n", "oom 2\\noom_kill 1\\n");
+    assert!(!earlier.contains("memory"), "{earlier}");
+}
+
 #[test]
 fn resource_launch_failure_reports_preparation_and_releases_confirmed_ownership() {
     let host = Host::new(

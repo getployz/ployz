@@ -267,6 +267,8 @@ fn prepare_container(
         "/bin/sh".into(),
         "--network".into(),
         NETWORK.into(),
+        "--oom-score-adj".into(),
+        "1000".into(),
     ];
     arguments.extend(resources.preparation_arguments());
     arguments.extend([PREPARATION_IMAGE.into(), "/prepare.sh".into()]);
@@ -293,11 +295,22 @@ fn prepare_container(
                 ],
                 Streams::Captured,
             )?;
-            docker.run(
-                "Railpack preparation",
-                &["start", "--attach", name],
-                Streams::Inherited,
-            )?;
+            docker
+                .run(
+                    "Railpack preparation",
+                    &["start", "--attach", name],
+                    Streams::Inherited,
+                )
+                .map_err(|error| match error {
+                    BuildError::Docker { .. } if crate::memory::killed(docker, name) => {
+                        BuildError::OutOfMemory {
+                            limit: resources.memory_limit(),
+                            host_ran_out: false,
+                            cause: Box::new(error),
+                        }
+                    }
+                    error => error,
+                })?;
             docker.run(
                 "read the Railpack plan",
                 &["cp", &format!("{name}:/plan.json"), &plan.to_string_lossy()],

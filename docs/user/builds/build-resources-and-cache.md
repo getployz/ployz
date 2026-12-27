@@ -1,11 +1,26 @@
 ---
 title: Build resources and cache
-description: Free up the disk space a server's build cache takes.
+description: How much memory a build can use, and how to free the disk space its cache takes.
 ---
 
 A server keeps a cache of the builds it ran, in Docker. Builds from GitHub aren't in this release
 (see [How builds work](overview.md)), so a server's cache holds only builds from an earlier
 release.
+
+## Memory a build can use
+
+A build can use up to three quarters of its server's memory, such as 6 GB of 8 GB. One that needs
+more fails and says it ran out of memory. If the whole server runs out, Linux stops the build
+before your services. To pick another limit, set it in bytes in `~/.ployz/build.yaml`, in the
+home of the user Ployz runs as. The next build uses it:
+
+```yaml
+memory_bytes: 4294967296
+```
+
+The limit is per build, so builds running at once on one server can use more together. If a build
+runs out, run fewer parallel jobs in it, such as `cargo build --jobs 2`, raise the limit, or use
+a bigger server.
 
 ## Free up disk space
 
