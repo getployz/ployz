@@ -62,7 +62,6 @@ export async function executeDriveDeploy({ event, step }: { event: { data: unkno
   const asked = requiredEventData(driveRequested)(event);
   const { ask } = asked;
   if (ask.kind === "signed_rules") return handOutRules(step, asked, ask, runEffect);
-  // A step of its own, so a retry of the drive still knows what the Servers ran before it began.
   const replaced = ask.kind === "signed" && ask.overtakes !== undefined
     ? await step.run("read-what-the-plan-replaces", () => runEffect(readReplaced(asked.organizationId, ask))) : null;
   // One step: a retry runs the whole drive again. A signed plan that already landed plans nothing; a push builds again.

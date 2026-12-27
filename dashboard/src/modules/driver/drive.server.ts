@@ -208,7 +208,8 @@ const PlannedImage = Schema.Struct({ name: Schema.String, container: Schema.Stru
 
 /**
  * What a signed plan is about to replace. The Servers say it, not the signer's clock: a plan signed after a rollback
- * replaces the image it names itself, and one that a push got ahead of replaces an image its signer never saw.
+ * replaces the image it names itself, and one that a push got ahead of replaces an image its signer never saw. Read it
+ * in a step before the drive's, so a retry of the drive still knows what ran before it began.
  */
 export const readReplaced = Effect.fn("Driver.replaced")(function* (organizationId: string, { namespace, specs }: Pick<SignedAsk, "namespace" | "specs">) {
   const at = yield* shipClock();

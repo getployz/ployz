@@ -61,9 +61,8 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
       ]);
       const reviewed = (now: LiveNamespace) => reviewPush(now, { ...prepared, namespace, specs, staging, repositories }, rules);
       const push = await reviewed(live);
-      // One that left staging may be live since this page last read the Servers.
-      return discardedFrom(push, prepared).length === 0 ? push
-        : await reviewed(await queryClient.fetchQuery({ ...liveNamespaceQuery(fleet, namespace), staleTime: 0 }));
+      const wentLiveSinceRead = () => queryClient.fetchQuery({ ...liveNamespaceQuery(fleet, namespace), staleTime: 0 });
+      return discardedFrom(push, prepared).length === 0 ? push : await reviewed(await wentLiveSinceRead());
     } catch (error) {
       return { ok: false, why: toErrorMessage(error, "Couldn't read which branches deploy on push.") };
     }
