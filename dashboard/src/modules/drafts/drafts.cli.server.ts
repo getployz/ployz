@@ -2,7 +2,7 @@ import "@tanstack/react-start/server-only";
 import { Effect, Schema } from "effect";
 import { decodeBody, type CliCall, type CliRoutes } from "#/modules/commands/cli-call.server";
 import {
-  authorOf, dropProposal, emptyPatch, offered, listDrafts, listProposals, parseNamespace, parsePatch, type Proposal, propose,
+  alreadyAdded, authorOf, dropProposal, emptyPatch, offeredByCli, listDrafts, listProposals, parseNamespace, parsePatch, type Proposal, propose,
   readStaging, saveStaging, type Staging, takeProposal,
 } from "#/modules/drafts/drafts.server";
 import { importArchivedDrafts } from "#/modules/drafts/archive-import.server";
@@ -98,7 +98,9 @@ export const draftsCliRoutes = {
   "POST drafts/:id/proposals": (call) => Effect.gen(function* () {
     const namespace = yield* environmentOf(call, "changes:stage");
     const input = yield* decodeBody(Offer, call.request, "Send the proposal as patch, and a short title if you like. Nothing was proposed.");
-    const patch = yield* offered(yield* parsePatch(JSON.stringify(input.patch) ?? "", namespace));
+    const patch = yield* offeredByCli(yield* parsePatch(JSON.stringify(input.patch) ?? "", namespace));
+    const staged = alreadyAdded(patch, (yield* readStaging(call.caller.organization.id, namespace)).patch);
+    if (staged !== null) return yield* new Validation({ message: `${staged} is already staged as a new Service, waiting for a person to deploy it. Nothing was proposed.`, userFacing: true });
     const { proposal } = yield* propose(call.caller.organization.id, { patch, title: input.title ?? null, author: authorOf(call.caller) });
     return proposalWire(proposal);
   }),

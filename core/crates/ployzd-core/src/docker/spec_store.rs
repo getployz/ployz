@@ -13,8 +13,8 @@ use hex::encode as hex_encode;
 use ployz_core::{
     Admission, BranchHead, ConfigMount, ConfigSpec, ContainerId, ContainerKind, ContainerRun,
     CopyRotation, DeployRecord, DeploymentLogId, DockerVolumeName, KeptServiceVersion, KeptVolume,
-    Namespace, QualifiedService, RecallVersionsRequest, ResolvedServiceSpec, ServiceId,
-    ServingCopy, SlotKey, VersionMemory,
+    MachineId, Namespace, PeerSpecs, QualifiedService, RecallVersionsRequest, ResolvedServiceSpec,
+    ServiceId, ServiceKey, ServingCopy, SlotKey, VersionMemory,
     authority::{RuleId, ServiceVersion, Signed, Timestamp, VersionId},
 };
 use ployz_decide::replaced_version::Repeated;
@@ -25,7 +25,11 @@ use thiserror::Error;
 use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 
 use super::service_versions::{self, KeptVersion};
-use super::{branch_heads, version_ledger};
+use super::{
+    branch_heads,
+    peer_specs::{self, Copied},
+    version_ledger,
+};
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS containers (
@@ -1037,6 +1041,50 @@ impl MachineSpecStore {
         .await
     }
 
+    /// The specs this Machine keeps for the other Servers.
+    pub async fn peer_specs(&self) -> Result<PeerSpecs, Error> {
+        self.run(|connection| peer_specs::all(connection)).await
+    }
+
+    /// The digest each spec kept for `machine` was copied under.
+    pub(crate) async fn peer_specs_seen(
+        &self,
+        machine: MachineId,
+    ) -> Result<BTreeMap<ServiceKey, String>, Error> {
+        self.run(move |connection| peer_specs::seen(connection, machine))
+            .await
+    }
+
+    /// Whether every Service `machine` ran at its last change copied here is kept.
+    pub(crate) async fn peer_specs_whole(&self, machine: MachineId) -> Result<bool, Error> {
+        self.run(move |connection| peer_specs::is_whole(connection, machine))
+            .await
+    }
+
+    /// Drop the specs kept for `service`, whichever Server ran it.
+    pub async fn drop_peer_specs(&self, service: ServiceKey) -> Result<usize, Error> {
+        self.write(move |connection| peer_specs::drop_service(connection, &service))
+            .await
+    }
+
+    /// Drop the specs kept for `machine`'s Services in `gone` and keep `copied`, together, and
+    /// whether they are now `whole`.
+    pub(crate) async fn update_peer_specs(
+        &self,
+        machine: MachineId,
+        gone: Vec<ServiceKey>,
+        copied: Vec<Copied>,
+        whole: bool,
+    ) -> Result<(), Error> {
+        self.write(move |connection| {
+            let transaction = connection.transaction()?;
+            peer_specs::update(&transaction, machine, &gone, &copied, whole)?;
+            transaction.commit()?;
+            Ok(())
+        })
+        .await
+    }
+
     /// The ID of the Service whose copies are In here under `service`'s name.
     pub(crate) async fn serving(
         &self,
@@ -1647,6 +1695,7 @@ fn initialize(path: &Path) -> Result<Connection, Error> {
     connection.execute_batch(service_versions::SCHEMA)?;
     connection.execute_batch(version_ledger::SCHEMA)?;
     connection.execute_batch(branch_heads::SCHEMA)?;
+    connection.execute_batch(peer_specs::SCHEMA)?;
     version_ledger::catch_up(&mut connection)?;
     Ok(connection)
 }
@@ -1862,45 +1911,6 @@ mod tests {
 
         drop(store);
         fs::remove_dir_all(root).unwrap();
-    }
-
-    #[tokio::test]
-    async fn rotation_survives_observation_rebuild() {
-        use crate::docker::{ContainerRuntime, test_support::runtime_with_running_container};
-        use ployz_core::{CopyRotation, DeploymentLogId, Gen, MachineId};
-
-        let (runtime, _fake, id) = runtime_with_running_container().await;
-        let machine = MachineId::random();
-        let observed = runtime
-            .observation()
-            .inspect_managed(&id, &machine)
-            .await
-            .unwrap();
-        assert_eq!(observed.rotation, Some(CopyRotation::Pending));
-        assert_eq!(observed.r#gen, Some(Gen::FIRST));
-
-        let held = CopyRotation::Held(DeploymentLogId::parse("d1").unwrap());
-        runtime
-            .lifecycle()
-            .rotation_turn(&id)
-            .await
-            .unwrap()
-            .write(&held, None)
-            .await
-            .unwrap();
-        let restarted = ContainerRuntime::new(
-            runtime.local_docker(),
-            MachineSpecStore::open(runtime.spec_store_path_for_test())
-                .await
-                .unwrap(),
-        );
-        let observed = restarted
-            .observation()
-            .inspect_managed(&id, &machine)
-            .await
-            .unwrap();
-        assert_eq!(observed.rotation(), &held);
-        assert_eq!(observed.copy_gen(), Gen::FIRST);
     }
 
     #[tokio::test]

@@ -43,28 +43,6 @@ pub fn is_lower_hex(value: &str, len: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::fmt;
-
-    #[test]
-    fn bytes_encode_as_two_lowercase_digits_each() {
-        assert_eq!(super::encode(&[]), "");
-        assert_eq!(super::encode(&[0x00, 0x0f, 0xa0, 0xff]), "000fa0ff");
-    }
-
-    #[test]
-    fn write_appends_to_any_writer_and_a_formatter() {
-        let mut text = String::from("sha256:");
-        super::write(&[0xde, 0xad], &mut text).unwrap();
-        assert_eq!(text, "sha256:dead");
-
-        struct Shown([u8; 2]);
-        impl fmt::Display for Shown {
-            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                super::write(&self.0, formatter)
-            }
-        }
-        assert_eq!(Shown([0x01, 0xbe]).to_string(), "01be");
-    }
 
     #[test]
     fn decode_reads_lowercase_of_exactly_the_length() {

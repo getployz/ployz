@@ -17,7 +17,7 @@ const organizationMachineNames = Effect.fn("Runtime.historyOrganizationMachineNa
 });
 
 /** The newest page of `scope`'s stored lines, or the one behind `cursor`, each with its Machine's name. */
-const readLogPage = Effect.fn("Runtime.readLogPage")(function* (
+export const readLogPage = Effect.fn("Runtime.readLogPage")(function* (
   endpoint: ClickhouseEndpoint,
   scope: LogHistoryScope,
   paging: { readonly limit: number; readonly cursor?: string | undefined },

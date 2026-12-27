@@ -8,8 +8,8 @@ use std::{
 
 use iroh::Signature;
 use ployz_core::{
-    CertificateHost, ClusterName, IngressDoors, MachineId, RequestedServiceSpec, RuleId,
-    SealingPublicKey, ServiceName,
+    CertificateHost, ClusterName, IngressDoors, MachineId, RegistryLoginChange,
+    RequestedServiceSpec, RuleId, SealedLogin, SealingPublicKey, ServiceName,
     authority::{
         AutoDeployRule, BucketApproval, Member, RecordDigest, Signed,
         bucket::{self, BucketFacts},
@@ -38,6 +38,8 @@ pub(crate) const MAX_RULE_BYTES: usize = super::directory::MAX_ITEM - 8 * 1024;
 /// A witness part names at most this many changes, so it fits one fact.
 const WITNESS_PART: usize = 256;
 const WITNESS_PARTS: usize = MAX_SETTINGS.div_ceil(WITNESS_PART);
+/// Largest registry login the history takes, as JSON: it keeps every one ever saved.
+const MAX_REGISTRY_LOGIN: usize = 8 * 1024;
 
 /// SHA-256 of a manual certificate's leaf in DER. Never key material.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
@@ -63,6 +65,8 @@ pub(crate) enum Value {
     /// An automatic deploy rule a person signed, with the spec of each of its Services.
     /// Counts only while current trust approves the signature.
     Rule(Box<HeldRule>),
+    /// The sealed login every Server pulls one registry's images with.
+    RegistryLogin(RegistryLoginChange),
     /// The author's withdrawal `withdrawal` took these exact changes, current here
     /// and signed by Members that have now left, as still current. Counts only
     /// while the author is active. Never a setting of its own.
@@ -189,10 +193,19 @@ enum Subject<'a> {
     Certificate(&'a CertificateHost),
     Ingress(&'a Member),
     Rule(RuleId),
+    RegistryLogin(&'a str),
     Witness,
 }
 
 impl Value {
+    /// Whether this release reads settings of `kind`, their key on the wire. Serde names a
+    /// variant it doesn't have before it reads what the variant holds.
+    pub(super) fn knows(kind: &str) -> bool {
+        serde_json::from_value::<Self>(serde_json::json!({ kind: null }))
+            .err()
+            .is_none_or(|error| !error.to_string().starts_with("unknown variant"))
+    }
+
     fn subject(&self) -> Subject<'_> {
         match self {
             Self::Name(_) => Subject::Name,
@@ -201,6 +214,7 @@ impl Value {
             Self::Certificate { host, .. } => Subject::Certificate(host),
             Self::Ingress { member, .. } => Subject::Ingress(member),
             Self::Rule(held) => Subject::Rule(held.rule),
+            Self::RegistryLogin(change) => Subject::RegistryLogin(change.host()),
             Self::Witness { .. } => Subject::Witness,
         }
     }
@@ -214,6 +228,7 @@ impl Value {
                     ..
                 }
                 | Self::Ingress { accepts: false, .. }
+                | Self::RegistryLogin(RegistryLoginChange::Remove(_))
         )
     }
 }
@@ -356,6 +371,7 @@ fn named(item: &Setting) -> Option<&BTreeSet<Id>> {
         | Value::Bucket(_)
         | Value::Certificate { .. }
         | Value::Ingress { .. }
+        | Value::RegistryLogin(_)
         | Value::Rule(_) => None,
     }
 }
@@ -442,7 +458,8 @@ impl Directory {
             Value::Name(_)
             | Value::Doors(_)
             | Value::Certificate { .. }
-            | Value::Ingress { .. } => Share::Unsigned,
+            | Value::Ingress { .. }
+            | Value::RegistryLogin(_) => Share::Unsigned,
         }
     }
 
@@ -526,6 +543,7 @@ impl LocalMachineRecord {
                                 | Value::Bucket(_)
                                 | Value::Certificate { .. }
                                 | Value::Ingress { .. }
+                                | Value::RegistryLogin(_)
                                 | Value::Witness { .. } => None,
                             }),
                     )
@@ -544,6 +562,9 @@ impl LocalMachineRecord {
                         matches!(&held.value, Value::Witness { withdrawal: w, part: p, .. }
                             if w == withdrawal && p == part)
                     })
+            }
+            Value::RegistryLogin(change) => {
+                serde_json::to_vec(change).is_ok_and(|bytes| bytes.len() <= MAX_REGISTRY_LOGIN)
             }
             Value::Name(_) | Value::Doors(None) | Value::Certificate { .. } => true,
         };
@@ -692,12 +713,12 @@ impl LocalMachineRecord {
             .collect()
     }
 
-    /// The latest logical revision wins, then the higher author ID. A display
-    /// value only, never authority.
-    #[must_use]
-    pub fn cluster_name(&self) -> Option<ClusterName> {
+    /// The head of `subject` with the latest logical revision, then the higher author ID:
+    /// every Server that holds the same changes picks the same one, and none waits on a
+    /// conflict.
+    fn latest(&self, subject: Subject<'_>) -> Option<&Value> {
         let counts = self.counts();
-        let (_, latest) = heads(&self.history, Subject::Name)
+        heads(&self.history, subject)
             .into_iter()
             .filter(|(id, s)| counts.counts(id, s))
             .max_by(|(a_id, a), (b_id, b)| {
@@ -706,16 +727,74 @@ impl LocalMachineRecord {
                     b.author.id.as_str(),
                     b_id,
                 ))
-            })?;
-        match &latest.value {
+            })
+            .map(|(_, latest)| &latest.value)
+    }
+
+    /// The [`Self::latest`] name. A display value only, never authority.
+    #[must_use]
+    pub fn cluster_name(&self) -> Option<ClusterName> {
+        match self.latest(Subject::Name)? {
             Value::Name(name) => Some(name.clone()),
             Value::Doors(_)
+            | Value::Bucket(_)
+            | Value::Certificate { .. }
+            | Value::Ingress { .. }
+            | Value::RegistryLogin(_)
+            | Value::Rule(_)
+            | Value::Witness { .. } => None,
+        }
+    }
+
+    /// The [`Self::latest`] login for registry `host`, so two people who save at once never
+    /// stop its pulls.
+    pub(crate) fn registry_login(&self, host: &str) -> Option<&SealedLogin> {
+        match self.latest(Subject::RegistryLogin(host))? {
+            Value::RegistryLogin(RegistryLoginChange::Save(login)) => Some(login),
+            Value::RegistryLogin(RegistryLoginChange::Remove(_))
+            | Value::Name(_)
+            | Value::Doors(_)
             | Value::Bucket(_)
             | Value::Certificate { .. }
             | Value::Ingress { .. }
             | Value::Rule(_)
             | Value::Witness { .. } => None,
         }
+    }
+
+    /// The login kept for the registry Docker pulls `image` from. An image that names its
+    /// registry in capitals gets it too: opening it says what to write instead.
+    pub(crate) fn image_login(&self, image: &str) -> Option<&SealedLogin> {
+        match ployz_core::login_host(image) {
+            Ok(host) => self.registry_login(host),
+            Err(ployz_core::UppercaseHost) => {
+                self.registry_login(&ployz_core::image_registry(image)?.to_lowercase())
+            }
+        }
+    }
+
+    /// Whether a login was ever saved: the history keeps a removed one too.
+    pub(crate) fn ever_kept_a_login(&self) -> bool {
+        !self.registries().is_empty()
+    }
+
+    /// The registries this Cluster ever kept a login for, each with whether it does now.
+    pub(crate) fn registries(&self) -> BTreeMap<&str, bool> {
+        settings(&self.history)
+            .filter_map(|(_, item)| match item.value.subject() {
+                Subject::RegistryLogin(host) => Some(host),
+                Subject::Name
+                | Subject::Doors
+                | Subject::Bucket
+                | Subject::Certificate(_)
+                | Subject::Ingress(_)
+                | Subject::Rule(_)
+                | Subject::Witness => None,
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .map(|host| (host, self.registry_login(host).is_some()))
+            .collect()
     }
 
     pub(crate) fn cluster_doors(&self) -> Result<Declared<IngressDoors>, SettingConflict> {
@@ -729,6 +808,7 @@ impl LocalMachineRecord {
                     | Value::Bucket(_)
                     | Value::Certificate { .. }
                     | Value::Ingress { .. }
+                    | Value::RegistryLogin(_)
                     | Value::Rule(_)
                     | Value::Witness { .. },
                 ) => {
@@ -763,6 +843,7 @@ impl LocalMachineRecord {
                 | Value::Doors(_)
                 | Value::Certificate { .. }
                 | Value::Ingress { .. }
+                | Value::RegistryLogin(_)
                 | Value::Rule(_)
                 | Value::Witness { .. },
             ) => Err(SettingConflict("backup bucket")),
@@ -783,6 +864,7 @@ impl LocalMachineRecord {
                 | Value::Bucket(_)
                 | Value::Certificate { .. }
                 | Value::Ingress { .. }
+                | Value::RegistryLogin(_)
                 | Value::Witness { .. },
             ) => Err(SettingConflict("automatic deploy rule")),
         }
@@ -799,6 +881,7 @@ impl LocalMachineRecord {
                 | Value::Bucket(_)
                 | Value::Certificate { .. }
                 | Value::Ingress { .. }
+                | Value::RegistryLogin(_)
                 | Value::Witness { .. } => None,
             })
             .collect()
@@ -814,6 +897,7 @@ impl LocalMachineRecord {
                 | Value::Bucket(_)
                 | Value::Certificate { .. }
                 | Value::Ingress { .. }
+                | Value::RegistryLogin(_)
                 | Value::Witness { .. } => None,
             })
             .collect();
@@ -842,6 +926,7 @@ impl LocalMachineRecord {
                 | Value::Doors(_)
                 | Value::Bucket(_)
                 | Value::Ingress { .. }
+                | Value::RegistryLogin(_)
                 | Value::Rule(_)
                 | Value::Witness { .. },
             ) => {
@@ -911,6 +996,7 @@ impl Counts<'_> {
                 | Value::Doors(_)
                 | Value::Certificate { .. }
                 | Value::Ingress { .. }
+                | Value::RegistryLogin(_)
                 | Value::Witness { .. } => true,
             }
     }

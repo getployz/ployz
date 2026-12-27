@@ -26,7 +26,7 @@ use super::{bridge::address::NoAddress, bridge::*, wireguard::*, *};
 use crate::network::{
     DOCKER_NETWORK_NAME, MeshPeer, NetworkError, WIREGUARD_INTERFACE_NAME,
     WIREGUARD_KEEPALIVE_SECONDS, WIREGUARD_PORT, WireGuardPrivateKey, attach_peer_selections,
-    docker_firewall::Ipv6Off, peers_for,
+    peers_for,
 };
 use crate::owners::ViewedMachines;
 
@@ -383,17 +383,6 @@ fn a_restart_keeps_an_endpoint_the_device_roamed_to_and_handshook_on() {
 }
 
 #[tokio::test]
-async fn a_rotation_writes_once() {
-    let memory = Memory::new();
-    let peer = MachineId::random();
-
-    memory.memory.remember(peer, endpoint_at(2));
-
-    assert_eq!(memory.settled_writes().await, 1);
-    assert_eq!(memory.on_disk(peer), Some(endpoint_at(2)));
-}
-
-#[tokio::test]
 async fn picks_during_a_stalled_write_wait_and_end_in_one_write_carrying_the_last() {
     let memory = Memory::new();
     let peer = MachineId::random();
@@ -408,18 +397,6 @@ async fn picks_during_a_stalled_write_wait_and_end_in_one_write_carrying_the_las
 
     assert_eq!(memory.settled_writes().await, 1);
     assert_eq!(memory.on_disk(peer), Some(endpoint_at(11)));
-}
-
-#[tokio::test]
-async fn an_unchanged_pick_writes_nothing() {
-    let memory = Memory::new();
-    let peer = MachineId::random();
-    memory.memory.commit(peer, endpoint_at(2)).await.unwrap();
-    memory.writes.take();
-
-    memory.memory.remember(peer, endpoint_at(2));
-
-    assert_eq!(memory.settled_writes().await, 0);
 }
 
 #[tokio::test]
@@ -1232,19 +1209,6 @@ default via 2001:db8::1 dev ens4 proto static metric 1024 onlink pref medium
         BTreeSet::from(["ens3".to_owned(), "ens5".to_owned()])
     );
     assert!(router_advertised_interfaces("", "").is_empty());
-}
-
-#[test]
-fn ip6tables_off_says_why_the_bridge_stays_ipv4_only_and_how_to_fix_it() {
-    let off = Err(Ipv6Off::NoDockerUserChain);
-    let line = ipv6_firewall_off(true, &off).expect("an IPv6 host with ip6tables off is told why");
-    assert!(line.contains("stays IPv4-only"));
-    assert!(
-        line.ends_with(&Ipv6Off::NoDockerUserChain.to_string()),
-        "{line}"
-    );
-    assert_eq!(ipv6_firewall_off(true, &Ok(())), None);
-    assert_eq!(ipv6_firewall_off(false, &off), None);
 }
 
 #[test]

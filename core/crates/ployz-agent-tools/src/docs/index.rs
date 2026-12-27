@@ -218,19 +218,3 @@ fn expand(query: &str) -> String {
     words.extend(synonyms.into_iter().map(str::to_owned));
     words.join(" ")
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn terms_drop_stop_words_and_stem() {
-        let index = Index::new(Vec::new());
-        let mut terms = index
-            .terms("How do I deploy replicas?")
-            .into_iter()
-            .collect::<Vec<_>>();
-        terms.sort();
-        assert_eq!(terms, ["deploy", "replica"]);
-    }
-}

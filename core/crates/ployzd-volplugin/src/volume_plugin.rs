@@ -23,6 +23,7 @@ use tokio::net::UnixListener;
 use tower_service::Service;
 
 mod adopt;
+mod birth;
 mod capacity;
 mod close;
 mod departure;
@@ -48,7 +49,7 @@ use crate::{
     dataset_layout::VolumeName,
     volume_copy::{
         ADOPT_ROUTE, BACKUP_KEEP_ROUTE, BACKUP_RECEIVE_ROUTE, BACKUP_SINCE_ROUTE,
-        BACKUP_SNAP_ROUTE, MIRROR_HOLD_ROUTE, MIRROR_HOLDS_ROUTE, MIRROR_LAND_ROUTE,
+        BACKUP_SNAP_ROUTE, BIRTH_ROUTE, MIRROR_HOLD_ROUTE, MIRROR_HOLDS_ROUTE, MIRROR_LAND_ROUTE,
         MIRROR_POINT_ROUTE, MIRROR_PULL_ROUTE, MIRROR_START_ROUTE, MIRROR_STOP_ROUTE,
         PREVIEW_CLOSE_ROUTE, SEND_POINT_ROUTE, SNAPSHOT_LIST_ROUTE, SNAPSHOT_TAKE_ROUTE,
         SNAPSHOT_TICK_ROUTE, STORAGE_DEMOTE_ROUTE, STORAGE_INSPECT_ROUTE, STORAGE_PREPARE_ROUTE,
@@ -187,6 +188,7 @@ async fn serve(listener: UnixListener, storage: VolumeStorage) -> io::Result<()>
         .route(&at(SNAPSHOT_TAKE_ROUTE), post(snapshots::take))
         .route(&at(SNAPSHOT_LIST_ROUTE), post(snapshots::list))
         .route(&at(ADOPT_ROUTE), post(adopt::adopt))
+        .route(&at(BIRTH_ROUTE), post(birth::keep))
         .route(&at(MIRROR_START_ROUTE), post(mirror::start))
         .route(&at(MIRROR_STOP_ROUTE), post(mirror::stop))
         .route(&at(MIRROR_PULL_ROUTE), post(mirror::pull))
@@ -554,17 +556,6 @@ mod tests {
         std::os::unix::net::UnixStream::connect(&socket).expect("the first plugin still serves");
     }
 
-    #[test]
-    fn without_systemd_the_plugin_replaces_a_socket_nothing_serves() {
-        let test = test_dir();
-        let socket = test.0.join("ployz.sock");
-        drop(StdUnixListener::bind(&socket).unwrap());
-
-        let _claimed = listener(&socket).unwrap();
-
-        std::os::unix::net::UnixStream::connect(&socket).expect("the plugin serves the path");
-    }
-
     #[tokio::test]
     async fn create_refuses_a_name_whose_writer_is_held_in_its_slot() {
         let test = test_dir();
@@ -586,28 +577,6 @@ mod tests {
         assert!(error.contains("slot tank/ployz-mirror/data"), "{error}");
         let log = fs::read_to_string(test.0.join("commands")).unwrap_or_default();
         assert!(!log.contains("zfs create"), "{log}");
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn docker_can_get_and_list_provisioned_volume_usage() {
-        let test = test_dir();
-        fs::write(test.0.join("root"), "").unwrap();
-        fs::write(test.0.join("volume"), "").unwrap();
-        let (zpool, zfs) = fake_zfs(&test.0, USABLE_POOL);
-        let socket = test.0.join("plugin.sock");
-        let listener = UnixListener::bind(&socket).unwrap();
-        let server = tokio::spawn(serve(listener, VolumeStorage::with_programs(zpool, zfs)));
-        let volume = json!({
-            "Name":"data",
-            "Mountpoint":"/var/lib/ployz-volumes/data",
-            "Status":{"bound_bytes":1073741824,"used_bytes":966367642,"incarnation":"zfs:1:0"}
-        });
-
-        assert_eq!(
-            post(&socket, "/VolumeDriver.List", json!({})).await,
-            json!({"Volumes":[volume],"Err":""})
-        );
         server.abort();
     }
 

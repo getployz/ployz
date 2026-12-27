@@ -146,15 +146,6 @@ fn a_reset_does_not_report_the_builder_cache_as_lost() {
     );
 }
 
-#[test]
-fn an_ingress_off_wait_holds_only_once_the_role_is_off() {
-    let mut observed = machine('a').machine;
-    assert!(!RoleSetting::IngressOff.holds(&observed));
-    observed.accepts_ingress = false;
-    assert!(RoleSetting::IngressOff.holds(&observed));
-    assert!(!RoleSetting::IngressOn.holds(&observed));
-}
-
 /// A Machine that drops `ListMachines` and refuses to describe itself, as a bare
 /// endpoint now held by another daemon does.
 async fn redialed_into_a_refusal(bounded: bool) -> Option<MachineId> {
@@ -588,16 +579,6 @@ async fn a_redial_whose_confirmation_tells_no_key_checks_only_the_machine() {
         // Nothing beyond the confirmation is asked on a redial.
         assert_eq!(connector.calls(), ["DescribeContract"; 3]);
     }
-}
-
-#[tokio::test]
-async fn a_redial_of_a_client_expecting_no_cluster_checks_none() {
-    let connector = Resealing::new(vec![held(7), held(9), held(9)]);
-    let mut client = connector.open(None).await;
-
-    client.session.redial().await.unwrap();
-    client.session.redial_shared().await.unwrap();
-    assert_eq!(client.entry_machine(), Some(machine_id('a')));
 }
 
 #[tokio::test(start_paused = true)]

@@ -19,7 +19,8 @@ use self::secrets::Services;
 use super::{Base, Edit, Patch, ServiceChange};
 use crate::printable::escaped;
 use crate::{
-    EnvPart, EnvValue, PortPublication, RequestedServiceSpec, SealedValue, ServiceMode, ServiceName,
+    EnvPart, EnvValue, PortPublication, RequestedServiceSpec, SealedValue, ServiceId, ServiceMode,
+    ServiceName,
 };
 
 /// Renders a variable's value as a person reads it.
@@ -112,6 +113,35 @@ pub enum SignedLine {
         unanswered: bool,
         keys: Vec<String>,
     },
+}
+
+impl SignedLine {
+    /// The line with a Service it calls new, but that starts again under its own ID in `ids`,
+    /// named as that one.
+    #[must_use]
+    pub fn returning(mut self, ids: &BTreeMap<String, ServiceId>) -> Self {
+        let (Self::Field { service, .. }
+        | Self::Removed { service }
+        | Self::Opens { service, .. }
+        | Self::Reads { service, .. }
+        | Self::Foreign { service, .. }
+        | Self::Shares { service, .. }
+        | Self::Unlisted { service, .. }
+        | Self::Saved { service, .. }) = &mut self;
+        if let LineService::New { name } = service
+            && let Some(id) = ids.get(name)
+        {
+            *service = LineService::Running {
+                name: name.clone(),
+                id: short(*id),
+            };
+        }
+        self
+    }
+}
+
+fn short(id: ServiceId) -> String {
+    id.as_str().get(..12).unwrap_or(id.as_str()).to_owned()
 }
 
 impl fmt::Display for SignedLine {
@@ -234,7 +264,7 @@ pub fn signed_lines(patch: &Patch, base: &Base, sealed_here: &BTreeSet<String>) 
     let services = Services::of(patch, base);
     let mut lines = Vec::new();
     for (id, change) in patch.services() {
-        let short = id.as_str().get(..12).unwrap_or(id.as_str()).to_owned();
+        let short = short(*id);
         let service = (base.services())
             .find(|(running, ..)| running == id)
             .map_or_else(
@@ -658,6 +688,7 @@ pub fn setting_of(edit: &Edit) -> String {
         Edit::Var { key, .. } => format!("env.{key}"),
         Edit::Config { name, .. } => format!("configs.{name}"),
         Edit::ConfigMounts(_) => "container.config_mounts".to_owned(),
+        Edit::Volume { target, .. } => format!("volume at {target}"),
         Edit::Image(_)
         | Edit::Command(_)
         | Edit::Entrypoint(_)
@@ -713,6 +744,36 @@ pub fn edit_shown(edit: &Edit, secret: Secret<'_>) -> Vec<Leaf> {
             vec![(setting.clone(), say(from), say(to))]
         }
         Edit::ConfigMounts(change) => pair(json!(change.from), json!(change.to)),
+        Edit::Volume { from, to, .. } => {
+            let mut line = (setting.clone(), volume_shown(from), volume_shown(to));
+            say_changed(&mut line);
+            vec![line]
+        }
+    }
+}
+
+/// A Volume as a person reads it before signing: its name and limit, when its data began or
+/// was restored, and the start of the digest that names its data.
+fn volume_shown(volume: &super::MountedVolume) -> Said {
+    let birth = &volume.birth;
+    let began = match birth.restored {
+        true => "restored",
+        false => "began",
+    };
+    let origin = crate::VolumeOrigin::of(birth).map_or_else(|_| String::new(), |it| it.to_string());
+    let labels = match volume.labels.is_empty() {
+        true => String::new(),
+        false => format!(", labels {}", json!(volume.labels)),
+    };
+    Said {
+        text: format!(
+            "{} ({}, {began} {}, data {}{labels})",
+            volume.name,
+            volume.maximum_bytes,
+            birth.made_at.utc(),
+            origin.get(..12).unwrap_or(&origin),
+        ),
+        ..Said::default()
     }
 }
 

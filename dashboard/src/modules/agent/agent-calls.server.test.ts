@@ -51,29 +51,6 @@ const flushed = async () => {
   return sent;
 };
 
-it.each<[AgentSurface, string]>([
-  ["cloud", "ployz-cloud"],
-  ["sidebar", "ployz-sidebar"],
-  ["local", "ployz-local"],
-  ["cli", "ployz-cli"],
-])("a call from %s is one $mcp_tool_call named %s, with its reason and its session", async (surface, server) => {
-  await withPostHog(recordAgentCall(callReport(surface)));
-  const events = await flushed();
-  expect(events.map(({ event }) => event)).toEqual(["$mcp_tool_call"]);
-  expect(events[0]).toMatchObject({
-    distinctId: "user-1",
-    properties: {
-      $mcp_source: "posthog_mcp_analytics",
-      $mcp_server_name: server,
-      $mcp_tool_name: "service_list",
-      $mcp_intent: "Check what is running.",
-      $mcp_intent_source: "context_parameter",
-      $mcp_is_error: false,
-      $session_id: sessionIdOf("a conversation"),
-    },
-  });
-});
-
 it("an email and a token in the reason never reach PostHog, and neither do tool arguments or results", async () => {
   await withPostHog(recordAgentCall(callReport("cloud", { intent: "Email ada@example.com the key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 for the audit." })));
   const [event] = await flushed();

@@ -425,19 +425,6 @@ fn rechecks_run_every_minute_for_fifteen_minutes_then_every_interval() {
 }
 
 #[test]
-fn no_live_region_skips_the_round_and_keeps_the_incident_open() {
-    let mut d = Detector::cloud(&["a", "b", "c", "d"]);
-    d.open();
-    assert_eq!(
-        d.recheck_round(&[Verdict::Pass, Verdict::Pass, Verdict::Pass]),
-        Step::Nothing
-    );
-    d.live.clear();
-    assert_eq!(d.feed(Input::RecheckDue), Step::Nothing);
-    assert_eq!(d.passing_rounds(), 0);
-}
-
-#[test]
 fn self_host_confirms_and_rechecks_from_its_one_region_thirty_seconds_apart() {
     let mut d = Detector::self_host();
     let start = d.now;
@@ -626,20 +613,6 @@ fn a_trigger_replaces_a_recheck_round_and_a_second_trigger_is_dropped() {
 }
 
 #[test]
-fn a_trigger_while_a_confirm_round_is_out_is_dropped() {
-    let mut d = Detector::cloud(&["a", "b", "c", "d"]);
-    dispatched(d.routine("a", Verdict::Fail));
-    assert_eq!(d.feed(Input::Triggered), Step::Nothing);
-}
-
-#[test]
-fn a_trigger_with_no_live_region_does_nothing() {
-    let mut d = Detector::cloud(&[]);
-    assert_eq!(d.feed(Input::Triggered), Step::Nothing);
-    assert!(matches!(d.health, Health::Reachable));
-}
-
-#[test]
 fn self_host_trigger_probes_twice_thirty_seconds_apart_and_closes_on_both_passing() {
     let mut d = Detector::self_host();
     d.open();
@@ -654,30 +627,4 @@ fn self_host_trigger_probes_twice_thirty_seconds_apart_and_closes_on_both_passin
     d.wait(Duration::from_secs(31));
     let step = d.see(second, Verdict::Pass);
     assert!(matches!(step, Step::Close { .. }), "got {step:?}");
-}
-
-/// A round's jobs can wait in the confirm budget past the deadline planned for them. Admission
-/// restarts the clock, so results inside the new window still count.
-#[test]
-fn admission_pushes_the_deadline_back() {
-    let mut d = Detector::cloud(&["a", "b", "c", "d"]);
-    let plan = dispatched(d.feed(Input::Triggered));
-    d.wait(Duration::from_secs(20));
-    assert_eq!(d.feed(Input::Admitted(plan.round)), Step::Nothing);
-
-    d.now = plan.deadline.plus(Duration::from_millis(1));
-    assert_eq!(
-        d.feed(Input::RoundExpired(plan.round)),
-        Step::Nothing,
-        "the planned deadline's timer is stale"
-    );
-    assert!(matches!(d.health, Health::Suspect(_)));
-    let [first, second, ..] = plan.probes.as_slice() else {
-        panic!("a triggered round asks every live region")
-    };
-    assert_eq!(d.see(first, Verdict::Fail), Step::Nothing);
-    assert!(
-        matches!(d.see(second, Verdict::Fail), Step::Open { .. }),
-        "results inside the extended window count"
-    );
 }

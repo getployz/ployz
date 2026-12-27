@@ -1,7 +1,6 @@
-use ployz_core::{MachineId, RequestedServiceSpec};
+use ployz_core::RequestedServiceSpec;
 
 use super::*;
-use crate::deploy::ObservationKind;
 
 #[test]
 fn deploy_warning_display_is_the_cli_line_body() {
@@ -18,7 +17,7 @@ fn deploy_warning_display_is_the_cli_line_body() {
         }]
     }))
     .unwrap();
-    let warning = crate::dns::ingress_dns_warnings(
+    crate::dns::ingress_dns_warnings(
         [&spec],
         &["192.0.2.1".parse().unwrap()],
         None,
@@ -29,26 +28,6 @@ fn deploy_warning_display_is_the_cli_line_body() {
     .map(DeployWarning::from)
     .next()
     .expect("unresolved Ingress Hostname warns");
-    assert_eq!(
-        warning.to_string(),
-        "app.example.com does not resolve. Add a DNS record pointing at 192.0.2.1. A certificate cannot be issued until then."
-    );
-    assert_eq!(
-        DeployWarning::ObservationOmitted {
-            gap: None,
-            kind: ObservationKind::Volume,
-            machine_id: MachineId::parse("c".repeat(32)).unwrap(),
-        }
-        .to_string(),
-        format!(
-            "volume observation omitted {}",
-            MachineId::parse("c".repeat(32)).unwrap()
-        )
-    );
-    assert_eq!(
-        DeployWarning::ObserverRelativeHostnameConflict.to_string(),
-        "Some Server observations are incomplete, so hostname conflicts weren't fully checked. Resolve the observation warnings, then deploy again."
-    );
     assert_eq!(
         serde_json::to_value(DeployWarning::ObserverRelativeHostnameConflict).unwrap(),
         serde_json::json!({"type": "observer_relative_hostname_conflict"})

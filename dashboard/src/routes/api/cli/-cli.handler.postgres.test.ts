@@ -37,6 +37,7 @@ import { userDevice } from "#/modules/key-removal/tables";
 import { makeSecretEncryption, SecretEncryption } from "#/utils/encrypted-secret.server";
 import { cliReply } from "#/routes/api/cli/-cli.handler";
 import { saveStaging } from "#/modules/drafts/drafts.server";
+import { newService } from "#/modules/live-cluster/settings-values";
 
 const imageDraft = (namespace: string) => ({
   namespace,
@@ -2013,6 +2014,14 @@ it.live(
           Schema.decodeUnknownSync(Schema.Struct({ staged: Schema.Array(Schema.Struct({ namespace: Schema.String })) }))(JSON.parse(text), { onExcessProperty: "ignore" }).staged.map(({ namespace }) => namespace));
         assert.deepStrictEqual(yield* listed(deployer.secret), ["shop--production"]);
         assert.deepStrictEqual(yield* listed(reader), ["shop--production", "shop--staging"]);
+        // Catches ployz service add refused for an agent, and one that would replace a draft of that name.
+        const adding = (name: string) => cli("POST", "drafts/shop--production/proposals", { bearer: deployer.secret }, {
+          patch: { namespace: "shop--production", new: [{ name, mode: { mode: "replicated", replicas: 1 }, container: { image: "nginx:1.29", pull_policy: "missing" } }] },
+        });
+        assert.strictEqual((yield* adding("site")).status, 200);
+        const site = newService("site", "nginx:1.28");
+        yield* saveStaging(alice.organization.id, "shop--production", { namespace: "shop--production", new: site.ok ? [site.value] : [] }, 2, { kind: "person", userId: "alice" });
+        assert.include((yield* adding("site")).text, "already staged");
         // Holds each Organization-wide write below, but only for staging: none of them lands in an Environment.
         const scoped = yield* mint();
         yield* drizzle.update(organizationToken)

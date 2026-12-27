@@ -93,8 +93,7 @@ a connection through Ployz Cloud can't.
    ployz backup list --context recovered
    ```
 
-Restoring a volume from those backups isn't available in this release; see
-[Restore a backup](../services/backups.md#restore-a-backup).
+Then [restore a backup](../services/backups.md#restore-a-backup) to a service that runs there.
 
 `ployz recovery rotate` moves the bucket's copy to the new code too. If it can't, it says to keep
 your old code as well. Signed out, it leaves Ployz Cloud's backup on the old code.

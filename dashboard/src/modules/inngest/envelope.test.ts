@@ -25,13 +25,15 @@ describe("decodeInngestEnvelope", () => {
     expect(() => decodeInngestEnvelope(Envelope)({ name: "example/event" })).toThrow(
       NonRetriableError,
     );
+    let thrown: unknown;
     try {
       decodeInngestEnvelope(Envelope)({ name: "other/event", data: { id: "event-1" } });
     } catch (cause) {
-      expect(cause).toBeInstanceOf(NonRetriableError);
-      expect(cause).toMatchObject({
-        message: "Inngest event envelope is invalid.",
-      });
+      thrown = cause;
     }
+    expect(thrown).toBeInstanceOf(NonRetriableError);
+    expect(thrown).toMatchObject({
+      message: "Inngest event envelope is invalid.",
+    });
   });
 });

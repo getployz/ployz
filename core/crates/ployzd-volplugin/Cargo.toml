@@ -33,6 +33,8 @@ tracing = "0.1.44"
 verify-faults = []
 
 [dev-dependencies]
+ployz-dev-features.workspace = true
+ployz-core = { workspace = true, features = ["test-keypair"] }
 tempfile = "3.27.0"
 tokio = { version = "1.53.1", features = ["test-util"] }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }

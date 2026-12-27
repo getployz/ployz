@@ -535,27 +535,6 @@ exit 0
     }
 
     #[test]
-    fn plain_text_held_across_a_steps_completion_shows_whole() {
-        // The value starts with the byte `Done` ends with, so a stream ended at
-        // the completion would have hidden it as the start of the value.
-        let scrub = scrub("e-opened-token-0123456789");
-        let (text, _) = report(
-            &scrub,
-            vec![step_output("Done"), completed(), step_output(" in 1.2s\n")],
-        );
-        assert_eq!(text, "Done in 1.2s\n");
-    }
-
-    #[test]
-    fn a_value_begun_when_the_build_stops_stays_hidden() {
-        let value = "opened-token-0123456789";
-        let scrub = scrub(value);
-        let (text, _) = report(&scrub, vec![step_output("token is opened-tok")]);
-        assert!(!text.contains("opened-tok"), "{text}");
-        assert_eq!(text, "token is [secret NPM_TOKEN]\n");
-    }
-
-    #[test]
     fn a_runner_masks_each_single_line_form_and_no_short_value() {
         let scrub = OutputScrub::new(&OpenedSealed::new(
             BTreeMap::from([

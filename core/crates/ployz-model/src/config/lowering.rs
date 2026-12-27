@@ -347,6 +347,7 @@ pub fn lower_deployment(input: LowerDeploymentInput) -> Result<DeployIntent, Con
             ended_runs: std::collections::BTreeSet::new(),
             signed: std::collections::BTreeSet::new(),
             tidied: std::collections::BTreeSet::new(),
+            returning: std::collections::BTreeMap::new(),
         },
     )
     .with_dependencies(dependencies)

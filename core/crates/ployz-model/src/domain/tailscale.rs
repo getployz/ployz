@@ -253,23 +253,4 @@ mod tests {
             "the node state is a Machine path, not a Docker volume: {machine_paths:?}"
         );
     }
-
-    #[test]
-    fn the_sealed_key_and_the_node_state_ride_in_labels_and_read_back() {
-        let spec = private_access_service_spec("tailscale:1", network(), &sealed(), state());
-        assert_eq!(
-            private_access_sealed_key(&spec.container.labels),
-            Some(sealed())
-        );
-        assert_eq!(private_access_state(&spec.container.labels), Some(state()));
-    }
-
-    #[test]
-    fn two_networks_make_two_specs() {
-        let other: Ipv4Net = "10.99.0.0/16".parse().unwrap();
-        assert_ne!(
-            private_access_service_spec("tailscale:1", network(), &sealed(), state()),
-            private_access_service_spec("tailscale:1", other, &sealed(), state()),
-        );
-    }
 }

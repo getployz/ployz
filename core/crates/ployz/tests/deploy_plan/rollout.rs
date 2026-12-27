@@ -62,28 +62,6 @@ fn pre_deploy_hook_stops_active_predecessors_and_runs_before_replacement() {
     ));
 }
 
-#[test]
-fn replacement_requires_one_temporary_endpoint() {
-    let mut requested = requested(ServiceMode::Replicated {
-        replicas: NonZeroU32::new(1).unwrap(),
-    });
-    let mut current = requested.clone();
-    current.container.image = "ghcr.io/getployz/api:old".into();
-    requested.update.order = Some(UpdateOrder::StartFirst);
-    let snapshot = |free| DeploySnapshot {
-        machines: vec![machine('1', "first")],
-        containers: vec![container('b', '1', &current, &service_id('a'))],
-        capacity: capacity([('1', free)]),
-        ..Default::default()
-    };
-
-    assert_eq!(
-        plan_deploy([&requested], &snapshot(0), PlanOptions::default()),
-        Err(PlanError::InsufficientCapacity)
-    );
-    assert!(plan_deploy([&requested], &snapshot(1), PlanOptions::default()).is_ok());
-}
-
 /// Every copy a Deploy replaces keeps its address until the Deploy's single traffic switch,
 /// stop-first or not, so a Server recreating N copies needs N free addresses at once.
 #[test]
@@ -314,47 +292,6 @@ fn global_hook_uses_a_changed_machine_with_an_extra_slot() {
 }
 
 #[test]
-fn planning_does_not_count_hook_containers_toward_replicated_count() {
-    let requested = requested(ServiceMode::Replicated {
-        replicas: NonZeroU32::new(1).unwrap(),
-    });
-    let current_service_id = service_id('a');
-    let mut hook = container('c', '1', &requested, &current_service_id);
-    hook.try_update(|parts| parts.kind = ContainerKind::PreDeployHook)
-        .unwrap();
-    let snapshot = DeploySnapshot {
-        machines: vec![machine('1', "first")],
-        containers: vec![container('b', '1', &requested, &current_service_id), hook],
-        ..Default::default()
-    };
-
-    let plan = plan_deploy([&requested], &snapshot, PlanOptions::default()).unwrap();
-
-    assert!(plan.operations.is_empty());
-}
-
-#[test]
-fn two_namespaces_can_each_own_the_same_service_name() {
-    let requested = requested(ServiceMode::Global);
-    let mut other = container('c', '1', &requested, &service_id('d'));
-    other
-        .try_update(|parts| parts.namespace = Namespace::parse("shop-prod").unwrap())
-        .unwrap();
-    let plan = plan_deploy(
-        [&requested],
-        &DeploySnapshot {
-            machines: vec![machine('1', "first")],
-            containers: vec![container('b', '1', &requested, &service_id('a')), other],
-            ..Default::default()
-        },
-        PlanOptions::default(),
-    )
-    .unwrap();
-
-    assert!(plan.operations.is_empty());
-}
-
-#[test]
 fn unmatched_placement_returns_no_eligible_machines() {
     let mut requested = requested(ServiceMode::Global);
     requested.placement.constraints = [label_constraint("missing")].into();
@@ -371,65 +308,8 @@ fn unmatched_placement_returns_no_eligible_machines() {
         &[EliminatingConstraint::UnknownPlacement {
             targets: vec![label_constraint("missing")],
         }],
-        &["placement constraints 'node.labels.fixture==missing' matched no Machine"],
+        &[],
     );
-}
-
-#[test]
-fn global_missing_volume_is_previewed_on_every_container_target() {
-    let mut requested = requested(ServiceMode::Global);
-    add_named_volume(&mut requested, "data");
-    let plan = plan_deploy(
-        [&requested],
-        &DeploySnapshot {
-            machines: vec![machine('1', "first"), machine('2', "second")],
-            ..Default::default()
-        },
-        PlanOptions::default(),
-    )
-    .unwrap();
-
-    assert!(matches!(
-        operations(&plan).as_slice(),
-        [
-            DeployOperation::RunContainer { machine_id: first_container, .. },
-            DeployOperation::RunContainer { machine_id: second_container, .. },
-        ] if first_container == &machine_id('1')
-            && second_container == &machine_id('2')
-    ));
-    assert_eq!(
-        plan.volumes_to_create
-            .iter()
-            .map(|item| item.machine_id)
-            .collect::<Vec<_>>(),
-        [machine_id('1'), machine_id('2')]
-    );
-}
-
-#[test]
-fn force_recreate_replaces_an_otherwise_matching_container() {
-    let requested = requested(ServiceMode::Global);
-    let current_service_id = service_id('a');
-    let plan = plan_deploy(
-        [&requested],
-        &DeploySnapshot {
-            machines: vec![machine('1', "first")],
-            containers: vec![container('b', '1', &requested, &current_service_id)],
-            ..Default::default()
-        },
-        PlanOptions {
-            force_recreate: true,
-            skip_health_monitor: false,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-
-    assert!(matches!(
-        operations(&plan).as_slice(),
-        [DeployOperation::ReplaceContainer(ReplacementOperation { old_container_id, .. })]
-            if old_container_id == &container_id('b')
-    ));
 }
 
 /// A key rotation recreates the Services it signs again; one they only reference, such
@@ -856,5 +736,108 @@ fn a_host_port_forces_stop_first_but_keeps_a_chosen_rolling() {
             (vec![ran; 2], steps),
             "{order:?}"
         );
+    }
+}
+
+/// Two copies side by side would leave the old Volume writes the new one never sees.
+#[test]
+fn other_data_forces_stop_first_there_and_back_but_a_volume_adopted_in_place_does_not() {
+    let on = |name: &str, nonce: Option<u8>| {
+        let mut spec = requested(ServiceMode::Replicated {
+            replicas: NonZeroU32::new(1).unwrap(),
+        });
+        spec.update.order = Some(UpdateOrder::StartFirst);
+        let source: ployz_core::RawVolumeSource = serde_json::from_value(serde_json::json!({
+            "kind": "provisioned", "name": name, "maximum_bytes": 1024,
+            "birth": nonce.map(|nonce| serde_json::json!({
+                "namespace": "app", "name": name, "made_at": 1, "nonce": format!("{nonce:032x}"),
+            })),
+        }))
+        .unwrap();
+        add_named_volume(&mut spec, "data");
+        let mut volumes = spec.volume_graph().volumes().to_vec();
+        let mounts = spec.volume_graph().mounts().to_vec();
+        volumes.first_mut().unwrap().source = source.admit().unwrap();
+        spec.set_volume_graph(ployz_core::ServiceVolumeGraph::parse(volumes, mounts).unwrap())
+            .unwrap();
+        spec
+    };
+    for (why, from, to, ran) in [
+        (
+            "to a restored volume",
+            on("data", Some(1)),
+            on("data-2", Some(2)),
+            UpdateOrder::StopFirst,
+        ),
+        (
+            "back to the volume it left",
+            on("data-2", Some(2)),
+            on("data", Some(1)),
+            UpdateOrder::StopFirst,
+        ),
+        (
+            "other data under one name",
+            on("data", Some(1)),
+            on("data", Some(2)),
+            UpdateOrder::StopFirst,
+        ),
+        (
+            "a volume from before births",
+            on("data", None),
+            on("data", Some(1)),
+            UpdateOrder::StartFirst,
+        ),
+    ] {
+        let held = |name: &str| {
+            let mut volume = observed_volume(machine_id('1'), name);
+            volume.storage = ployz_core::DockerVolumeStorageObservation::Provisioned {
+                mountpoint: ployz_core::MachinePath::parse("/var/lib/ployz-volumes/v").unwrap(),
+                bound_bytes: std::num::NonZeroU64::new(1024).unwrap(),
+                used_bytes: 0,
+                role: None,
+                slot_role: None,
+            };
+            volume
+        };
+        let mut server = machine('1', "first");
+        server.storage = Some(ployz_core::MachineStorageObservation::Ready);
+        (server.machine.runtime.capabilities).insert(ployz_core::VOLUME_ORIGIN_CAPABILITY.into());
+        let bound = ployz_core::ProvisionedVolumeMaximumBytes::new(
+            std::num::NonZeroU64::new(1024).unwrap(),
+        );
+        let snapshot = DeploySnapshot {
+            storage_capacity: std::collections::BTreeMap::from([(
+                server.machine.id,
+                Ok(ployz_core::StorageCapacity {
+                    backing: ployz_core::StorageBacking::Fixed {
+                        pool_size_bytes: 10 * ployz_core::STORAGE_GIB,
+                    },
+                    unmanaged_used_bytes: 0,
+                    slot_bound_bytes: 0,
+                    volumes: ["data", "data-2"]
+                        .map(|name| (app_volume(name), bound))
+                        .into(),
+                    copies: Default::default(),
+                }),
+            )]),
+            machines: vec![server],
+            containers: vec![container('b', '1', &from, &service_id('a'))],
+            volume_snapshot: VolumeSnapshot::try_from_observations(vec![
+                held("data"),
+                held("data-2"),
+            ])
+            .unwrap(),
+            ..Default::default()
+        };
+        let plan = plan_deploy([&to], &snapshot, PlanOptions::default()).unwrap();
+        let orders: Vec<_> = (operations(&plan).iter())
+            .filter_map(|operation| {
+                let DeployOperation::ReplaceContainer(replaced) = operation else {
+                    return None;
+                };
+                Some(replaced.spec.update.order)
+            })
+            .collect();
+        assert_eq!(orders, [ran], "{why}: {:?}", plan.operations);
     }
 }

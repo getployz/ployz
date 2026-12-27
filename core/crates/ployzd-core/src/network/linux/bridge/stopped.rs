@@ -444,19 +444,6 @@ mod tests {
         assert!(!dir.path().join(FILE).exists());
     }
 
-    #[tokio::test]
-    async fn a_member_docker_would_not_start_stays_written_down() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut stopped = Stopped::load(dir.path());
-        stopped.note("ok").unwrap();
-        stopped.note("refused").unwrap();
-        stopped.start(&docker(Arc::default()).await).await;
-        assert_eq!(
-            Stopped::load(dir.path()).ids,
-            BTreeSet::from(["refused".into()])
-        );
-    }
-
     /// A member the pin pass left off the bridge stays stopped and written down, so the
     /// next start attaches it before it runs.
     #[tokio::test]

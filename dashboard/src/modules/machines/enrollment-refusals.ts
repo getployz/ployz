@@ -19,6 +19,8 @@ export const ENROLLMENT_REFUSALS = {
   forgotten: "This Server was forgotten, so it can't join again as it is. Add it with `ployz server add --reset`, and "
     + "reinstall it first if it never finished joining.",
   cannot_keep_doors: "This Server's Ployz can't keep the Cluster's Doors. Upgrade ployz on it and rerun the join command.",
+  cannot_read_logins: "This Cluster has a registry login that this Server's Ployz can't read. Upgrade ployz on it and "
+    + "rerun the join command.",
   identity_conflict: "The Cluster already lists a Server with this one's ID or address under another key. Find it in "
     + "`ployz server ls`, remove it with `ployz server rm`, then add this Server again.",
   other_server: "This join command belongs to another Server. Make a new one with `ployz server add --command`.",

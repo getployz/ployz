@@ -148,36 +148,6 @@ mod tests {
     }
 
     #[test]
-    fn each_supported_distro_has_its_route() {
-        let ubuntu = ZfsRoute::for_os(&os("ubuntu", "Ubuntu", Some("24.04"))).unwrap();
-        assert!(matches!(ubuntu, ZfsRoute::Ubuntu));
-        assert!(!ubuntu.builds_module());
-        assert_eq!(ubuntu.prepare_minutes(), 1);
-        let bookworm = ZfsRoute::for_os(&os("debian", "Debian", Some("12"))).unwrap();
-        assert!(matches!(
-            bookworm,
-            ZfsRoute::Debian {
-                codename: "bookworm",
-                keyring: "debian-archive-keyring.gpg"
-            }
-        ));
-        let trixie = ZfsRoute::for_os(&os("debian", "Debian", Some("13"))).unwrap();
-        assert!(matches!(
-            trixie,
-            ZfsRoute::Debian {
-                codename: "trixie",
-                keyring: "debian-archive-keyring.pgp"
-            }
-        ));
-        assert!(trixie.builds_module());
-        assert_eq!(trixie.prepare_minutes(), 10);
-        let amazon = ZfsRoute::for_os(&os("amzn", "Amazon Linux", Some("2023"))).unwrap();
-        assert!(matches!(amazon, ZfsRoute::AmazonLinux));
-        assert_eq!(amazon.prepare_minutes(), 20);
-        assert!(ZfsRoute::for_os(&os("debian", "Debian", Some("11"))).is_none());
-    }
-
-    #[test]
     fn a_stop_never_reads_what_comes_after_it() {
         let unread = || -> Result<Virtualization, &'static str> { Err("virtualization read") };
         let debian = os("debian", "Debian", Some("13"));

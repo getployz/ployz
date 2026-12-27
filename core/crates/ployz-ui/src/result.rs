@@ -854,51 +854,6 @@ mod tests {
         assert!(second.unwrap().get("warnings").is_none());
     }
 
-    /// A fan-out's gaps keep its failures and omissions in order, and name a Machine by its
-    /// id until it is given a name.
-    #[test]
-    fn gaps_keep_a_fan_outs_failures_and_omissions_in_order() {
-        let (a, b, c) = (
-            MachineId::parse("a".repeat(32)).unwrap(),
-            MachineId::parse("b".repeat(32)).unwrap(),
-            MachineId::parse("c".repeat(32)).unwrap(),
-        );
-        let failure = |machine_id| MachineFailure {
-            machine_id,
-            error: RpcError::unavailable("no answer".to_owned()),
-        };
-        let listing: PartialResult<(), RpcError> = PartialResult {
-            successes: Vec::new(),
-            failures: vec![failure(b), failure(a)],
-            omissions: vec![c, a],
-        };
-        let gaps = Gaps::of(&listing);
-        assert_eq!(gaps.failures, vec![failure(b), failure(a)]);
-        assert_eq!(gaps.omitted, vec![c, a]);
-        assert_eq!(
-            serde_json::to_value(&gaps).unwrap(),
-            serde_json::json!({
-                "failures": [failure(b), failure(a)],
-                "omitted": [
-                    { "machine_id": c, "reason": "unanswered" },
-                    { "machine_id": a, "reason": "unanswered" },
-                ],
-            })
-        );
-        assert_eq!(
-            serde_json::to_value(Gaps::from_parts(vec![failure(b), failure(a)], vec![c, a]))
-                .unwrap(),
-            serde_json::to_value(&gaps).unwrap()
-        );
-        assert!(gaps.stopped_answering(&a).starts_with(&"a".repeat(32)));
-        let name = MachineName::parse("machine-a").unwrap();
-        assert!(
-            gaps.named([(a, &name)])
-                .stopped_answering(&a)
-                .starts_with("machine-a ")
-        );
-    }
-
     /// A Server that didn't prove it's yours is told apart from one that didn't answer, and
     /// one too old to prove it gets the command that fixes that.
     #[test]

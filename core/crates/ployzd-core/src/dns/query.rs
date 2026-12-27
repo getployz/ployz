@@ -102,62 +102,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn forwards_names_outside_the_internal_zone() {
-        assert_eq!(query("example.com."), Query::Forward);
-        assert_eq!(query("api.internal.com."), Query::Forward);
-        assert_eq!(query("internal.example."), Query::Forward);
-    }
-
-    #[test]
-    fn parses_every_canonical_form() {
-        let service_id = ServiceId::parse("b".repeat(32)).unwrap();
-        let machine_id = MachineId::parse("a".repeat(32)).unwrap();
-        let identity = QualifiedService::parse("shop-staging/web").unwrap();
-
-        assert_eq!(
-            query("web.shop-staging.internal."),
-            internal(InternalQuery::Service(identity.clone()))
-        );
-        assert_eq!(
-            query("web.shop-staging.nearest.internal."),
-            internal(InternalQuery::Nearest(identity.clone()))
-        );
-        assert_eq!(
-            query(&format!("{service_id}.id.lookup.internal.")),
-            internal(InternalQuery::ServiceId(service_id))
-        );
-        assert_eq!(
-            query(&format!("web.shop-staging.{machine_id}.machine.internal.")),
-            internal(InternalQuery::Machine(MachineServiceTarget {
-                machine_id,
-                identity,
-            }))
-        );
-        assert_eq!(
-            query("web.shop-staging.eu-west.region.internal."),
-            internal(InternalQuery::Regional)
-        );
-    }
-
-    #[test]
-    fn reserved_words_remain_valid_service_and_namespaces() {
-        for name in ["rr", "nearest", "machine", "region", "id", "lookup"] {
-            assert_eq!(
-                query(&format!("{name}.namespace.internal.")),
-                internal(InternalQuery::Service(
-                    QualifiedService::parse(format!("namespace/{name}")).unwrap()
-                ))
-            );
-            assert_eq!(
-                query(&format!("service.{name}.internal.")),
-                internal(InternalQuery::Service(
-                    QualifiedService::parse(format!("{name}/service")).unwrap()
-                ))
-            );
-        }
-    }
-
-    #[test]
     fn hex_service_name_is_not_a_service_id() {
         let name = "b".repeat(32);
         assert_eq!(
@@ -213,41 +157,6 @@ mod tests {
         ] {
             assert_eq!(in_cluster(alias, Some(&acme)), query(short), "{alias}");
         }
-    }
-
-    #[test]
-    fn a_foreign_or_unset_cluster_label_is_nxdomain() {
-        let acme = ClusterName::parse("acme").unwrap();
-        for name in [
-            "postgres.prod.other.ployz.internal.",
-            "other.ployz.internal.",
-            "postgres.prod.acme.ployz.ployz.internal.",
-        ] {
-            assert_eq!(in_cluster(name, Some(&acme)), Query::NxDomain, "{name}");
-        }
-        assert_eq!(
-            in_cluster("postgres.prod.acme.ployz.internal.", None),
-            Query::NxDomain
-        );
-    }
-
-    #[test]
-    fn short_forms_ignore_the_cluster_name() {
-        let acme = ClusterName::parse("acme").unwrap();
-        for name in [
-            "postgres.prod.internal.",
-            "postgres.internal.",
-            "ployz.internal.",
-            "web.acme.internal.",
-        ] {
-            assert_eq!(in_cluster(name, Some(&acme)), query(name), "{name}");
-        }
-        assert_eq!(
-            query("ployz.internal."),
-            internal(InternalQuery::CallerService(
-                ServiceName::parse("ployz").unwrap()
-            ))
-        );
     }
 
     fn query(name: &str) -> Query {

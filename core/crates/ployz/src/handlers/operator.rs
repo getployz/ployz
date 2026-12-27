@@ -1542,43 +1542,4 @@ mod scope_tests {
         assert!(!printed.skip(&line('a', 101)));
         assert!(!printed.skip(&line('c', 50)));
     }
-
-    fn live_of(hook: Option<&str>, body: LogBody) -> LogEntry {
-        LogEntry {
-            metadata: ployz_core::LogMetadata {
-                origin: LogOrigin::Service {
-                    service_id: ployz_core::ServiceId::parse("1".repeat(32)).unwrap(),
-                    service_name: ployz_core::ServiceName::parse("web").unwrap(),
-                    container_id: ContainerId::parse("c".repeat(64)).unwrap(),
-                    hook: hook.map(str::to_owned),
-                },
-                machine_id: ployz_core::MachineId::parse("2".repeat(32)).unwrap(),
-                machine_name: ployz_core::MachineName::parse("machine-1").unwrap(),
-            },
-            timestamp_unix_nanos: 1_700_000_000_123_456_789,
-            body,
-        }
-    }
-
-    #[test]
-    fn a_log_line_prefix_names_time_machine_service_container_and_hook() {
-        let live = live_of(Some("pre-deploy"), LogBody::Stdout(Vec::new()));
-        assert_eq!(
-            LogLine::from_live(&live, &HashMap::new()).prefix(true),
-            "2023-11-14T22:13:20.123456789+00:00 machine-1 web/cccccccccccc (pre-deploy) | "
-        );
-        let machine = LogEntry {
-            metadata: ployz_core::LogMetadata {
-                origin: LogOrigin::Machine {
-                    service: ployz_core::MachineLogService::Docker,
-                },
-                ..live.metadata.clone()
-            },
-            ..live
-        };
-        assert_eq!(
-            LogLine::from_live(&machine, &HashMap::new()).prefix(true),
-            "2023-11-14T22:13:20.123456789+00:00 machine-1 docker | "
-        );
-    }
 }

@@ -64,7 +64,8 @@ pub enum RuleDeployRefusal {
 
 /// Where a registry rule's image comes from: the registry itself, asked by this Machine.
 pub(crate) trait Registry {
-    /// Pull `pin` with `login`, and answer the ID of the image the pull placed.
+    /// Pull `pin` with `login`, or the one the Cluster keeps, and answer the ID of the image
+    /// the pull placed.
     ///
     /// # Errors
     /// Returns the pull's refusal, as [`pull_refused`] names it.
@@ -83,8 +84,15 @@ impl Registry for LocalMachine {
         pin: &RegistryPin,
         login: Option<&SealedLogin>,
     ) -> Result<ImageDigest, Error> {
-        self.docker()?
-            .pull_registry_pin(pin, login)
+        let (docker, record) = (self.docker()?, self.record());
+        let credential = crate::docker_image::Credential::of(
+            login,
+            None,
+            record.image_login(&pin.reference()),
+            docker.sealing(),
+        );
+        docker
+            .pull_registry_pin(pin, credential)
             .await
             .map_err(pull_refused)
     }

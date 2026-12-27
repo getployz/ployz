@@ -67,8 +67,8 @@ pub(super) async fn install_or_compensate(
     else {
         return Ok(());
     };
-    // Only a swap this attempt made is undone, and only within one release line, where the
-    // older daemon still reads everything the newer one wrote.
+    // Only a swap this attempt made is undone, and only within one release line. The older
+    // daemon won't start on a setting it can't read saved since; upgrading again fixes it.
     let Some(previous) = previous
         .filter(|previous| previous.line() == target.line() && file_identity(&daemon) != before)
     else {

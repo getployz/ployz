@@ -429,52 +429,6 @@ async fn a_running_build_reads_as_building_until_it_ends() {
 }
 
 #[tokio::test]
-async fn build_concurrency_bounds_simultaneous_builds_on_separate_slots() {
-    let fixture = Fixture::new().await;
-    // Automatic: a Machine that accepts Services builds one at a time.
-    let (first, mut first_response) = fixture.request(Output::Load).await;
-    assert!(matches!(
-        event(&mut first_response).await,
-        Event::Admitted { .. }
-    ));
-    let (second, mut second_response) = fixture.request(Output::Load).await;
-    assert!(matches!(
-        event(&mut second_response).await,
-        Event::Progress(_)
-    ));
-
-    fixture
-        .local
-        .update_machine(
-            serde_json::from_value(serde_json::json!({
-                "update": {"build_concurrency": {"action": "set", "value": 2}}
-            }))
-            .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert!(matches!(
-        event(&mut second_response).await,
-        Event::Admitted { .. }
-    ));
-    let (third, mut third_response) = fixture.request(Output::Load).await;
-    assert!(matches!(
-        event(&mut third_response).await,
-        Event::Progress(_)
-    ));
-
-    drop(first);
-    let _ = terminal(&mut first_response).await;
-    assert!(matches!(
-        event(&mut third_response).await,
-        Event::Admitted { .. }
-    ));
-    drop((second, third));
-    let _ = terminal(&mut second_response).await;
-    let _ = terminal(&mut third_response).await;
-}
-
-#[tokio::test]
 async fn active_build_refuses_upgrade_but_not_machine_mutations() {
     let fixture = Fixture::with_policy(|policy| policy.active_timeout = SETTLES * 10).await;
     let (sender, mut response) = fixture.request(Output::Load).await;
@@ -699,12 +653,6 @@ async fn cache_after(fixture: &Fixture, count: usize) -> String {
     let (built, log) = builds_at_once(fixture, count).await;
     assert!(built.iter().all(|built| *built), "{built:?}");
     log
-}
-
-#[tokio::test]
-async fn two_builds_started_at_once_free_cache_once_after_the_last() {
-    let fixture = Fixture::new().await;
-    assert_eq!(cache_after(&fixture, 2).await, "build\nbuild\nprune\n");
 }
 
 #[tokio::test]

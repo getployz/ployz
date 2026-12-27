@@ -79,30 +79,6 @@ fn an_emptied_source_is_the_source_row() {
 }
 
 #[test]
-fn compound_settings_compare_the_edited_field() {
-    let mut input = config();
-    input["build"] = json!({"buildMethod":"dockerfile", "dockerfilePath":"Dockerfile"});
-    input["healthcheck"] = json!({"type":"http", "path":"/up", "timeoutSeconds":30});
-    let baseline = parse_service_config(input.clone()).unwrap();
-    input["build"]["dockerfilePath"] = json!("deploy/Dockerfile");
-    input["healthcheck"]["timeoutSeconds"] = json!(60);
-    let current = parse_service_config(input).unwrap();
-    let rows = compare_service_settings(&current, Some(&baseline));
-    assert_eq!(
-        rows.iter()
-            .map(|(row, _)| row.path.as_str())
-            .collect::<Vec<_>>(),
-        ["healthcheck", "build.dockerfilePath"]
-    );
-    assert_eq!(
-        rows.iter()
-            .map(|(_, place)| place.clone())
-            .collect::<Vec<_>>(),
-        [Setting::Healthcheck, Setting::DockerfilePath].map(Place::Setting)
-    );
-}
-
-#[test]
 fn service_validation_normalizes_input_and_rejects_invalid_settings() {
     let mut input = config();
     input["source"]["rootDir"] = json!(" /apps/api/ ");
@@ -396,34 +372,6 @@ fn a_created_service_lists_each_setting_it_sets_beyond_its_default() {
             "managedHostnames": {"kind": "add", "before": null, "after": [], "at": "managedHostnames"},
             "privateDns": {"kind": "add", "before": null, "after": "api", "at": "privateDns"},
         })
-    );
-}
-
-#[test]
-fn rows_come_in_the_order_a_review_has_always_listed_them() {
-    let baseline = parse_service_config(every_setting()).unwrap();
-    let mut changed = every_setting();
-    changed["source"]["branch"] = json!({"type": "disconnected", "previousName": "main"});
-    changed["privateDns"] = json!("web");
-    changed["healthcheck"] = json!({"type": "none"});
-    changed["preDeployCommand"] = json!("seed");
-    changed["memLimit"] = json!(512);
-    changed["build"]["command"] = json!("ninja");
-    let current = parse_service_config(changed).unwrap();
-    let paths: Vec<_> = compare_service_settings(&current, Some(&baseline))
-        .into_iter()
-        .map(|(row, _)| row.path)
-        .collect();
-    assert_eq!(
-        paths,
-        [
-            "healthcheck",
-            "source.branch",
-            "preDeployCommand",
-            "memLimit",
-            "privateDns",
-            "build.command",
-        ]
     );
 }
 

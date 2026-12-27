@@ -93,26 +93,6 @@ fn incomplete_empty_view_still_refuses() {
 }
 
 #[test]
-fn destroying_volumes_emits_remove_volume_only_when_complete() {
-    let volume = owned_volume(machine_id('1'), "data");
-    let snapshot = DeploySnapshot {
-        machines: vec![machine('1', "first")],
-        volume_snapshot: VolumeSnapshot::try_from_observations(vec![volume.clone()])
-            .expect("valid Volume Snapshot fixture"),
-        ..Default::default()
-    };
-    let plan = plan_namespace_removal(&namespace(), &snapshot, VolumeFate::Destroy).unwrap();
-    assert_eq!(plan.prune_refusal, None);
-    assert_eq!(
-        operations(&plan),
-        [DeployOperation::RemoveVolume {
-            id: volume.id.into()
-        }]
-    );
-    assert!(plan.preserved_volumes.is_empty());
-}
-
-#[test]
 fn unlabeled_volumes_are_never_assigned_or_removed() {
     let snapshot = DeploySnapshot {
         machines: vec![machine('1', "first")],

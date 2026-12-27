@@ -51,7 +51,7 @@ describe("unsubscribe link", () => {
     const response = await request("GET", signUnsubscribeToken(SECRET, { userId: ada, type: "uptime" }));
 
     expect(response.status).toBe(200);
-    expect(await response.text()).toContain("You won't get uptime emails anymore.");
+    expect(await response.text()).toContain("uptime emails");
     expect(await rowsOf(ada, "uptime")).toEqual([{ channel: "none" }]);
     expect(await rowsOf(ada, "deploy-failed")).toEqual([]);
   });

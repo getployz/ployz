@@ -145,22 +145,6 @@ mod tests {
     }
 
     #[test]
-    fn a_foreign_cause_stays_on_its_line() {
-        let mut out = anstream::StripStream::new(Vec::new());
-        write(
-            &mut out,
-            "Could not create the Container.",
-            Some("error from registry: denied\ndenied\n"),
-            &[],
-        )
-        .unwrap();
-        assert_eq!(
-            String::from_utf8(out.into_inner()).unwrap(),
-            "error: Could not create the Container.\n  cause: error from registry: denied; denied\n"
-        );
-    }
-
-    #[test]
     fn a_carriage_return_prints_as_its_code() {
         let mut out = anstream::StripStream::new(Vec::new());
         write(

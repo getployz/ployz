@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 
 use ployz_core::{
@@ -58,6 +58,10 @@ impl From<&Machine> for Profile {
 }
 
 impl Profile {
+    pub(crate) fn capabilities(&self) -> &BTreeSet<String> {
+        &self.runtime.capabilities
+    }
+
     /// The ingress role comes from the signed history, never from a profile.
     pub(crate) fn apply(&self, assignment: &Machine, accepts_ingress: bool) -> Machine {
         Machine {

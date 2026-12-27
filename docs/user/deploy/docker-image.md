@@ -1,6 +1,6 @@
 ---
 title: Deploy a Docker image
-description: Run any public image from Docker Hub, GitHub Container Registry or another registry.
+description: Run any public or private image from Docker Hub, GitHub Container Registry or another registry.
 ---
 
 Run a prebuilt image when your CI already builds one, or to run off-the-shelf software. Ployz
@@ -27,8 +27,8 @@ Write the image the way `docker pull` takes it. Without a tag, Ployz uses `lates
 | Any other registry | `quay.io/acme/web:1.4.0`, `registry.gitlab.com/acme/web:1.4.0` |
 | A pinned digest | `ghcr.io/acme/web@sha256:…` |
 
-Your servers run each image by digest. For a tag on a public registry, such as `nginx:1.27`, a
-deploy asks the registry for the tag's digest and pins it, and the review shows it.
+Your servers run each image by digest. For a tag, such as `nginx:1.27`, a deploy asks the registry
+for its digest and pins it, and the review shows it.
 
 **Mixed servers.** If your servers mix x86 and ARM, the image needs both a `linux/amd64` and a
 `linux/arm64` variant.
@@ -40,9 +40,8 @@ deploy asks the registry for the tag's digest and pins it, and the review shows 
 
 ## Ship a new version of your image
 
-Each deploy pins every tag on a public registry, such as `latest`, to the digest the tag points to
-when the deploy starts. Every server runs that one image, even if you push a new one under the same
-tag while it deploys. Pushing a new image deploys nothing until you deploy again:
+Every server runs the image the tag pointed to when the deploy started. Pushing a new image
+deploys nothing until you deploy again:
 
 - **Deploy**, in the dashboard or with `ployz deploy`, asks the registry again and runs the image
   the tag points to now. `ployz deploy` does this even with nothing staged.
@@ -52,24 +51,31 @@ tag while it deploys. Pushing a new image deploys nothing until you deploy again
   that it wasn't checked. A new tag it can't pin fails the deploy, and nothing changes.
 
 To keep a record of each release, give it its own tag, like `1.5.0` or the Git commit, and change
-the service's **Image** to it. Following a tag on its own, deploying each new image pushed under
-it, isn't available in this release.
+the service's **Image** to it. Deploying each new image pushed under a tag isn't available yet.
 
 ## Tags on your servers
 
-Only you write a tag like `nginx:1.27` on a server, from the CLI connected to that server itself:
-over SSH, on the server, or as an approved device. A deploy from Ployz Cloud, or one that reaches
-a server through another, pulls the image on that server by digest and runs it without writing
-the tag. A tag on a server names only what you put there.
-
-On a server other than the one you connect to, a deploy pulls a tag from its registry, even when
-another server already holds the image.
+Only the CLI connected to a server itself writes a tag like `nginx:1.27` there. Any other deploy
+pulls by digest and leaves your tags alone.
 
 ## Use a private image
 
-No pull sends a registry login in this release. A new server, a drain or a move copies a private
-image from a server that already holds it, and fails once none of those is reachable. Keep such a
-server up, or make the image public.
+Save a login for the registry once, with a read-only token. Every server pulls with it, new
+ones too:
+
+1. In **Organization**, open **Registry logins** and click **Add login**.
+2. Enter the **Registry**, like `ghcr.io`, **Username** and **Token**, then click **Save**.
+
+Then deploy a tag, like `ghcr.io/acme/web:1.4`. From the CLI,
+`ployz registry login ghcr.io --username octo` saves it; `ployz registry logout ghcr.io`
+removes it.
+
+The token is sealed on your computer, so Ployz Cloud can't read it. Save it again to replace it.
+**Remove** stops using it; running services stay up. Servers keep old logins, sealed, so revoke
+the token too, also after removing a server you don't trust.
+
+- **A registry that runs on Ployz** can't have a login.
+- **Amazon ECR** isn't supported.
 
 ## Override the start command
 

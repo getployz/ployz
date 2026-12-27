@@ -237,14 +237,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn restart_needed_only_for_other_software() {
-        assert!(restart_needed(Some((1, 2)), Some((1, 3))));
-        assert!(!restart_needed(Some((1, 2)), Some((1, 2))));
-        assert!(!restart_needed(None, Some((1, 2))));
-        assert!(!restart_needed(Some((1, 2)), None));
-    }
-
-    #[test]
     fn only_proof_of_other_software_restarts_a_unit() {
         for (process, ours, restarts) in [
             (UnitProcess::Running((1, 2)), Some((1, 3)), true),

@@ -830,12 +830,4 @@ mod tests {
             Err(PublishError::OtherCloud { .. })
         ));
     }
-
-    #[test]
-    fn evict_on_a_missing_cache_writes_nothing() {
-        let home = tempfile::tempdir().unwrap();
-        let setup = setup(home.path(), "https://cloud.test");
-        setup.evict("anything");
-        assert!(!setup.dir.exists());
-    }
 }

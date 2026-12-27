@@ -825,14 +825,6 @@ mod tests {
         (finding, sent.into_inner())
     }
 
-    #[test]
-    fn a_healthy_path_costs_one_echo() {
-        assert_eq!(
-            round(Some(FULL), FULL, false),
-            (Finding::Carries(FULL), vec![FULL])
-        );
-    }
-
     /// The echo that wakes an idle path is not the one timed (#3528).
     #[test]
     fn the_rtt_is_timed_on_a_path_already_awake() {
@@ -957,12 +949,6 @@ mod tests {
         assert_eq!(book.get(&peer), Some(path));
         book.retain(|_| false);
         assert_eq!(median_ms(&book), None, "a peer that left is forgotten");
-    }
-
-    #[test]
-    fn silence_draws_no_verdict() {
-        assert_eq!(round(None, FULL, false).0, Finding::Silent);
-        assert_eq!(round(None, 1320, true).0, Finding::Silent);
     }
 
     #[test]

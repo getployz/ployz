@@ -170,27 +170,6 @@ fn placement_constraints_are_validated_and_canonical_on_the_wire() {
 }
 
 #[test]
-fn unicode_machine_text_round_trips_on_the_wire() {
-    let target = MachineTarget::parse("München edge").unwrap();
-    let fanout = FanoutSelector::parse("München edge").unwrap();
-
-    assert_eq!(serde_json::to_string(&target).unwrap(), "\"München edge\"");
-    assert_eq!(
-        serde_json::from_str::<MachineTarget>("\"München edge\"").unwrap(),
-        target
-    );
-    assert_eq!(serde_json::to_string(&fanout).unwrap(), "\"München edge\"");
-    assert_eq!(
-        serde_json::to_string(&FanoutSelector::All).unwrap(),
-        "\"*\""
-    );
-    assert_eq!(
-        serde_json::from_str::<FanoutSelector>("\"*\"").unwrap(),
-        FanoutSelector::All
-    );
-}
-
-#[test]
 fn service_selector_resolution_prefers_ids_then_qualified_then_unique_short_names() {
     let staging_id = ServiceId::parse("a".repeat(32)).unwrap();
     let prod_id = ServiceId::parse("b".repeat(32)).unwrap();

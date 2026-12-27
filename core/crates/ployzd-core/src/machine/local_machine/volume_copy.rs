@@ -86,17 +86,17 @@ impl LocalMachine {
                                 "InspectVolumeCopy",
                                 crate::volume_copy::VOLUME_INSPECT_ROUTE,
                                 &ployz_core::InspectVolumeCopyRequest {
-                                    name: into,
+                                    name: into.clone(),
                                     prove: false,
                                 },
                             )
                             .await?;
                         match super::backup_restore::carries_birth(&request, &view) {
                             true => Ok(view),
-                            false => Err(super::backup::BackupError::Restore(
-                                "the restored copy is no longer on this Server".to_owned(),
-                            )
-                            .into()),
+                            false => {
+                                super::backup_restore::forget_landed(self.owner.data_dir(), &into)?;
+                                Ok(VolumeCopyView::of(None))
+                            }
                         }
                     }
                 }

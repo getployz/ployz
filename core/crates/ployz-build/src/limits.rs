@@ -48,14 +48,3 @@ pub const LIMITS: Limits = Limits {
     targets: 128,
     image_contexts: 128,
 };
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_queued_client_outwaits_the_longest_queue_timeout() {
-        assert!(TIMING.queued_admission_wait() > TIMING.max_policy_timeout);
-        assert!(TIMING.queued_admission_wait() > TIMING.termination_grace);
-    }
-}

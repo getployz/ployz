@@ -14,32 +14,6 @@ mod memory;
 )]
 mod support;
 
-/// A failure with no deploy evidence keeps each path's headline as it was.
-#[test]
-fn an_ingress_failure_without_deploy_evidence_keeps_its_headline() {
-    let failure = || crate::failure::Failure::unavailable("down");
-    let root = crate::cli::command()
-        .try_get_matches_from(["ployz", "server", "add", "root@host"])
-        .unwrap();
-    let cloud = crate::enrollment::cloud::ingress_incomplete(
-        &crate::enrollment::EnrollPlan::from_matches(&root),
-        failure(),
-    );
-    assert_eq!(
-        cloud.report().message,
-        "Server initialized; the Ingress Proxy did not follow."
-    );
-    let set = crate::enrollment::output::ingress_incomplete(
-        "Server updated",
-        failure(),
-        ployz_core::Hint::Next(String::new()),
-    );
-    assert_eq!(
-        set.report().message,
-        "Server updated; the Ingress Proxy did not follow."
-    );
-}
-
 /// Dials each Server of the fleet on its own in-memory connection, by the Machine ID the
 /// connection names; a connection that names none is the entry's.
 struct Fleet {

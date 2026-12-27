@@ -40,6 +40,8 @@ export const uptimeCheck = pgTable(
     enabled: boolean("enabled").default(true).notNull(),
     // The config fence: incident open and close apply only at the revision the detector judged.
     revision: integer("revision").default(1).notNull(),
+    /** When its hostname left the Servers. A check a person turned off is disabled with none, so only a retired one comes back. */
+    retiredAt: timestamptz("retired_at"),
     source: text("source").default("service").notNull().$type<"service">(),
     namespace: text("namespace").notNull(),
     serviceId: text("service_id").notNull(),

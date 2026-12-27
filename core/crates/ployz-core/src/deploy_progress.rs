@@ -630,6 +630,11 @@ impl Failure {
                         "Image {} is not on this Server, and the pull policy is Never",
                         missing.image
                     ),
+                    _ if error.registry_refused() => format!(
+                        "Image {} not found, or its registry needs a working login. Save one with ployz registry login {} --username NAME",
+                        missing.image,
+                        crate::login_host(&missing.image).unwrap_or("HOST")
+                    ),
                     _ => format!(
                         "Image {} not found, or its registry needs credentials",
                         missing.image

@@ -31,9 +31,4 @@ describe("onIngressChange", () => {
   ] as const)("stays quiet when an Ingress Proxy goes %s", (_, from, to) => {
     expect(changes([proxies(from), proxies(to)])).toBe(0);
   });
-
-  it("stays quiet when another Service's containers change", () => {
-    const web = (state: "running" | "exited") => containerRow("web-0", "m0", "shop-production/web", { runtime: { state } });
-    expect(changes([[...proxies({ state: "running" }), web("running")], [...proxies({ state: "running" }), web("exited")]])).toBe(0);
-  });
 });

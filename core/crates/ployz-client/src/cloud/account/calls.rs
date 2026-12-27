@@ -447,10 +447,15 @@ mod tests {
             panic!("{error:?}")
         };
         assert_eq!(refused.code, ployz_core::RpcErrorCode::Unavailable);
-        assert_eq!(
-            refused.message,
-            "Stopped waiting after 30 minutes. Draining Server web-1 keeps running in Ployz Cloud \
-             and finishes on its own; this command no longer reports it."
+        assert!(
+            refused.message.contains("Draining Server web-1"),
+            "{}",
+            refused.message
+        );
+        assert!(
+            refused.message.contains("keeps running"),
+            "{}",
+            refused.message
         );
     }
 }

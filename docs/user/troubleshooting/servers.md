@@ -423,8 +423,8 @@ Your other servers can't reach it: it's powered off or unreachable, or Ployz sto
 1. Check at your provider that the server is running, then run `sudo systemctl status ployz` on
    it. Start Ployz with `sudo systemctl start ployz.socket ployz`, and it reads online again.
 2. Make sure UDP 51820 is open between your servers.
-3. If the server is gone for good, [forget it](../servers/remove-a-server.md#forget-a-server-that-is-gone)
-   with **Forget server**, then deploy again. See
+3. If the server is gone, [forget it](../servers/remove-a-server.md#forget-a-server-that-is-gone)
+   with **Forget server**, then `ployz deploy`. See
    [When a server goes down](../services/scaling.md#when-a-server-goes-down) and
    [recover its volumes](../services/move-copy-or-restore-a-volume.md#when-a-volumes-server-goes-down).
 

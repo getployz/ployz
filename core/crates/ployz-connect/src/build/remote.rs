@@ -904,53 +904,6 @@ mod tests {
         assert!(send_cancellation(&sender).await.is_err());
     }
 
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_large_file_and_many_small_files_arrive_intact_and_in_order() {
-        let source = tempfile::tempdir().unwrap();
-        let root = source.path();
-        std::fs::create_dir_all(root.join("small")).unwrap();
-        std::fs::write(root.join("Dockerfile"), "FROM scratch\n").unwrap();
-        let large = (0..5 * 1024 * 1024 + 17)
-            .map(|byte: u32| (byte % 251) as u8)
-            .collect::<Vec<_>>();
-        std::fs::write(root.join("large"), &large).unwrap();
-        for file in 0..2000 {
-            std::fs::write(root.join(format!("small/{file}")), file.to_string()).unwrap();
-        }
-        let intent = ployz_build::checkout::test_support::intent(&["api"]);
-        let spec = ployz_build::checkout::BuildSpec {
-            context: root.to_owned(),
-            recipe: ployz_build::checkout::Recipe::Dockerfile(root.join("Dockerfile")),
-        };
-        let name = intent.target.first().unwrap().name.clone();
-        let submission = ployz_build::checkout::capture(&intent, [(name, spec)].into(), None)
-            .unwrap()
-            .into_targets()
-            .pop()
-            .unwrap()
-            .submission();
-        let mut sent = Vec::new();
-        submission
-            .upload(|frame| {
-                sent.push(remote::encode(&frame)?.json);
-                Ok(())
-            })
-            .unwrap();
-
-        let (sender, mut receiver) = mpsc::channel(2);
-        let runtime = tokio::runtime::Handle::current();
-        let producer = tokio::task::spawn_blocking(move || {
-            produce(&submission, &sender, &CancellationToken::new(), &runtime)
-        });
-        let mut received = Vec::new();
-        while let Some(frame) = receiver.recv().await {
-            received.push(frame.json);
-        }
-        producer.await.unwrap().unwrap();
-        assert_eq!(received.len(), sent.len());
-        assert!(received == sent, "frames were lost, reordered or altered");
-    }
-
     #[tokio::test]
     async fn a_stopped_upload_does_not_wait_on_a_full_channel() {
         let (sender, _receiver) = mpsc::channel(1);

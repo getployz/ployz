@@ -400,6 +400,37 @@ pub enum Error {
         capability = ployz_core::SET_CLUSTER_DOORS_CAPABILITY
     )]
     JoinerCannotFollowDoors { joiner: MachineName },
+    /// The Cluster has saved a registry login, and nobody claimed this joiner reads one: its
+    /// daemon can't, or the CLI running the join is too old to say. The refusal's details name no
+    /// `target`, since an older CLI would then blame that Server in its own words.
+    #[error(
+        "This Cluster has registry logins, and Ployz on {joiner} or where the join runs is too old to read them."
+    )]
+    JoinerCannotReadLogins { joiner: MachineName },
+    #[error(
+        "{} can't read a registry login until upgraded. Nothing was saved.",
+        listed(.0)
+    )]
+    ServersCannotReadLogins(Vec<MachineName>),
+    #[error(
+        "This Server hasn't heard whether {} can read a registry login. Nothing was saved.",
+        listed(.0)
+    )]
+    ServersNotHeard(Vec<MachineName>),
+    #[error(transparent)]
+    NotARegistry(#[from] ployz_core::NotARegistry),
+    /// Nobody said where a registry this release doesn't know runs.
+    #[error(
+        "Ployz Cloud could read a login for a registry that runs on Ployz. Say that {0} and its sign-in don't. Nothing was saved."
+    )]
+    RegistryNotVouched(String),
+    #[error("{0}. Nothing was saved.")]
+    LoginNotSaved(crate::docker_image::LoginRefused),
+    /// A spec that publishes the domain of a registry this Cluster keeps a login for.
+    #[error(
+        "This Cluster keeps a login for {0}, and a registry that runs on Ployz can't have one. Run `ployz registry logout {0}`, then deploy again."
+    )]
+    DomainKeepsLogin(String),
     /// This Machine holds no Sealing Key, or one that isn't the Cluster's, so it can't
     /// hand one to a joiner. The join stays unused for a retry.
     #[error(
@@ -1052,6 +1083,11 @@ pub(super) fn held_key(
         return None;
     }
     SealingKey::observe(owner.data_dir()).and_then(KeyFile::held)
+}
+
+fn listed(servers: &[MachineName]) -> String {
+    let names: Vec<_> = servers.iter().map(MachineName::as_str).collect();
+    format!("Server {}", names.join(", "))
 }
 
 fn removal_refusal(refusal: &ployz_core::authority::AuthorityRefusal) -> String {

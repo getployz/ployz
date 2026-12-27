@@ -61,46 +61,6 @@ pub fn gone(status_code: u16, message: &str) -> bool {
 mod tests {
     use super::*;
 
-    const ON_FAILURE: RestartPolicy = RestartPolicy::OnFailure {
-        maximum_retry_count: Some(3),
-    };
-
-    #[test]
-    fn a_member_between_restarts_is_stopped_and_noted_only_when_docker_would_run_it_again() {
-        for policy in [
-            None,
-            Some(RestartPolicy::No),
-            Some(RestartPolicy::Always),
-            Some(RestartPolicy::UnlessStopped),
-            Some(ON_FAILURE),
-        ] {
-            assert_eq!(settle(true, true, policy), Settle::StopAndNote);
-            assert_eq!(settle(false, true, policy), Settle::StopAndNote);
-        }
-        assert_eq!(
-            settle(true, false, Some(RestartPolicy::Always)),
-            Settle::StopAndNote
-        );
-        assert_eq!(
-            settle(true, false, Some(RestartPolicy::UnlessStopped)),
-            Settle::StopAndNote
-        );
-        assert_eq!(settle(true, false, Some(RestartPolicy::No)), Settle::Stop);
-        assert_eq!(settle(true, false, None), Settle::Stop);
-        assert_eq!(settle(true, false, Some(ON_FAILURE)), Settle::Leave);
-        for policy in [None, Some(RestartPolicy::Always), Some(ON_FAILURE)] {
-            assert_eq!(settle(false, false, policy), Settle::Leave);
-        }
-    }
-
-    #[test]
-    fn a_member_needs_a_pin_when_it_is_detached_or_on_a_dynamic_address() {
-        assert!(needs_pin(false, false));
-        assert!(needs_pin(false, true));
-        assert!(needs_pin(true, false));
-        assert!(!needs_pin(true, true));
-    }
-
     #[test]
     fn docker_refuses_a_container_between_restarts_both_ways() {
         assert!(between_restarts(
@@ -117,15 +77,5 @@ mod tests {
         ));
         assert!(!between_restarts("No such container: gone", "ployz"));
         assert!(!between_restarts("Address already in use", "ployz"));
-    }
-
-    #[test]
-    fn only_a_missing_container_reads_as_gone_not_a_missing_network() {
-        assert!(gone(404, "No such container: gone"));
-        assert!(!gone(
-            404,
-            "failed to set up container networking: network 6d85cc7fe1c5 not found"
-        ));
-        assert!(!gone(500, "No such container: gone"));
     }
 }

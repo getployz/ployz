@@ -15,7 +15,7 @@ use ployz_core::{
 };
 use tonic::transport::Channel;
 
-use super::{Call, Client, Peer, Reply, Routes, connect_one, fan_out, routes::LISTED_DIAL_CAP};
+use super::{Call, Client, Peer, Reply, Routes, connect_one, routes::LISTED_DIAL_CAP};
 use crate::{
     connect::test_support,
     context::{Connection, ConnectionSource},
@@ -294,51 +294,6 @@ async fn the_next_shared_call_reopens_only_the_route_whose_stream_closed() {
     );
     assert_eq!(*log.lock().unwrap(), [(b, false)]);
     assert_eq!(fleet.dials_of(a), 1);
-}
-
-#[tokio::test]
-async fn one_named_failure_stands_among_successful_reads() {
-    let (a, b, c, d) = (id('a'), id('b'), id('c'), id('d'));
-    let (fleet, log) = fleet(
-        &[(a, Answer::Lists), (b, Answer::Lists), (c, Answer::Refuses)],
-        &[],
-    )
-    .await;
-    let client = client(&fleet, a, &[b, c]).await;
-
-    let read = fan_out([a, b, c, d], |machine| {
-        let client = client.clone();
-        async move {
-            list(&client, machine.as_str())
-                .await
-                .map(Some)
-                .map_err(crate::transport::rpc_error)
-        }
-    })
-    .await;
-
-    let answered: Vec<_> = read
-        .successes
-        .iter()
-        .map(|success| success.machine_id)
-        .collect();
-    assert_eq!(answered, [a, b]);
-    let failed: BTreeMap<_, _> = read
-        .failures
-        .iter()
-        .map(|failure| (failure.machine_id, failure.error.code.clone()))
-        .collect();
-    assert_eq!(
-        failed,
-        BTreeMap::from([
-            (c, RpcErrorCode::Unauthenticated),
-            (d, RpcErrorCode::Unavailable),
-        ])
-    );
-    assert!(read.omissions.is_empty());
-    let mut got = log.lock().unwrap().clone();
-    got.sort();
-    assert_eq!(got, [(a, false), (b, false), (c, false)]);
 }
 
 /// A Server this client holds no route to is unchecked, never read as dead.

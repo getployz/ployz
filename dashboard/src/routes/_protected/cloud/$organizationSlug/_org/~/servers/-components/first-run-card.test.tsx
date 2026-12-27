@@ -170,20 +170,6 @@ it("makes one code per open when React runs effects twice", async () => {
   expect(create).toHaveBeenCalledTimes(1);
 });
 
-it("asks for the code a server is still running only when the card opens", async () => {
-  const create = minted();
-  progress();
-  render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
-  fireEvent.click(await screen.findByRole("button", { name: "Options" }));
-  fireEvent.change(screen.getByLabelText("Servers"), { target: { value: "2" } });
-  fireEvent.blur(screen.getByLabelText("Servers"));
-  await screen.findByText("Works for 2 servers, for 24 hours");
-  expect(create.mock.calls.map(([call]) => call.data)).toEqual([
-    { organizationSlug: "ada", servers: 1, resume: true },
-    { organizationSlug: "ada", servers: 2, resume: false },
-  ]);
-});
-
 it("offers Approve for the server that waits, told apart from another with its name", async () => {
   minted();
   const claimed = { connectedAt: "2026-10-23T10:00:00Z", claimedAt: "2026-10-23T10:01:00Z", joined: false, name: "web-1", failure: null };

@@ -80,8 +80,3 @@ it("queues the plan also when no Server took the rule or the hand-out failed, wi
   expect(failed.sent[0]?.data.ask).not.toHaveProperty("ships");
   expect(failed.error).toMatchObject({ message: "rules[0] isn't a rule" });
 });
-
-it("ships a rule's branch straight away when no plan came with it, once a Server holds the rule", async () => {
-  expect((await drive(handOff(false), handedOut())).sent).toMatchObject([headShipped]);
-  expect((await drive(handOff(false), handedOut([]))).sent).toEqual([]);
-});

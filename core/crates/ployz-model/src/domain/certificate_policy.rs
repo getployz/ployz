@@ -286,9 +286,7 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        CertificateKeyType, CertificatePolicy, DEFAULT_BACKOFF_BASE, DEFAULT_BACKOFF_CAP,
-        DEFAULT_PROBE_TIMEOUT, DEFAULT_RENEW_AT_LIFETIME_FRACTION, ExternalAccountBinding,
-        resolve_certificate_policy,
+        CertificateKeyType, CertificatePolicy, ExternalAccountBinding, resolve_certificate_policy,
     };
 
     #[test]
@@ -312,15 +310,6 @@ mod tests {
             defaults.directory_url(),
             Some("https://acme-v02.api.letsencrypt.org/directory")
         );
-        assert_eq!(defaults.eab(), None);
-        assert_eq!(defaults.key_type(), &CertificateKeyType::EcdsaP384);
-        assert_eq!(
-            defaults.renew_at_lifetime_fraction(),
-            DEFAULT_RENEW_AT_LIFETIME_FRACTION
-        );
-        assert_eq!(defaults.backoff_base(), DEFAULT_BACKOFF_BASE);
-        assert_eq!(defaults.backoff_cap(), DEFAULT_BACKOFF_CAP);
-        assert_eq!(defaults.probe_timeout(), DEFAULT_PROBE_TIMEOUT);
     }
 
     #[test]

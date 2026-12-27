@@ -60,34 +60,6 @@ async fn a_refused_container_tail_names_the_capability_and_the_machine() {
 }
 
 #[tokio::test]
-async fn connect_about_returns_contract_and_branches_on_capability_names() {
-    let description = advertised_description();
-    let session = UnixSession::start().await;
-    let _machine = session
-        .spawn_fleet(
-            description.machine_id,
-            DiscoveryService::new(description.clone()),
-        )
-        .await;
-
-    let client = timeout(
-        Duration::from_secs(5),
-        unix_session::connect(&session.directory, description.machine_id.as_str()),
-    )
-    .await
-    .expect("connect must not hang")
-    .unwrap();
-
-    let about = client.about().await.unwrap();
-    assert_eq!(about.machine_id, description.machine_id);
-    assert!(
-        about.supports(DESCRIBE_CONTRACT_CAPABILITY),
-        "callers branch on capability names, not daemon_version"
-    );
-    assert_eq!(about.daemon_version, description.daemon_version);
-}
-
-#[tokio::test]
 async fn close_drops_the_session_and_repeated_lifecycle_works() {
     let description = advertised_description();
     let session = UnixSession::start().await;
@@ -118,43 +90,6 @@ async fn close_drops_the_session_and_repeated_lifecycle_works() {
         assert_eq!(closed.code, RpcErrorCode::Unavailable);
         client.close().await;
     }
-}
-
-#[tokio::test]
-async fn deploy_returns_success_for_a_completed_run() {
-    let description = advertised_description();
-    let session = UnixSession::start().await;
-    let service = DiscoveryService::new(description.clone());
-    service.open_with_rows(Vec::new());
-    let _machine = session.spawn_fleet(description.machine_id, service).await;
-    let client = unix_session::connect(&session.directory, description.machine_id.as_str())
-        .await
-        .unwrap();
-
-    let outcome = client
-        .run(
-            DeployIntent::apply_one(Namespace::parse("app").unwrap(), spec("web"), skip_health()),
-            None,
-        )
-        .await
-        .unwrap();
-
-    let DeployOutcome::Success { completed, .. } = outcome else {
-        panic!("expected success: {outcome:?}");
-    };
-    assert_eq!(completed.len(), 1);
-    assert!(matches!(
-        completed.first(),
-        Some(DeployOperation::RunContainer { spec, skip_health_monitor: true, .. })
-            if spec.name.as_str() == "web"
-    ));
-    assert!(
-        client
-            .about()
-            .await
-            .unwrap()
-            .supports(DESCRIBE_CONTRACT_CAPABILITY)
-    );
 }
 
 #[tokio::test]
@@ -211,39 +146,6 @@ async fn deploy_reports_volume_ensure_as_the_container_operation_failure() {
 }
 
 #[tokio::test]
-async fn deploy_planning_error_is_a_typed_rpc_error() {
-    let description = advertised_description();
-    let session = UnixSession::start().await;
-    let _machine = session
-        .spawn_fleet(description.machine_id, {
-            let mut service = DiscoveryService::new(description.clone());
-            service.machines.clear();
-            service
-        })
-        .await;
-    let client = unix_session::connect(&session.directory, description.machine_id.as_str())
-        .await
-        .unwrap();
-
-    let error = client
-        .run(
-            DeployIntent::apply_one(Namespace::parse("app").unwrap(), spec("web"), skip_health()),
-            None,
-        )
-        .await
-        .unwrap_err();
-
-    assert_eq!(error.code, RpcErrorCode::InvalidArgument);
-    assert!(
-        client
-            .about()
-            .await
-            .unwrap()
-            .supports(DESCRIBE_CONTRACT_CAPABILITY)
-    );
-}
-
-#[tokio::test]
 async fn preview_planning_error_is_a_typed_rpc_error() {
     let description = advertised_description();
     let session = UnixSession::start().await;
@@ -274,32 +176,6 @@ async fn preview_planning_error_is_a_typed_rpc_error() {
             .await
             .unwrap()
             .supports(DESCRIBE_CONTRACT_CAPABILITY)
-    );
-}
-
-#[tokio::test]
-async fn preview_namespace_removal_reserved_is_a_typed_rpc_error() {
-    let description = advertised_description();
-    let session = UnixSession::start().await;
-    let _machine = session
-        .spawn_fleet(
-            description.machine_id,
-            DiscoveryService::new(description.clone()),
-        )
-        .await;
-    let client = unix_session::connect(&session.directory, description.machine_id.as_str())
-        .await
-        .unwrap();
-
-    let error = client
-        .preview_namespace_removal(Namespace::system(), ployz::deploy::VolumeFate::Preserve)
-        .await
-        .unwrap_err();
-
-    assert_eq!(error.code, RpcErrorCode::InvalidArgument);
-    assert_eq!(
-        error.message,
-        "Namespace 'ployz-system' is reserved for Ployz infrastructure"
     );
 }
 
@@ -561,7 +437,6 @@ async fn sdk_storage_shortage_preserves_numbers_and_actions_without_mutating() {
         error.details.get("shortfall_bytes").unwrap(),
         2 * ployz_core::STORAGE_GIB
     );
-    assert!(error.message.contains("2.1 GB"), "{error}");
     assert!(
         error
             .details

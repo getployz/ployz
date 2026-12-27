@@ -10,6 +10,10 @@ export const DEPARTED_GRACE_MS = 5 * 60_000;
 type Held = { readonly machineId: MachineId; readonly updatedAt: Date };
 type Membership = Pick<RuntimeView, "machines" | "incomplete">;
 
+/** Whether `view` lists a Cluster whose every Server reads up and whose every Machine row decoded. */
+export const wholeCluster = (view: Membership) => view.machines.length > 0 && incompleteKeys(view, "machine").length === 0
+  && view.machines.every(({ membership }) => membership === "up");
+
 /**
  * The Servers Cloud holds a row for that the Cluster no longer lists, as a person removed them from an approved device
  * without Cloud. Only rows in which every listed Server reads up and no Machine row is incomplete count, so a
@@ -20,10 +24,8 @@ export function departedServers(
   view: Membership,
   now: Date,
 ) {
-  const complete = view.machines.length > 0 && incompleteKeys(view, "machine").length === 0
-    && view.machines.every(({ membership }) => membership === "up");
   const listed = new Set<string>(view.machines.map(({ machine }) => machine.id));
-  const unlisted = complete ? rows.filter((row) => !listed.has(row.machineId)) : [];
+  const unlisted = wholeCluster(view) ? rows.filter((row) => !listed.has(row.machineId)) : [];
   const waits = (row: Held) => now.getTime() - row.updatedAt.getTime() < DEPARTED_GRACE_MS;
   return {
     departed: unlisted.filter((row) => !waits(row)).map((row) => row.machineId),

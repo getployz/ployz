@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "0f38248e-9805-4e6b-9302-e72cba4e9528",
+  "prevIds": [
+    "1de9dc45-aa99-4f0e-acf1-d00995bf50e0"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "uptime_check",
+        "retired_at"
+      ],
+      "writes": [
+        "s|col|public.uptime_check.retired_at",
+        "n|col|public.uptime_check.retired_at",
+        "e|col|public.uptime_check.retired_at"
+      ],
+      "reads": [
+        "n|tbl|public.uptime_check",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "uptime_check",
+        "name": "retired_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

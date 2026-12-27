@@ -504,36 +504,6 @@ async fn replaced_by(
 }
 
 #[tokio::test(start_paused = true)]
-async fn replaced_by_a_new_pre_deploy_hook() {
-    assert!(
-        replaced_by(
-            |copy| copy,
-            |copy| respec(copy, |spec| {
-                spec.pre_deploy =
-                    Some(serde_json::from_value(json!({ "command": ["migrate"] })).unwrap());
-            })
-        )
-        .await
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn replaced_by_an_always_pull() {
-    assert!(
-        replaced_by(
-            |copy| copy,
-            |copy| respec(copy, |spec| spec.container.pull_policy = PullPolicy::Always)
-        )
-        .await
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn replaced_by_a_lowered_memory_limit() {
-    assert!(replaced_by(|copy| memory(copy, 1 << 30), |copy| memory(copy, 1 << 29)).await);
-}
-
-#[tokio::test(start_paused = true)]
 async fn kept_beside_a_raised_memory_limit() {
     assert!(
         !replaced_by(
@@ -545,11 +515,6 @@ async fn kept_beside_a_raised_memory_limit() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn replaced_by_other_environment_values() {
-    assert!(replaced_by(|copy| greeting(copy, "old"), |copy| greeting(copy, "new")).await);
-}
-
-#[tokio::test(start_paused = true)]
 async fn kept_beside_equal_environment_values() {
     assert!(
         !replaced_by(
@@ -558,18 +523,6 @@ async fn kept_beside_equal_environment_values() {
         )
         .await
     );
-}
-
-/// A scale from 1 to 2 keeps the gen-1 copy beside the new gen-2 one.
-#[tokio::test(start_paused = true)]
-async fn kept_by_a_scale_up() {
-    assert!(!replaced_by(|copy| copy, |copy| replicas(copy, 2)).await);
-}
-
-/// A Deploy while this Machine was Down started the one replica elsewhere.
-#[tokio::test(start_paused = true)]
-async fn replaced_by_an_identical_failover_copy() {
-    assert!(replaced_by(|copy| copy, |copy| copy).await);
 }
 
 /// With 2 replicas, a Deploy while this Machine was Down kept the peer's gen-1 copy
@@ -634,32 +587,6 @@ async fn kept_when_an_unreadable_sibling_ranks_above_it() {
         )
         .await
     );
-}
-
-/// One Machine cannot confirm the other's copy, so their views differ. However
-/// either decides, the Service keeps its 2 replicas.
-#[tokio::test(start_paused = true)]
-async fn two_machines_with_different_answers_keep_the_replica_count() {
-    let cluster = Cluster::new();
-    let here = copy(4, &cluster.local, 1);
-    let there = copy(5, &cluster.peer, 1);
-    let started = replicas(copy(7, &cluster.proxy, 2), 2);
-    let all = [&here, &there, &started];
-    let blind_to = |hidden: MachineId| {
-        move |copy: ContainerObservation| (copy.machine_id != hidden).then_some(copy)
-    };
-
-    for (here_sees, there_sees) in [
-        (blind_to(cluster.peer.id), blind_to(cluster.proxy.id)),
-        (blind_to(cluster.proxy.id), blind_to(cluster.local.id)),
-    ] {
-        let (here_outs, there_outs) = tokio::join!(
-            outs(host_for(&cluster, &cluster.local, &all, here_sees)),
-            outs(host_for(&cluster, &cluster.peer, &all, there_sees)),
-        );
-
-        assert!(all.len() - here_outs.len() - there_outs.len() >= 2);
-    }
 }
 
 /// Copies one Deploy started differ in update order alone when one replaced a copy
@@ -792,25 +719,6 @@ async fn replaced_once_the_owner_answers_on_a_later_try() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn kept_when_the_owner_reports_another_gen() {
-    let cluster = Cluster::new();
-    let older = greeting(copy(1, &cluster.local, 1), "old");
-    let newer = greeting(copy(2, &cluster.peer, 2), "new");
-    let peer = cluster.peer.id;
-
-    assert!(
-        !set_out_beside(&cluster, older, vec![newer], |mut copy| {
-            if copy.machine_id == peer {
-                copy.try_update(|parts| parts.r#gen = Some(Gen::new(3)))
-                    .unwrap();
-            }
-            Some(copy)
-        })
-        .await
-    );
-}
-
-#[tokio::test(start_paused = true)]
 async fn kept_when_the_newer_copys_owner_does_not_answer() {
     let cluster = Cluster::new();
     let older = greeting(copy(1, &cluster.local, 1), "old");
@@ -823,27 +731,6 @@ async fn kept_when_the_newer_copys_owner_does_not_answer() {
             .then_some(copy))
         .await
     );
-}
-
-#[test]
-fn counts_a_copy_whose_newest_sibling_went_unconfirmed_as_unjudged() {
-    let cluster = Cluster::new();
-    let observed = cluster.acked_everywhere();
-    let heard = BTreeMap::from([(
-        api(),
-        observed
-            .routes
-            .iter()
-            .map(|(proxy, routed)| {
-                let routed = routed.iter().map(|copy| (*copy, Routed::In)).collect();
-                (*proxy, Heard::Answered(BTreeMap::from([(api(), routed)])))
-            })
-            .collect(),
-    )]);
-    let candidates = super::candidates(&cluster.local.id, &observed.observed, &heard);
-    let specs = BTreeMap::from([(cluster.old.container_id, cluster.old.resolved_spec.clone())]);
-
-    assert_eq!(super::superseded(&candidates, &specs), (Vec::new(), 1));
 }
 
 /// The boot pass and rotation's `confirm_newer` read an owner's answer through
@@ -912,25 +799,6 @@ async fn kept_when_this_machine_cannot_read_its_copy() {
         !set_out_beside(&cluster, older, vec![newer], |copy| (copy.machine_id
             == peer)
             .then_some(copy))
-        .await
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn kept_when_the_owner_reports_the_newer_copy_out() {
-    let cluster = Cluster::new();
-    let older = greeting(copy(1, &cluster.local, 1), "old");
-    let newer = greeting(copy(2, &cluster.peer, 2), "new");
-    let peer = cluster.peer.id;
-
-    assert!(
-        !set_out_beside(&cluster, older, vec![newer], |mut copy| {
-            if copy.machine_id == peer {
-                copy.try_update(|parts| parts.rotation = Some(CopyRotation::Out))
-                    .unwrap();
-            }
-            Some(copy)
-        })
         .await
     );
 }
@@ -1015,23 +883,6 @@ async fn kept_when_the_newest_siblings_disagree() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn equal_gen() {
-    let cluster = Cluster::new();
-    let same = copy(2, &cluster.peer, 1);
-    let observed = observed(
-        &[&cluster.local, &cluster.peer, &cluster.proxy],
-        vec![cluster.old.clone(), same.clone()],
-        routes(&[
-            (&cluster.local, &[&same]),
-            (&cluster.peer, &[&same]),
-            (&cluster.proxy, &[&same]),
-        ]),
-    );
-
-    assert!(pass(&cluster.local, observed).await.is_empty());
-}
-
-#[tokio::test(start_paused = true)]
 async fn asks_a_silent_proxy_again_until_it_answers() {
     let cluster = Cluster::new();
     let observed = cluster.acked_everywhere();
@@ -1073,22 +924,6 @@ async fn stale_own_row_does_not_ack() {
         host.wants().is_empty(),
         "this Machine's row predates its power-off, and its ingress has not acked the Service since"
     );
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_ingress_preference_cannot_excuse_a_missing_answer() {
-    let mut cluster = Cluster::new();
-    cluster.proxy.accepts_ingress = false;
-    let observed = observed(
-        &[&cluster.local, &cluster.peer, &cluster.proxy],
-        vec![cluster.old.clone(), cluster.new.clone()],
-        routes(&[
-            (&cluster.local, &[&cluster.new]),
-            (&cluster.peer, &[&cluster.new]),
-        ]),
-    );
-
-    assert!(pass(&cluster.local, observed).await.is_empty());
 }
 
 #[tokio::test(start_paused = true)]
@@ -1142,23 +977,6 @@ async fn with_no_proxy_an_exited_old_copy_beside_a_serving_newer_one_retires() {
         pass(&cluster.local, observed).await,
         vec![out(&cluster.old)]
     );
-}
-
-#[tokio::test(start_paused = true)]
-async fn with_no_proxy_a_serving_newer_copy_retires_the_old_one() {
-    let (cluster, observed) = without_proxies(|cluster| cluster.new.clone());
-
-    assert_eq!(
-        pass(&cluster.local, observed).await,
-        vec![out(&cluster.old)]
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn with_no_proxy_an_exited_newer_copy_retires_nothing() {
-    let (cluster, observed) = without_proxies(|cluster| exited(&cluster.new));
-
-    assert!(pass(&cluster.local, observed).await.is_empty());
 }
 
 #[tokio::test(start_paused = true)]

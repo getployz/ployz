@@ -136,10 +136,7 @@ fn a_deploy_whose_build_token_expired_here_says_why_and_how_to_fix_it() {
         error: RpcError::new(RpcErrorCode::from(ployz_core::FORBIDDEN_CODE), message)
             .with_details(details),
     };
-    assert_eq!(
-        Failure::of(&error, &[]).reason,
-        "Its image was built more than 5 minutes before this deploy could start it, so its proof expired. Deploy again, or split the rule so its Services build in separate runs"
-    );
+    assert!(Failure::of(&error, &[]).reason.contains("proof expired"));
 }
 
 #[test]

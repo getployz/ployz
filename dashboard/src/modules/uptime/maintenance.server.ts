@@ -83,6 +83,9 @@ const pruneStatements = {
     DELETE FROM uptime_alert WHERE id IN (
       SELECT id FROM uptime_alert
       WHERE state IN ('sent', 'failed', 'expired') AND updated_at < ${before}::timestamptz LIMIT ${PRUNE_BATCH_ROWS})`,
+  retiredChecks: (before) => sql`
+    DELETE FROM uptime_check WHERE retired_at < ${before}::timestamptz AND id IN (
+      SELECT id FROM uptime_check WHERE retired_at < ${before}::timestamptz LIMIT ${PRUNE_BATCH_ROWS})`,
 } satisfies Record<Retained, (before: string) => SQL>;
 
 /** `uptime-prune`: delete one batch of `kind` past its retention at `now`. Returns the rows deleted. */

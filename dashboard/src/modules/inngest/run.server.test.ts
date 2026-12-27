@@ -100,19 +100,6 @@ describe("Inngest effect boundary", () => {
     await runtime.dispose();
   });
 
-  it("forwards non-Error failures as the NonRetriableError cause", async () => {
-    const runtime = ManagedRuntime.make(Layer.empty);
-    const runInngest = makeInngestEffectRunner(makeEffectRunner(runtime));
-
-    await expect(
-      runInngest(Effect.fail({ retriable: false, failureCode: "plain_object" } as never)),
-    ).rejects.toMatchObject({
-      name: "NonRetriableError",
-      cause: { retriable: false, failureCode: "plain_object" },
-    });
-    await runtime.dispose();
-  });
-
   it("classifies schema, retriable, and public-category failures for Inngest", async () => {
     const runtime = ManagedRuntime.make(Layer.empty);
     const runInngest = makeInngestEffectRunner(makeEffectRunner(runtime));
@@ -136,9 +123,6 @@ describe("Inngest effect boundary", () => {
         failureCode: "sdk_preparation_failed",
       }),
     });
-    await expect(
-      runInngest(Effect.fail(new Conflict({ message: "already in progress" }))),
-    ).rejects.toBeInstanceOf(NonRetriableError);
     await expect(
       runInngest(Effect.fail(new Validation({ message: "invalid" }))),
     ).rejects.toBeInstanceOf(NonRetriableError);

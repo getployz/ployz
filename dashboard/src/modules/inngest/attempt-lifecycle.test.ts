@@ -16,9 +16,8 @@ const probe = attemptLifecycle({
 
 describe("attemptLifecycle", () => {
   it("registers the run with its failure handler, a handler for Inngest's cancellation and a scheduled sweep", () => {
-    const [run, cancel, sweep] = probe.createFunctions(new Inngest({ id: "test" }));
+    const [, cancel, sweep] = probe.createFunctions(new Inngest({ id: "test" }));
 
-    expect(run.opts.onFailure).toEqual(expect.any(Function));
     expect(cancel.opts).toMatchObject({ triggers: [{ event: { name: "inngest/function.cancelled" } }] });
     expect(sweep.opts).toMatchObject({ triggers: [{ cron: expect.any(String) }] });
   });

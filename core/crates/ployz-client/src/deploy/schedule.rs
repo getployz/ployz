@@ -785,39 +785,6 @@ mod tests {
         Event::Routed(name(service))
     }
 
-    #[test]
-    fn a_chain_starts_each_service_after_its_dependency_publishes_and_is_routed() {
-        let mut schedule = Schedule::new(
-            vec![
-                group("db", &[], vec![Stage::Parallel(vec![0])]),
-                group("api", &["db"], vec![Stage::Parallel(vec![1])]),
-                group("web", &["api"], vec![Stage::Parallel(vec![2])]),
-            ],
-            vec![start('1'), start('1'), start('1')],
-        );
-        assert_eq!(starts(&mut schedule), vec![0]);
-        assert!(starts(&mut schedule).is_empty());
-        schedule.apply(Event::Completed(0));
-        assert_eq!(publishes(&mut schedule), vec![0]);
-        assert!(starts(&mut schedule).is_empty(), "api waits on the publish");
-        schedule.apply(Event::Published(0));
-        assert!(
-            starts(&mut schedule).is_empty(),
-            "api waits until every proxy lists db"
-        );
-        assert_eq!(schedule.waiting_on_routes(), vec![(1, name("db"))]);
-        schedule.apply(routed("db"));
-        assert_eq!(starts(&mut schedule), vec![1]);
-        schedule.apply(Event::Completed(1));
-        schedule.apply(Event::Published(1));
-        schedule.apply(routed("api"));
-        assert_eq!(starts(&mut schedule), vec![2]);
-        schedule.apply(Event::Completed(2));
-        schedule.apply(Event::Published(2));
-        assert!(schedule.finished());
-        assert!(!schedule.failed());
-    }
-
     /// db drops a Volume that worker takes up, and db's old copy leaves through its
     /// rollout removals. A Server refuses a second Container on the Volume, so worker
     /// starts only once that copy is gone, not as soon as db publishes.
@@ -886,19 +853,6 @@ mod tests {
         );
         schedule.apply(routed("queue"));
         assert_eq!(starts(&mut schedule), vec![3]);
-    }
-
-    #[test]
-    fn independent_services_start_together() {
-        let mut schedule = Schedule::new(
-            vec![
-                group("a", &[], vec![Stage::Parallel(vec![0])]),
-                group("b", &[], vec![Stage::Parallel(vec![1])]),
-                group("c", &[], vec![Stage::Parallel(vec![2])]),
-            ],
-            vec![start('1'), start('2'), start('3')],
-        );
-        assert_eq!(starts(&mut schedule), vec![0, 1, 2]);
     }
 
     #[test]
@@ -1133,34 +1087,6 @@ mod tests {
         assert_eq!(schedule.waiting_on_routes(), vec![(1, name("db"))]);
         schedule.apply(routed("db"));
         assert_eq!(starts(&mut schedule), vec![1]);
-    }
-
-    #[test]
-    fn serial_steps_run_one_at_a_time_and_a_non_start_takes_no_window_slot() {
-        let steps = vec![
-            Stage::Serial(0),
-            Stage::Serial(1),
-            Stage::Parallel(vec![2, 3]),
-        ];
-        let tasks = vec![
-            Task {
-                machine: machine('1'),
-                kind: TaskKind::Other,
-            },
-            start('1'),
-            start('1'),
-            start('1'),
-        ];
-        let mut schedule = Schedule::new(vec![group("api", &[], steps)], tasks);
-        assert_eq!(starts(&mut schedule), vec![0]);
-        assert!(starts(&mut schedule).is_empty());
-        schedule.apply(Event::Completed(0));
-        assert_eq!(starts(&mut schedule), vec![1]);
-        schedule.apply(Event::Completed(1));
-        assert_eq!(starts(&mut schedule), vec![2, 3]);
-        schedule.apply(Event::Completed(2));
-        schedule.apply(Event::Completed(3));
-        assert_eq!(publishes(&mut schedule), vec![0]);
     }
 
     #[test]

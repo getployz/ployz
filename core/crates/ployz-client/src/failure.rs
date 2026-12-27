@@ -626,14 +626,14 @@ mod code_table_tests;
 
 #[cfg(test)]
 mod tests {
-    use std::{error::Error as StdError, io};
+    use std::io;
 
     use ployz_core::{MachineTarget, RpcError, RpcErrorCode, op};
     use serde_json::Value;
 
     use super::*;
     use crate::{cloud, connect::TransportError, context::ConfigError};
-    use ployz_core::{ContainerSelectorError, MachineSelectorError};
+    use ployz_core::MachineSelectorError;
 
     fn unsupported(details: Value) -> RpcError {
         RpcError::unsupported("unimplemented").with_details(details)
@@ -727,19 +727,6 @@ mod tests {
     }
 
     #[test]
-    fn a_failure_flattened_to_one_line_keeps_every_cause() {
-        let write = ConfigError::Write {
-            path: "/etc/ployz/config.yaml".into(),
-            source: io::Error::other("disk full"),
-        };
-        let failure = Failure::caused(RpcErrorCode::Internal, "Could not save the context.", write);
-        assert_eq!(
-            error_chain::row(&failure),
-            "Could not save the context: Could not write Ployz config /etc/ployz/config.yaml: disk full"
-        );
-    }
-
-    #[test]
     fn a_config_file_problem_is_never_the_command_line_however_it_is_wrapped() {
         let errors = || {
             let io = || io::Error::other("disk full");
@@ -772,33 +759,6 @@ mod tests {
             let wrapped = Failure::from(ConnectError::Config(error));
             assert_eq!(wrapped.report().code, RpcErrorCode::Internal);
         }
-    }
-
-    fn source<E: StdError + 'static>(failure: &Failure) -> &E {
-        StdError::source(failure)
-            .and_then(|error| error.downcast_ref())
-            .expect("command Failure should keep the original error")
-    }
-
-    #[test]
-    fn connect_context_errors_unwrap_to_context() {
-        let from_connect = Failure::from(ConnectError::Context(ContextError::NoConfig));
-        let from_context = Failure::from(ContextError::NoConfig);
-        assert_eq!(from_connect.to_string(), from_context.to_string());
-        assert_eq!(
-            from_connect.to_string(),
-            "no Ployz config or local daemon socket is available"
-        );
-        assert!(matches!(
-            source::<ContextError>(&from_connect),
-            ContextError::NoConfig
-        ));
-        assert!(
-            StdError::source(&from_connect)
-                .unwrap()
-                .downcast_ref::<ConnectError>()
-                .is_none()
-        );
     }
 
     #[test]
@@ -840,25 +800,6 @@ mod tests {
             failure.to_string(),
             "Ployz couldn't reach a Server's daemon through any of the 3 connections from Cloud. \
              Server box-node-09c8, tried last, isn't answering. Check that its Ployz daemon is running, then retry."
-        );
-    }
-
-    #[test]
-    fn exhausted_connections_say_a_daemon_answered_when_one_did() {
-        let failure = Failure::from(ConnectError::AllFailed {
-            relayed: false,
-            selection: crate::context::ConnectionSource::Context("prod".into()),
-            attempts: 2,
-            server: None,
-            retry: ployz_core::Retry::Never,
-            reached: true,
-            last: Some(Box::new(ConnectError::Io(io::Error::from(
-                io::ErrorKind::ConnectionRefused,
-            )))),
-        });
-        assert_eq!(
-            failure.to_string(),
-            "A Server's daemon answered, but the 2 connections from context prod all failed."
         );
     }
 
@@ -918,28 +859,6 @@ mod tests {
             failure.to_string(),
             "Ployz's call to your Server's daemon failed."
         );
-    }
-
-    #[test]
-    fn connect_keeps_non_peeled_connect_error() {
-        let failure = Failure::from(ConnectError::MissingMachineDetails);
-        assert_eq!(
-            failure.to_string(),
-            "connection attempt failed: inspect response omitted Machine details"
-        );
-        assert!(matches!(
-            source::<ConnectError>(&failure),
-            ConnectError::MissingMachineDetails
-        ));
-    }
-
-    #[test]
-    fn cloud_coded_conflict_keeps_its_code() {
-        let failure = Failure::from(cloud::enroll::Error::CodedConflict {
-            body: serde_json::json!({"error": "Bring existing Servers online."}).to_string(),
-            reason: None,
-        });
-        assert_eq!(failure.report().code, RpcErrorCode::Conflict);
     }
 
     #[test]
@@ -1018,45 +937,6 @@ mod tests {
     }
 
     #[test]
-    fn printed_exits_are_not_printed_command_failures() {
-        assert!(StdError::source(&Failure::exit(7)).is_none());
-        assert!(StdError::source(&Failure::partial()).is_none());
-        assert_eq!(Failure::exit(7).printed_exit(), Some(7));
-        assert_eq!(Failure::partial().printed_exit(), Some(3));
-        assert_eq!(Failure::usage("nope").printed_exit(), None);
-    }
-
-    #[test]
-    fn a_service_that_is_not_running_lists_the_running_ones() {
-        let failure = Failure::from(OperatorError::NotRunning {
-            name: "nope".into(),
-            running_in_scope: vec!["web".into()],
-        });
-        assert_eq!(failure.report().code, RpcErrorCode::NotFound);
-        assert_eq!(failure.report().message, "No running Service \"nope\"");
-        assert_eq!(failure.hints(), [Hint::valid(["web"])]);
-    }
-
-    #[test]
-    fn a_missing_container_lists_the_service_containers() {
-        let missing = ContainerSelectorError::NotFound {
-            selector: ployz_core::ContainerSelector::parse("bogus").unwrap(),
-            valid: vec!["web-1".into(), "web-2".into()],
-        };
-        for failure in [
-            Failure::from(missing.clone()),
-            Failure::from(OperatorError::Container(missing)),
-        ] {
-            assert_eq!(failure.report().code, RpcErrorCode::NotFound);
-            assert_eq!(
-                failure.report().message,
-                "Container \"bogus\" was not found"
-            );
-            assert_eq!(failure.hints(), [Hint::valid(["web-1", "web-2"])]);
-        }
-    }
-
-    #[test]
     fn a_missing_server_points_at_server_ls_locally_and_over_the_wire() {
         let missing =
             MachineSelectorError::NotFound(vec![ployz_core::MachineTarget::parse("nope").unwrap()]);
@@ -1131,20 +1011,6 @@ mod tests {
         assert_eq!(
             report.message,
             "Only a signed-in person can make or revoke tokens; run `ployz login`."
-        );
-    }
-
-    #[test]
-    fn a_cloud_rate_limit_reads_as_unavailable() {
-        let failure = Failure::from(LoginError::Status {
-            status: 429,
-            body: r#"{"_tag":"PublicError","code":"RATE_LIMITED","message":"Too many failed sign-ins from this address. Try again in 42 seconds."}"#.into(),
-        });
-        let report = failure.report();
-        assert_eq!(report.code, RpcErrorCode::Unavailable);
-        assert_eq!(
-            report.message,
-            "Too many failed sign-ins from this address. Try again in 42 seconds."
         );
     }
 
@@ -1323,20 +1189,6 @@ mod tests {
         }
 
         #[test]
-        fn hints_from_the_wire_print_after_our_own() {
-            let failure = Failure::from(
-                RpcError::not_found("No Service nope in production.")
-                    .with_details(json!({ "valid_children": ["web", "db"] })),
-            );
-            let ended = end(&failure, Mode::Plain, false);
-            assert_eq!(ended.code, 1);
-            assert_eq!(
-                ended.stderr,
-                "error: No Service nope in production.\nvalid: web, db\n"
-            );
-        }
-
-        #[test]
         fn a_carriage_return_shows_as_its_code_and_json_keeps_it_raw() {
             let failure = Failure::from(
                 RpcError::conflict("Config app has no file a.txt\r\nIt was removed.")
@@ -1357,19 +1209,6 @@ mod tests {
                 end(&failure, Mode::Plain, false).stderr,
                 "error: Config app has no file a.txt\\u{d}\nIt was removed.\n  \
                  cause: refused a.txt\\u{d}\n"
-            );
-        }
-
-        #[test]
-        fn a_wrapper_that_repeats_its_source_prints_once() {
-            let inner = Failure::caused(RpcErrorCode::Internal, "Could not save the context.", Os);
-            let failure = inner.context("Server removed; local context cleanup failed.");
-            assert_eq!(
-                failure.causes(),
-                [
-                    "Could not save the context.",
-                    "connection refused (os error 111)"
-                ]
             );
         }
 

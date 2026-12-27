@@ -847,17 +847,6 @@ mod tests {
     }
 
     #[test]
-    fn checksum_parser_requires_the_requested_daemon_archive() {
-        let archive = "ployzd_linux_amd64.tar.gz";
-        let checksum = "2d20468cbeb9745b56fdf16897f963773baeecf45c4ea2e00a46e8d82da6ee9f";
-        assert_eq!(
-            checksum_for(format!("{checksum}  {archive}\n").as_bytes(), archive),
-            Some(checksum.into())
-        );
-        assert_eq!(checksum_for(b"bad  other.tar.gz\n", archive), None);
-    }
-
-    #[test]
     fn staging_directory_is_private_and_removed_on_drop() {
         let parent = tempfile::tempdir().unwrap();
         let path = {

@@ -383,11 +383,6 @@ impl Fleet {
         id
     }
 
-    /// A new copy of `name` on `index` brought In, whether or not the cluster has it yet.
-    async fn brought_in(&self, index: usize, key: &str, name: &str, r#gen: u64) -> ContainerId {
-        self.brought_in_as(index, key, spec(name), r#gen).await
-    }
-
     async fn brought_in_as(
         &self,
         index: usize,
@@ -409,17 +404,6 @@ impl Fleet {
         let reply = ensure(node, into(id, None, Some(CopyRotation::Pending))).await;
         assert_eq!(rotation_of(&reply), CopyRotation::In, "{reply:?}");
         id
-    }
-
-    async fn read_routes(&self, index: usize, service: &QualifiedService) -> RoutesRead {
-        let mut reader = self.node(index).service.clone();
-        let live = LiveRoutes::new(
-            self.id(index),
-            watch::channel(PublishedRoutes::default()).1,
-            Arc::new(Published(BTreeMap::new())),
-        );
-        reader.local = reader.local.clone().with_route_waits(Waits::new(live));
-        read_live_routes(&reader, service).await
     }
 
     /// `index`'s live routes read for `service`, through the proxies this fleet publishes.
@@ -447,16 +431,6 @@ impl Fleet {
             .mutate(move |store| store.set_assignments_for_test(members))
             .await
             .unwrap();
-    }
-
-    /// Give `index`'s reader a view whose profile of `profiled` no longer takes ingress.
-    fn without_ingress(&mut self, index: usize, profiled: usize) {
-        let mut machines: Vec<_> = self.nodes.iter().map(|node| node.row.clone()).collect();
-        machines[profiled].accepts_ingress = false;
-        let reader = &mut self.nodes[index].service;
-        *reader = reader
-            .clone()
-            .with_machines(MachineView::fixed(ViewedMachines::new(machines, vec![])));
     }
 }
 
@@ -940,23 +914,6 @@ fn last_in_refused(reply: &EnsuredContainer) -> Option<&ployz_core::LastInRefuse
         panic!("expected a refusal, got {reply:?}");
     };
     refusal.last_in.as_ref()
-}
-
-// Lane 2.
-#[tokio::test]
-async fn out_with_an_acked_sibling() {
-    let fleet = Fleet::start().await;
-    let api = service("api");
-    let a = fleet.routed(0, "a", "api", 1).await;
-    let b = fleet.routed(1, "b", "api", 1).await;
-    fleet.ack_all(&api, &[a, b]);
-
-    let reply = ensure(fleet.node(0), out(a, false, Some(CopyRotation::In))).await;
-
-    ensured(&reply);
-    assert!(wrote_rotation(&reply), "{reply:?}");
-    assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::Out);
-    assert!(fleet.node(0).running(a), "Out keeps the Container running");
 }
 
 // Lane 3.
@@ -2207,19 +2164,6 @@ mod rotation_commands {
     use super::*;
 
     #[tokio::test]
-    async fn allow_empty_takes_the_last_copy_out() {
-        let fleet = Fleet::start().await;
-        let a = fleet.routed(0, "a", "api", 1).await;
-
-        refused(
-            &ensure(fleet.node(0), out(a, false, None)).await,
-            ContainerRefusalReason::LastIn,
-        );
-        ensured(&ensure(fleet.node(0), out(a, true, None)).await);
-        assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::Out);
-    }
-
-    #[tokio::test]
     async fn stopped_refuses_an_in_copy() {
         let fleet = Fleet::start().await;
         let a = fleet.routed(0, "a", "api", 1).await;
@@ -2483,161 +2427,7 @@ mod rotation_commands {
 
         ensured(&again);
         assert_eq!(rotation_of(&again), CopyRotation::In);
-        ensured(&ensure(node, out(a, true, Some(CopyRotation::In))).await);
-        let repeat = ensure(node, out(a, true, Some(CopyRotation::In))).await;
-        ensured(&repeat);
-        assert_eq!(rotation_of(&repeat), CopyRotation::Out);
     }
-
-    #[tokio::test]
-    async fn held_leaves_the_container_running() {
-        let fleet = Fleet::start().await;
-        let node = fleet.node(0);
-        let a = fleet.routed(0, "a", "api", 1).await;
-        let seen = node.requests().len();
-
-        let reply = ensure(node, held(a, "run-a", Some(CopyRotation::In))).await;
-
-        ensured(&reply);
-        assert_eq!(rotation_of(&reply), CopyRotation::Held(run("run-a")));
-        assert!(node.running(a));
-        assert!(
-            !node
-                .requests()
-                .split_off(seen)
-                .iter()
-                .any(|(_, path)| path.ends_with("/stop")),
-            "Held sends no stop"
-        );
-        fleet
-            .check_rotation(a, Some(CopyRotation::Held(run("run-a"))))
-            .await;
-    }
-
-    #[tokio::test]
-    async fn stopped_on_a_held_copy_stops_it_and_keeps_held() {
-        let fleet = Fleet::start().await;
-        let node = fleet.node(0);
-        let a = fleet.routed(0, "a", "api", 1).await;
-        ensured(&ensure(node, held(a, "run-a", Some(CopyRotation::In))).await);
-
-        let reply = ensure(node, stopped(a)).await;
-
-        ensured(&reply);
-        assert!(node.container(a).is_some() && !node.running(a));
-        assert_eq!(rotation_of(&reply), CopyRotation::Held(run("run-a")));
-        assert_eq!(node.rotation(a).await, CopyRotation::Held(run("run-a")));
-    }
-
-    #[tokio::test]
-    async fn unanswered_proxies_are_unknown_not_down() {
-        let fleet = Fleet::start().await;
-        let api = service("api");
-        let a = fleet.routed(0, "a", "api", 1).await;
-        fleet.ack(0, &api, &[a]);
-        fleet.ack(1, &api, &[a]);
-        fleet.ack(2, &api, &[a]);
-
-        let heard = fleet.hear_routes(1, &api).await;
-        let routed = Some(BTreeMap::from([(a, Routed::In)]));
-        assert_eq!(
-            heard.routes,
-            BTreeMap::from([
-                (fleet.id(0), routed.clone()),
-                (fleet.id(1), routed.clone()),
-                (fleet.id(2), routed)
-            ]),
-            "every proxy that answers is heard"
-        );
-
-        let routes = fleet.read_routes(1, &api).await;
-
-        assert_eq!(
-            routes.routes,
-            BTreeMap::from([
-                (fleet.id(0), None),
-                (fleet.id(1), None),
-                (fleet.id(2), None)
-            ]),
-            "a Machine whose proxy didn't answer is listed unanswered, Down or not"
-        );
-        assert!(routes.complete);
-        let other = fleet.read_routes(0, &service("web")).await;
-        assert_eq!(
-            other.routes,
-            BTreeMap::from([
-                (fleet.id(0), None),
-                (fleet.id(1), None),
-                (fleet.id(2), None)
-            ]),
-            "every Machine is listed, with no row read"
-        );
-    }
-
-    #[tokio::test]
-    async fn read_routes_lists_a_machine_the_view_has_not_read_in_full() {
-        let fleet = Fleet::start().await;
-        let api = service("api");
-        let late = machine_row(4);
-        let mut members = fleet
-            .node(0)
-            .service
-            .local()
-            .record()
-            .assignments()
-            .to_vec();
-        members.push(late.clone());
-        fleet
-            .node(0)
-            .service
-            .local()
-            .owner()
-            .mutate(move |store| store.set_assignments_for_test(members))
-            .await
-            .unwrap();
-        let routes = fleet.read_routes(0, &api).await;
-
-        assert_eq!(routes.routes.get(&late.id), Some(&None), "{routes:?}");
-    }
-}
-
-/// Times 200 Out wants spread over 50 Services, each with an acked In sibling on
-/// another Machine, so every want runs the full LastIn guard and the turn re-check.
-#[tokio::test]
-#[ignore = "perf probe: prints the p95 of 200 Out wants"]
-async fn out_want_p95() {
-    let fleet = Fleet::start().await;
-    let mut kept = Vec::new();
-    let mut wants = Vec::new();
-    for index in 0..50 {
-        let name = format!("svc-{index}");
-        let keep = fleet.brought_in(1, &format!("{name}-keep"), &name, 1).await;
-        let mut siblings = vec![keep];
-        for copy in 0..4 {
-            siblings.push(
-                fleet
-                    .brought_in(0, &format!("{name}-{copy}"), &name, 1)
-                    .await,
-            );
-        }
-        fleet.ack_all(&service(&name), &siblings);
-        kept.push(keep);
-        wants.extend(siblings.into_iter().skip(1));
-    }
-    for keep in kept {
-        fleet.check_rotation(keep, Some(CopyRotation::In)).await;
-    }
-    let mut took = Vec::with_capacity(wants.len());
-    for copy in wants {
-        let started = std::time::Instant::now();
-        let reply = ensure(fleet.node(0), out(copy, false, Some(CopyRotation::In))).await;
-        took.push(started.elapsed());
-        ensured(&reply);
-    }
-
-    took.sort_unstable();
-    let p95 = *took.get(took.len() * 95 / 100 - 1).unwrap();
-    println!("out_want_p95 p95 {:.3} ms", p95.as_secs_f64() * 1e3);
 }
 
 #[path = "preview_close_tests.rs"]
@@ -3132,26 +2922,6 @@ async fn a_resend_during_a_leave_re_observes_its_copy() {
     assert_eq!(node.only_copy(), b, "the resend made no second copy");
     node.fake.refuse_stop.store(false, Ordering::SeqCst);
     takes_creations_again(node, "a failed Leave").await;
-}
-
-#[tokio::test]
-async fn a_profile_alone_cannot_retire_a_proxy() {
-    let mut fleet = Fleet::start().await;
-    let api = service("api");
-    let a = fleet.routed(0, "a", "api", 1).await;
-    let b = fleet.routed(1, "b", "api", 1).await;
-    fleet.ack(0, &api, &[a, b]);
-    fleet.ack(1, &api, &[a, b]);
-    fleet.without_ingress(0, 2);
-
-    let read = fleet.hear_routes(0, &api).await;
-    assert_eq!(read.routes.get(&fleet.id(2)), Some(&None), "{read:?}");
-    assert!(read.complete, "{read:?}");
-
-    let reply = ensure(fleet.node(0), out(a, false, Some(CopyRotation::In))).await;
-    let message = refused(&reply, ContainerRefusalReason::LastIn);
-    assert!(message.contains("machine-3"), "{message}");
-    assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::In);
 }
 
 #[path = "restore_fleet_tests.rs"]

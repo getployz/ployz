@@ -5,7 +5,7 @@ use serde_json::json;
 
 use super::super::place;
 use super::located::{Environment, Reach, named};
-use crate::cli::{positional, value};
+use crate::cli::positional;
 use crate::cluster::{Call, Deadline};
 use crate::connect::TARGET_RPC_TIMEOUT;
 use crate::handlers::shared::disk::size;
@@ -22,22 +22,6 @@ pub(in crate::handlers) fn command(command: Command) -> Command {
 pub(in crate::handlers) fn list_command(command: Command) -> Command {
     place::scoped(command.about("List a Volume's snapshots, newest first"))
         .arg(positional("volume", true).help("Volume name"))
-}
-
-pub(in crate::handlers) fn rollback_command(command: Command) -> Command {
-    place::scoped(
-        command.about(
-            "Restore a Volume to one of its snapshots as a new Volume, mounted in its place",
-        ),
-    )
-    .arg(positional("volume", true).help("Volume name"))
-    .arg(
-        value("to", None)
-            .value_name("SNAPSHOT")
-            .required(true)
-            .help("The snapshot, as `ployz volume snapshot` prints it"),
-    )
-    .arg(crate::cli::yes("Roll back without asking"))
 }
 
 /// Take a person's snapshot on the Server that writes the Volume. The request ID is minted

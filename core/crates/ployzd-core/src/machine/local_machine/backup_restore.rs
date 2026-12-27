@@ -8,8 +8,8 @@ use std::{
 
 use futures_util::TryStreamExt as _;
 use ployz_core::{
-    DockerVolumeName, SeedCopyRequest, SwitchError, VolumeCopy, VolumeCopyView, VolumeOrigin,
-    authority::StepDigest, backup::ManifestDigest,
+    DockerVolumeName, SeedCopyRequest, StorageCapacityError, SwitchError, VolumeCopyView,
+    VolumeOrigin, authority::StepDigest, backup::ManifestDigest,
 };
 use serde::{Deserialize, Serialize};
 
@@ -119,6 +119,17 @@ fn keep(
     )?;
     running.insert(into, step);
     Ok(Kept::Started)
+}
+
+/// Forget a landed restore whose Volume left this Server since, so the same backup can be
+/// restored under its name again.
+pub(super) fn forget_landed(data_dir: &Path, into: &DockerVolumeName) -> Result<(), Error> {
+    let _running = restoring();
+    let path = path(data_dir, into);
+    if read(&path)?.is_some_and(|held| held.landed) {
+        std::fs::remove_file(&path).map_err(BackupError::File)?;
+    }
+    Ok(())
 }
 
 fn claim_kept(data_dir: &Path) -> Vec<(SeedCopyRequest, StepDigest)> {
@@ -296,7 +307,7 @@ impl LocalMachine {
         let birth =
             VolumeOrigin::of(&step.birth).map_err(|error| Retry::Never(error.to_string()))?;
         let seeded = self.seed_backup(request, newest.bound).await?;
-        if landed(&seeded, birth) {
+        if seeded.landed(birth) {
             return Ok(());
         }
         let mut base = None;
@@ -337,7 +348,7 @@ impl LocalMachine {
             base = Some(link.guid);
         }
         let seeded = self.seed_backup(request, newest.bound).await?;
-        if landed(&seeded, birth) {
+        if seeded.landed(birth) {
             Ok(())
         } else {
             Err(Retry::Again(
@@ -368,11 +379,7 @@ pub(super) fn carries_birth(request: &SeedCopyRequest, view: &VolumeCopyView) ->
     ployz_core::authority::copy::open_listed(&request.step)
         .ok()
         .and_then(|step| VolumeOrigin::of(&step.birth).ok())
-        .is_some_and(|birth| landed(view, birth))
-}
-
-fn landed(view: &VolumeCopyView, birth: VolumeOrigin) -> bool {
-    matches!(&view.copy, Some(VolumeCopy::Root { origin: Some(origin), .. }) if *origin == birth)
+        .is_some_and(|birth| view.landed(birth))
 }
 
 enum Retry {
@@ -406,6 +413,12 @@ impl From<Error> for Retry {
                             | SwitchError::RestorePointGone
                             | SwitchError::Foreign
                             | SwitchError::Expired
+                    )
+                ) || matches!(
+                    rpc.evidence::<StorageCapacityError>(),
+                    Some(
+                        StorageCapacityError::InsufficientStorage { .. }
+                            | StorageCapacityError::PoolCannotGrow { .. }
                     )
                 )
             );

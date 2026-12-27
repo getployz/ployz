@@ -1,6 +1,11 @@
 //! Pull missing original evidence on the host's authenticated endpoint.
 
-use std::{collections::BTreeSet, io, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+    sync::{Arc, Once},
+    time::Duration,
+};
 
 use iroh::{
     Endpoint, EndpointAddr,
@@ -10,6 +15,8 @@ use iroh::{
 use ployz_core::{MachineId, authority::Member};
 use ployz_decide::member_removal::{self, Standing, Visit};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::value::RawValue;
+use sha2::{Digest as _, Sha256};
 use tokio::{
     sync::{Semaphore, watch},
     time::timeout,
@@ -19,6 +26,7 @@ use super::{
     PeerUpdates,
     directory::{Directory, Dispute, Fact, Id, MAX_BYTES, MAX_ITEM, MAX_ITEMS, binding, invalid},
     owner,
+    setting::Value,
 };
 use crate::machine::{LocalMachine, LocalMachineRecord, RosterIdentity};
 
@@ -113,7 +121,11 @@ impl Request {
     }
 }
 
-async fn send(tx: &mut SendStream, value: &impl Serialize, limit: usize) -> io::Result<()> {
+pub(super) async fn send(
+    tx: &mut SendStream,
+    value: &impl Serialize,
+    limit: usize,
+) -> io::Result<()> {
     let bytes = serde_json::to_vec(value)?;
     if bytes.len() > limit {
         return Err(invalid());
@@ -127,7 +139,7 @@ async fn send(tx: &mut SendStream, value: &impl Serialize, limit: usize) -> io::
     .await?
 }
 
-async fn read<T: DeserializeOwned>(
+pub(super) async fn read<T: DeserializeOwned>(
     rx: &mut RecvStream,
     limit: usize,
     wait: Duration,
@@ -233,6 +245,45 @@ fn ordered(ids: &[Id]) -> bool {
     ids.len() <= MAX_ITEMS && ids.is_sorted_by(|left, right| left < right)
 }
 
+/// The fact offered as `id`, or `None` for a setting of a kind only a newer release knows.
+/// Such a setting is left out and everything else in the offer lands. It is never stored, so
+/// each later visit asks for it again and this Server takes it once it is upgraded. Anything
+/// else this release can't read refuses the offer: it may be what ends someone's trust.
+fn offered_fact(raw: &RawValue, id: Id) -> io::Result<Option<Fact>> {
+    let error = match serde_json::from_str::<Fact>(raw.get()) {
+        Ok(item) if item.digest()? == id => return Ok(Some(item)),
+        Ok(_) => return Err(invalid()),
+        Err(error) => error,
+    };
+    if Id::from(Sha256::digest(raw.get())) != id || !newer_setting(raw) {
+        return Err(error.into());
+    }
+    static TOLD: Once = Once::new();
+    TOLD.call_once(|| {
+        tracing::warn!("another Server holds a Cluster setting this release can't read; upgrade this Server to use it");
+    });
+    Ok(None)
+}
+
+fn newer_setting(raw: &RawValue) -> bool {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "snake_case", deny_unknown_fields)]
+    enum Newer {
+        Setting(Body),
+    }
+    #[derive(Deserialize)]
+    struct Body {
+        value: BTreeMap<String, serde::de::IgnoredAny>,
+    }
+    let Ok(Newer::Setting(body)) = serde_json::from_str(raw.get()) else {
+        return false;
+    };
+    let mut kinds = body.value.keys();
+    kinds
+        .next()
+        .is_some_and(|kind| kinds.next().is_none() && !Value::knows(kind))
+}
+
 struct CloseOnDrop(Connection);
 
 impl Drop for CloseOnDrop {
@@ -293,15 +344,16 @@ pub(super) async fn pull(
     let received = async {
         let mut remaining = MAX_BYTES;
         for id in wanted {
-            let (item, signature): (Fact, Option<iroh::Signature>) =
+            let (raw, signature): (Box<RawValue>, Option<iroh::Signature>) =
                 read(&mut rx, MAX_ITEM.min(remaining), IDLE).await?;
-            if item.digest()? != id || !request.includes(&item) {
-                return Err(invalid());
-            }
             remaining = remaining
-                .checked_sub(serde_json::to_vec(&(&item, signature))?.len())
+                .checked_sub(serde_json::to_vec(&(&raw, signature))?.len())
                 .ok_or_else(invalid)?;
-            items.push((item, signature));
+            match offered_fact(&raw, id)? {
+                Some(item) if request.includes(&item) => items.push((item, signature)),
+                None if resolution.is_none() => {}
+                Some(_) | None => return Err(invalid()),
+            }
         }
         timeout(IDLE, rx.read_to_end(0))
             .await?

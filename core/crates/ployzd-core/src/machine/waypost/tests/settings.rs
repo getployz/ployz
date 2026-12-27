@@ -2,11 +2,12 @@ use std::collections::BTreeSet;
 
 use super::*;
 use crate::machine::{
-    CertificateFingerprint, Declared, SettingConflict,
+    CertificateFingerprint, Declared, LocalMachineRecord, SettingConflict,
     waypost::setting::{CertificatePolicy, Setting, Value},
 };
 use ployz_core::{
     CertificateHost, ClusterName, IngressDoors, MachineUpdate, PlatformPurpose,
+    RegistryLoginChange, SealedLogin, SetRegistryLoginRequest,
     authority::{BucketApproval, BucketRecord, Member, SignerKey, Timestamp},
 };
 
@@ -963,6 +964,329 @@ async fn a_signed_end_lands_on_every_server_when_the_settings_history_is_full() 
     let record = a.local.record();
     assert!(record.assignments().iter().all(|row| row.id != gone));
     assert_eq!(record.held_rule(end.rule), Ok(Some(end)));
+    for site in [a, b, c] {
+        site.router.shutdown().await.unwrap();
+    }
+}
+
+/// A login for ghcr.io that nothing opens, told apart from another by `byte`.
+fn ghcr(byte: u8) -> SealedLogin {
+    SealedLogin {
+        host: "ghcr.io".to_owned(),
+        sealed: ployz_core::Ciphertext::from_bytes(vec![byte; 48]),
+    }
+}
+
+async fn keep(local: &LocalMachine, change: RegistryLoginChange) -> bool {
+    local
+        .owner()
+        .mutate(move |store| store.write_setting(Value::RegistryLogin(change)))
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+/// What every one of `sites` pulls ghcr.io's images with, once each holds what all wrote.
+async fn agreed(sites: [&Embedded; 3]) -> Option<SealedLogin> {
+    for _ in 0..2 {
+        for to in sites {
+            for from in sites {
+                if !std::ptr::eq(to, from) {
+                    pull(to, from, None).await.unwrap();
+                }
+            }
+        }
+    }
+    let [first, ..] = sites;
+    let held = |site: &Embedded| site.local.record().registry_login("ghcr.io").cloned();
+    for site in sites {
+        assert_eq!(held(site), held(first));
+    }
+    held(first)
+}
+
+#[tokio::test]
+async fn servers_settle_on_one_registry_login_whatever_races() {
+    let Three { a, b, c, _dir } = Three::new().await;
+    let sites = [&a, &b, &c];
+    // Two people save at once: one of the two wins everywhere, and pulls never stop.
+    assert!(keep(&a.local, RegistryLoginChange::Save(ghcr(1))).await);
+    assert!(keep(&b.local, RegistryLoginChange::Save(ghcr(2))).await);
+    let won = agreed(sites).await.unwrap();
+    assert!(won == ghcr(1) || won == ghcr(2));
+    // Saving the winner again settles the two into one, and once more changes nothing.
+    assert!(keep(&c.local, RegistryLoginChange::Save(won.clone())).await);
+    assert!(!keep(&c.local, RegistryLoginChange::Save(won.clone())).await);
+    assert_eq!(agreed(sites).await, Some(won));
+
+    // A later save replaces both, and one made knowing a removal outlives it.
+    assert!(keep(&c.local, RegistryLoginChange::Save(ghcr(3))).await);
+    assert_eq!(agreed(sites).await, Some(ghcr(3)));
+    let gone = || RegistryLoginChange::Remove("ghcr.io".to_owned());
+    assert!(keep(&a.local, gone()).await);
+    assert_eq!(agreed(sites).await, None);
+    assert!(!keep(&b.local, gone()).await);
+    assert!(keep(&b.local, RegistryLoginChange::Save(ghcr(4))).await);
+    assert_eq!(agreed(sites).await, Some(ghcr(4)));
+
+    // A removal and a save that never heard of each other settle one way for all.
+    assert!(keep(&a.local, gone()).await);
+    assert!(keep(&b.local, RegistryLoginChange::Save(ghcr(5))).await);
+    let settled = agreed(sites).await;
+    assert!(settled.is_none() || settled == Some(ghcr(5)));
+
+    // The Server that saved it leaves, and the login stays.
+    assert!(keep(&b.local, RegistryLoginChange::Save(ghcr(6))).await);
+    assert_eq!(agreed(sites).await, Some(ghcr(6)));
+    forget(&a.local, b.local.record().id()).await;
+    pull(&c, &a, None).await.unwrap();
+    for site in [&a, &c] {
+        let record = site.local.record();
+        assert_eq!(record.registry_login("ghcr.io"), Some(&ghcr(6)));
+    }
+    for site in [a, b, c] {
+        site.router.shutdown().await.unwrap();
+    }
+}
+
+// Catches a joiner that would stop hearing of joins and removals at the first login it
+// can't read, one already removed included, since the history keeps it.
+#[tokio::test]
+async fn a_joiner_that_cannot_read_a_registry_login_is_refused_once_one_was_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = attached(entry(&dir.path().join("a"))).await;
+    let older = || ployz_core::RegisterRequest {
+        join_approval: None,
+        join_confirmation: None,
+        machine_id: MachineId::random(),
+        assigned_subnet: Some("10.210.9.0/24".parse().unwrap()),
+        initial_policy: Default::default(),
+        name: MachineName::parse("older").unwrap(),
+        storage: ployz_core::StorageChoice::None,
+        public_key: ployz_core::WireGuardPublicKey([9; 32]),
+        waypost_key: ployz_core::WaypostPublicKey([9; 32]),
+        public_ip: None,
+        advertised_endpoints: Vec::new(),
+        runtime: Default::default(),
+        capabilities: vec![ployz_core::SET_CLUSTER_DOORS_CAPABILITY.to_owned()],
+        first_key: None,
+        adding_cli_approves: false,
+    };
+    let refused = async |local: &LocalMachine| {
+        matches!(
+            local.register(older()).await,
+            Err(crate::machine::LocalMachineError::JoinerCannotReadLogins { .. })
+        )
+    };
+    assert!(!refused(&a.local).await);
+    assert!(keep(&a.local, RegistryLoginChange::Save(ghcr(1))).await);
+    assert!(refused(&a.local).await);
+    assert!(keep(&a.local, RegistryLoginChange::Remove("ghcr.io".to_owned())).await);
+    assert!(refused(&a.local).await);
+    a.router.shutdown().await.unwrap();
+}
+
+// Catches a login saved past a Server that can't read it, which would miss every later
+// join and removal: one on an older release, off or not, and one never heard from.
+#[tokio::test]
+async fn a_registry_login_is_not_saved_until_every_server_can_read_it() {
+    use crate::{
+        machine::LocalMachineError as Refused,
+        owners::{MachineView, ViewedMachines},
+    };
+    let Three { a, b, c, _dir } = Three::new().await;
+    let [b_id, c_id] = [&b, &c].map(|site| site.local.record().id());
+    let now = [ployz_core::SET_REGISTRY_LOGIN_CAPABILITY];
+    let asked = |change, not_on_ployz| SetRegistryLoginRequest {
+        change,
+        not_on_ployz,
+    };
+    let save_for = async |view: ViewedMachines, host: &str| {
+        let local = a.local.clone();
+        let local = local.with_machine_view(Some(MachineView::fixed(view)));
+        let login = SealedLogin {
+            host: host.to_owned(),
+            ..ghcr(1)
+        };
+        let saved = local.set_registry_login(asked(RegistryLoginChange::Save(login), false));
+        saved.await.unwrap_err()
+    };
+    let save = async |view| save_for(view, "ghcr.io").await;
+    let view = || ViewedMachines::from_assignments(&a.local.record());
+    let node = |n: u8| MachineName::parse(format!("node-{n}")).unwrap();
+
+    let refused = save(view().heard_from(b_id, &now).heard_from(c_id, &[])).await;
+    assert!(
+        matches!(&refused, Refused::ServersCannotReadLogins(older) if *older == [node(2)]),
+        "{refused:?}"
+    );
+    let refused = save(view().heard_from(c_id, &now)).await;
+    assert!(
+        matches!(&refused, Refused::ServersNotHeard(silent) if *silent == [node(1)]),
+        "{refused:?}"
+    );
+    // Every Server reads it, so only what this one needs to check the login is missing.
+    let refused = save(view().heard_from(b_id, &now).heard_from(c_id, &now)).await;
+    assert!(matches!(refused, Refused::DockerUnavailable), "{refused:?}");
+    // Whoever asks, a registry this release doesn't know needs someone's word first.
+    for host in ["reg.acme.test", "ghcr.io.acme.test", "evilazurecr.io"] {
+        let refused = save_for(view(), host).await;
+        assert!(
+            matches!(&refused, Refused::RegistryNotVouched(named) if named == host),
+            "{refused:?}"
+        );
+    }
+    assert!(changes(&a.local).is_empty());
+
+    // Nothing to remove takes no room, and a host is kept only as images name it.
+    let remove = |host: &str| asked(RegistryLoginChange::Remove(host.to_owned()), false);
+    assert!(!a.local.set_registry_login(remove("ghcr.io")).await.unwrap());
+    for host in ["GHCR.io", "index.docker.io", "acme-x7q2.ployz.app"] {
+        let refused = a.local.set_registry_login(remove(host)).await;
+        assert!(matches!(refused, Err(Refused::NotARegistry(_))), "{host}");
+    }
+    for site in [a, b, c] {
+        site.router.shutdown().await.unwrap();
+    }
+}
+
+// Every later release reads these bytes, on disk and between Servers.
+#[test]
+fn a_registry_login_keeps_its_stored_text() {
+    let sealed = ghcr(0).sealed;
+    let text = serde_json::to_value(&sealed).unwrap();
+    for (change, stored) in [
+        (
+            RegistryLoginChange::Save(ghcr(0)),
+            serde_json::json!({ "registry_login": { "save": { "host": "ghcr.io", "sealed": text } } }),
+        ),
+        (
+            RegistryLoginChange::Remove("ghcr.io".to_owned()),
+            serde_json::json!({ "registry_login": { "remove": "ghcr.io" } }),
+        ),
+    ] {
+        let value = Value::RegistryLogin(change);
+        assert_eq!(serde_json::to_value(&value).unwrap(), stored);
+        assert_eq!(serde_json::from_value::<Value>(stored).unwrap(), value);
+    }
+}
+
+/// A Server of a later release: it offers `source`'s own history and `extra`, facts as raw
+/// JSON this release may not read. Answers the IDs it was asked for.
+async fn offered_by_newer(
+    receiver: &Embedded,
+    source: &LocalMachine,
+    extra: &[String],
+) -> (std::io::Result<bool>, Vec<[u8; 32]>) {
+    use sha2::{Digest as _, Sha256};
+    let record = source.record();
+    let mut facts: std::collections::BTreeMap<[u8; 32], String> = record
+        .history
+        .facts
+        .iter()
+        .map(|fact| (id(fact), serde_json::to_string(fact).unwrap()))
+        .collect();
+    for raw in extra {
+        facts.insert(Sha256::digest(raw).into(), raw.clone());
+    }
+    let known = receiver.local.record();
+    // Fresh endpoints for both: the receiver's own remembers the source's real address.
+    let bind = async |record: &LocalMachineRecord| {
+        Endpoint::builder(presets::Minimal)
+            .secret_key(key(record))
+            .alpns(vec![visit::ALPN.to_vec()])
+            .clear_ip_transports()
+            .bind_addr("127.0.0.1:0")
+            .unwrap()
+            .bind()
+            .await
+            .unwrap()
+    };
+    let (ep, caller) = (bind(&record).await, bind(&known).await);
+    let addr = EndpointAddr::new(ep.id()).with_ip_addr(*ep.bound_sockets().first().unwrap());
+    let serve = async {
+        let conn = ep.accept().await.unwrap().await.unwrap();
+        let (mut tx, mut rx) = conn.accept_bi().await.unwrap();
+        let wait = std::time::Duration::from_secs(10);
+        let _: serde_json::Value = visit::read(&mut rx, 1 << 20, wait).await.unwrap();
+        let ids: Vec<_> = facts.keys().copied().collect();
+        visit::send(&mut tx, &ids, 1 << 20).await.unwrap();
+        let wanted: Vec<[u8; 32]> = visit::read(&mut rx, 1 << 20, wait).await.unwrap();
+        for id in &wanted {
+            let raw = serde_json::value::RawValue::from_string(facts[id].clone()).unwrap();
+            let none = None::<iroh::Signature>;
+            if visit::send(&mut tx, &(raw, none), 1 << 20).await.is_err() {
+                break;
+            }
+        }
+        let _ = tx.finish();
+        let _ = tokio::time::timeout(wait, tx.stopped()).await;
+        wanted
+    };
+    let mut reviewed = None;
+    let from = owner(&record).unwrap();
+    let asked = visit::pull(
+        &receiver.local,
+        &known,
+        &caller,
+        from,
+        addr,
+        None,
+        &mut reviewed,
+    );
+    let answer = tokio::join!(asked, serve);
+    tokio::join!(ep.close(), caller.close());
+    answer
+}
+
+/// `name` as a raw fact whose value is `value` instead.
+fn with_value(fact: &Fact, value: serde_json::Value) -> String {
+    let mut raw = serde_json::to_value(fact).unwrap();
+    raw["setting"]["value"] = value;
+    raw.to_string()
+}
+
+// Catches one setting from a newer release hiding every join, removal and setting offered
+// with it, and one being given up on: it is asked for again until this Server can read it.
+#[tokio::test]
+async fn a_setting_of_a_newer_kind_is_left_out_and_everything_else_lands() {
+    let Three { a, b, c, _dir } = Three::new().await;
+    a.local.set_cluster_name(name("acme")).await.unwrap();
+    forget(&a.local, c.local.record().id()).await;
+    let setting = changes(&a.local).pop().unwrap();
+    let newer = with_value(
+        &setting,
+        serde_json::json!({ "weather": { "sunny": true } }),
+    );
+
+    let (taken, _) = offered_by_newer(&b, &a.local, std::slice::from_ref(&newer)).await;
+    assert!(taken.unwrap());
+    let record = b.local.record();
+    assert_eq!(record.cluster_name(), Some(name("acme")));
+    assert_eq!(denies(&b.local), denies(&a.local));
+    assert_eq!(record.history.digest(), a.local.record().history.digest());
+
+    let (taken, asked) = offered_by_newer(&b, &a.local, std::slice::from_ref(&newer)).await;
+    assert!(!taken.unwrap());
+    use sha2::{Digest as _, Sha256};
+    assert_eq!(asked, [<[u8; 32]>::from(Sha256::digest(&newer))]);
+
+    // What could end trust is never left out: nothing unread but a newer setting passes.
+    let deny = serde_json::to_string(&denies(&a.local).pop().unwrap()).unwrap();
+    let renamed = deny.replacen("\"deny\"", "\"deny_all\"", 1);
+    let extended = deny.replacen("{\"deny\":{", "{\"deny\":{\"more\":1,", 1);
+    for unread in [
+        renamed,
+        extended,
+        with_value(&setting, serde_json::json!({ "name": 7 })),
+        with_value(
+            &setting,
+            serde_json::json!({ "weather": 1, "name": "acme" }),
+        ),
+    ] {
+        let (taken, _) = offered_by_newer(&b, &a.local, std::slice::from_ref(&unread)).await;
+        assert!(taken.is_err(), "{unread}");
+    }
     for site in [a, b, c] {
         site.router.shutdown().await.unwrap();
     }

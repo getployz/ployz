@@ -67,6 +67,26 @@ impl SealedLogin {
     }
 }
 
+/// A change to the login a Cluster keeps for one registry. A replica stores it as it came,
+/// so its bytes are read by every later release.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum RegistryLoginChange {
+    Save(SealedLogin),
+    /// The registry's host, as [`SealedLogin::host`] names it.
+    Remove(String),
+}
+
+impl RegistryLoginChange {
+    #[must_use]
+    pub fn host(&self) -> &str {
+        match self {
+            Self::Save(login) => &login.host,
+            Self::Remove(host) => host,
+        }
+    }
+}
+
 /// HPKE X25519 encapsulated key plus the ChaCha20-Poly1305 tag.
 const MIN_CIPHERTEXT_LEN: usize = 32 + 16;
 
@@ -621,41 +641,6 @@ mod tests {
     fn text_stays_a_bare_string_on_the_wire() {
         let env = BTreeMap::from([("A".to_owned(), EnvValue::from("b"))]);
         assert_eq!(serde_json::to_string(&env).unwrap(), r#"{"A":"b"}"#);
-    }
-
-    #[test]
-    fn sealed_and_template_values_round_trip() {
-        let env = BTreeMap::from([
-            ("TOKEN".to_owned(), EnvValue::Sealed(sealed("TOKEN"))),
-            (
-                "URL".to_owned(),
-                EnvValue::Template(Template {
-                    template: vec![
-                        EnvPart::Text("postgres://app:".into()),
-                        EnvPart::Sealed(sealed("DB_PASSWORD")),
-                        EnvPart::Text("@db".into()),
-                    ],
-                }),
-            ),
-        ]);
-        let json = serde_json::to_string(&env).unwrap();
-        let back: BTreeMap<String, EnvValue> = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, env);
-        let keys: Vec<_> = back
-            .get("URL")
-            .unwrap()
-            .sealed_parts()
-            .into_iter()
-            .map(|part| &part.key)
-            .collect();
-        assert_eq!(keys, ["DB_PASSWORD"]);
-    }
-
-    #[test]
-    fn a_string_map_reader_rejects_a_sealed_value() {
-        let env = BTreeMap::from([("TOKEN".to_owned(), EnvValue::Sealed(sealed("TOKEN")))]);
-        let json = serde_json::to_string(&env).unwrap();
-        assert!(serde_json::from_str::<BTreeMap<String, String>>(&json).is_err());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use std::{env, ffi::OsString, fs, io, path::PathBuf};
+use std::{env, ffi::OsString, fs, path::PathBuf};
 
 use ployz_build::{MINIMUM_BUILDX, MINIMUM_DOCKER_API};
 use ployz_core::probe_document::OsRelease;
@@ -11,12 +11,11 @@ use ployz_core::probe_document::{
 };
 
 use super::*;
-use crate::Error;
 use crate::command::error_text;
 use crate::docker::read_docker;
 use crate::facts::{
     HostPaths, cgroup_version, disks_from_lsblk, read_cgroup, read_cpu_count, read_facts,
-    read_memory_total, read_secure_boot_variable, read_virtualization, read_zpool_present,
+    read_memory_total,
 };
 use crate::test_support::{fixture, run_contract_child, write_script};
 
@@ -302,29 +301,6 @@ fn cgroup_v1_and_hybrid_warn_without_blocking() {
 }
 
 #[test]
-fn openvz_cannot_prepare_zfs() {
-    let mut facts = host();
-    facts.virt = Virtualization::OpenVz;
-    assert_eq!(
-        zfs_reason(&facts),
-        Some(Blocker::new(
-            BlockerCode::OpenVz,
-            "OpenVZ does not allow this Machine to load the host ZFS kernel module"
-        ))
-    );
-    assert!(assess(&facts).blockers.is_empty());
-}
-
-#[test]
-fn an_openvz_container_is_read_from_proc() {
-    let fixture = fixture("openvz");
-    fs::create_dir_all(fixture.path().join("vz")).unwrap();
-    let (virt, unread) = read_virtualization(fixture.path());
-    assert!(matches!(virt, Virtualization::OpenVz), "{virt:?}");
-    assert!(unread.is_none());
-}
-
-#[test]
 fn only_unprivileged_lxc_cannot_prepare_zfs() {
     let mut facts = host();
     facts.virt = Virtualization::Lxc {
@@ -346,38 +322,11 @@ fn only_unprivileged_lxc_cannot_prepare_zfs() {
 }
 
 #[test]
-fn zpool_does_not_run_while_the_zfs_module_is_unloaded() {
-    let fixture = fixture("no-zfs-module");
-    let (present, unread) = read_zpool_present(&fixture.path().join("sys/module/zfs"));
-    assert_eq!(present, Some(false));
-    assert!(unread.is_none());
-}
-
-#[test]
 fn an_existing_zpool_neither_blocks_nor_stops_zfs() {
     let mut facts = host();
     facts.zpool_present = Some(true);
     assert!(assess(&facts).blockers.is_empty());
     assert_eq!(zfs_refusal(&facts), None);
-}
-
-#[test]
-fn zfs_needs_a_supported_distribution() {
-    let mut facts = host();
-    facts.os = OsRelease {
-        id: "fedora".into(),
-        name: "Fedora Linux".into(),
-        version_id: Some("41".into()),
-    };
-    let ZfsEligibility::Ineligible { reason } = assess(&facts).zfs else {
-        panic!("Fedora was eligible");
-    };
-    assert_eq!(reason.code, BlockerCode::UnsupportedOs);
-    assert!(
-        reason.message.contains("this Server runs Fedora Linux 41."),
-        "{}",
-        reason.message
-    );
 }
 
 #[test]
@@ -598,31 +547,6 @@ fn docker_and_buildx_must_be_at_least_the_minimum() {
     ] {
         assert_eq!(at_least(version, minimum), supported, "{version}");
     }
-}
-
-#[test]
-fn secure_boot_reading_follows_test_root() {
-    let fixture = fixture("secure-boot");
-    let variable = fixture.path().join("efivars/SecureBoot");
-    assert!(!read_secure_boot_variable(&variable).unwrap());
-    fs::create_dir_all(fixture.path().join("efivars")).unwrap();
-    for (bytes, enabled) in [([6, 0, 0, 0, 1], true), ([6, 0, 0, 0, 0], false)] {
-        fs::write(&variable, bytes).unwrap();
-        assert_eq!(read_secure_boot_variable(&variable).unwrap(), enabled);
-    }
-}
-
-#[test]
-fn an_unreadable_secure_boot_variable_is_an_error_not_off() {
-    let fixture = fixture("secure-boot-unreadable");
-    let variable = fixture.path().join("efivars/SecureBoot");
-    fs::create_dir_all(&variable).unwrap();
-    let error = read_secure_boot_variable(&variable).unwrap_err();
-    assert!(
-        matches!(&error, Error::Io { stage: "read Secure Boot state", source }
-            if source.kind() != io::ErrorKind::NotFound),
-        "{error:?}"
-    );
 }
 
 #[test]

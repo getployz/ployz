@@ -115,6 +115,7 @@ function ServiceHistory({ namespace, place, service }: { namespace: string; plac
                   <span className="text-muted-foreground">{record.server}</span>
                   <span className={record.outcome.outcome === "started" ? "" : "text-destructive"}>{OUTCOMES[record.outcome.outcome]}</span>
                   {record.digest === undefined ? null : <span className="font-mono text-xs text-muted-foreground">{record.digest.slice(0, 19)}</span>}
+                  <Link className="text-muted-foreground underline-offset-4 hover:underline" to="/cloud/$organizationSlug/$projectSlug/$environmentSlug/logs" params={place} search={{ service: service.name }}>Logs</Link>
                 </li>
               ))}
             </ul>

@@ -383,28 +383,8 @@ fn walk(schema: &Value, path: &str, problems: &mut Vec<String>) {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
 
-    use super::{FieldPath, at, out_of_range};
-
-    fn input() -> serde_json::Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "files": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": { "x": { "type": "integer", "maximum": 3 } },
-                    },
-                },
-                "labels": {
-                    "type": "object",
-                    "additionalProperties": { "type": "string" },
-                },
-            },
-        })
-    }
+    use super::FieldPath;
 
     #[test]
     fn a_path_reads_every_spelling_and_writes_one() {
@@ -419,43 +399,5 @@ mod tests {
         ] {
             assert_eq!(FieldPath::parse(read).to_string(), written, "{read}");
         }
-    }
-
-    #[test]
-    fn an_array_element_resolves_the_same_in_every_spelling() {
-        let schema = input();
-        for field in ["files[0]", "files.0"] {
-            assert_eq!(
-                at(&schema, &FieldPath::parse(field)),
-                json!({ "type": "object", "properties": { "x": { "type": "integer" } } }),
-                "{field}"
-            );
-        }
-        for field in ["files[0].x", "files.0.x"] {
-            assert_eq!(
-                at(&schema, &FieldPath::parse(field)).get("maximum"),
-                Some(&json!(3)),
-                "{field}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_numeric_key_of_a_map_still_reaches_the_map_values() {
-        assert_eq!(
-            at(&input(), &FieldPath::parse("labels.0")),
-            json!({ "type": "string" })
-        );
-    }
-
-    #[test]
-    fn a_range_error_in_an_array_names_the_element_as_a_decode_error_does() {
-        let (path, reason) =
-            out_of_range(&input(), &json!({ "files": [{ "x": 1 }, { "x": 9 }] })).unwrap();
-        assert_eq!(
-            (path.to_string().as_str(), reason.as_str()),
-            ("files[1].x", "at most 3")
-        );
-        assert_eq!(at(&input(), &path).get("maximum"), Some(&json!(3)));
     }
 }

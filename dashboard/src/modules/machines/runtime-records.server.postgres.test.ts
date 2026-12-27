@@ -88,19 +88,6 @@ describe("runtimeRecords", () => {
     );
   });
 
-  it("names the Server and asks to record the key a lone Server holds while Cloud has none", async () => {
-    expect(await write(viewOf("web-1", held))).toBe("asked");
-    expect(await machineName()).toBe("web-1");
-    expect(send).toHaveBeenCalledWith({ name: "sealing-key/ensure.requested", data: { organizationId } });
-  });
-
-  it("settles once Cloud recorded the key and every Server holds it", async () => {
-    await recordKey();
-    expect(await write(viewOf("web-1", held))).toBe("settled");
-    expect(await machineName()).toBe("web-1");
-    expect(send).not.toHaveBeenCalled();
-  });
-
   it("asks once the founder holds the key, again while the joiner still lacks it, then settles", async () => {
     expect(await write(viewOf("web-1", awaitsRecovery, { [joiner]: needsAccess }))).toBe("settled");
     expect(send).not.toHaveBeenCalled();

@@ -3,6 +3,7 @@
 //! `--project` and `--env` name.
 
 use clap::ArgMatches;
+use ployz_client::lost::{Found, Lost, Unsure};
 use ployz_client::patch::Observed;
 use ployz_client::staging::{Inbox, PatchFiles, Staging};
 use ployz_core::patch::{
@@ -27,6 +28,11 @@ pub(super) struct Authoring {
     pub(super) staging: Staging,
     /// Whether nothing runs or is staged in the Environment yet.
     pub(super) new: bool,
+    /// The Services there only a Server that is gone ran, read by [`Self::open_with_lost`]
+    /// alone, or `None` when one of `unsure` may run any of them.
+    pub(super) lost: Option<Vec<Lost>>,
+    /// The Servers that may be up though they didn't say what they run, read with `lost`.
+    pub(super) unsure: Vec<Unsure>,
     /// The key a secret seals to, once [`Self::trust_sealing`] checked it.
     sealing: Option<SealingPublicKey>,
 }
@@ -160,7 +166,14 @@ impl Authoring {
     /// Environment `--project` and `--env` name.
     pub(super) async fn open(root: &ArgMatches) -> Result<Self, Error> {
         let scope = crate::scope::Scope::flags(leaf_matches(root))?.at();
-        Self::open_scoped(root, &scope).await
+        Self::open_scoped(root, &scope, false).await
+    }
+
+    /// [`Self::open`], with the Services only a Server that is gone ran, whose Environments
+    /// count as known.
+    pub(super) async fn open_with_lost(root: &ArgMatches) -> Result<Self, Error> {
+        let scope = crate::scope::Scope::flags(leaf_matches(root))?.at();
+        Self::open_scoped(root, &scope, true).await
     }
 
     /// [`Self::open`] at `environment` of `project`, whatever the flags say.
@@ -173,7 +186,7 @@ impl Authoring {
             project: Some(project.clone()),
             environment: Some(environment.clone()),
         };
-        Self::open_scoped(root, &scope).await
+        Self::open_scoped(root, &scope, false).await
     }
 
     /// [`Self::open`] at Environment `environment` of `--project`'s Project.
@@ -183,12 +196,13 @@ impl Authoring {
     ) -> Result<Self, Error> {
         let mut scope = crate::scope::Scope::flags(leaf_matches(root))?.at();
         scope.environment = Some(environment);
-        Self::open_scoped(root, &scope).await
+        Self::open_scoped(root, &scope, false).await
     }
 
     async fn open_scoped(
         root: &ArgMatches,
         scope: &crate::scope::EnvironmentRef,
+        with_lost: bool,
     ) -> Result<Self, Error> {
         let leaf = leaf_matches(root);
         let context = leaf.get_one::<String>("context").map(String::as_str);
@@ -204,12 +218,21 @@ impl Authoring {
                 )
             })?;
         let live = ployz_client::patch::read_live(&mut client).await?;
+        let Found { mut lost, unsure } = match with_lost {
+            true => ployz_client::lost::read(&client, &live).await,
+            false => Found::default(),
+        };
         let staging = staging(leaf, context, &config, &cluster).await?;
         let drafts = staging.drafts().await?;
         let namespace = place::resolve(
             scope,
-            live.namespaces().chain(drafts.iter().map(Patch::namespace)),
+            (live.namespaces())
+                .chain(drafts.iter().map(Patch::namespace))
+                .chain(lost.iter().flatten().map(|service| &service.namespace)),
         )?;
+        if let Some(lost) = &mut lost {
+            lost.retain(|service| service.namespace == namespace);
+        }
         let new = !live.namespaces().any(|running| *running == namespace)
             && !drafts.iter().any(|draft| *draft.namespace() == namespace);
         if let Some(staged) = drafts.iter().find(|draft| *draft.namespace() == namespace)
@@ -231,6 +254,8 @@ impl Authoring {
             namespace,
             staging,
             new,
+            lost,
+            unsure,
             sealing: None,
         })
     }
@@ -310,13 +335,27 @@ impl Authoring {
         {
             return Ok(Named::Draft(Box::new(draft.clone())));
         }
-        Err(Error::not_found(format!(
+        let missing = format!(
             "No Service {typed} runs or is staged in {}.",
             self.namespace
-        ))
-        .hint(Hint::Next(format!(
+        );
+        if !self.unsure.is_empty() {
+            let servers: Vec<_> = self.unsure.iter().map(|unsure| &unsure.server).collect();
+            return Err(Error::not_found(format!(
+                "{missing} It may run on {}, which can't be checked from here.",
+                super::joined(&servers)
+            )));
+        }
+        Err(Error::not_found(missing).hint(Hint::Next(format!(
             "ployz service add {typed} --image IMAGE"
         ))))
+    }
+
+    /// The Service `typed` names, by name or Service ID, among those only a Server that is gone
+    /// ran.
+    pub(super) fn lost_named(&self, typed: &str) -> Option<&Lost> {
+        (self.lost.iter().flatten())
+            .find(|lost| lost.service.as_str() == typed || lost.service_id.as_str() == typed)
     }
 
     /// Stage `setting` of `named` as `typed` in `patch`, sealing a secret to this Cluster.

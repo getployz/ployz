@@ -206,6 +206,11 @@ export interface PloyzSession {
   readonly observeNamespace: (namespace: string) => Effect.Effect<NamespaceContainers, PloyzSdkError>;
   /** The specs `namespace`'s copies run, Sealed values as ciphertext, and whether every Server answered. */
   readonly installedSpecs: (namespace: string) => Effect.Effect<InstalledSpecs, PloyzSdkError>;
+  /** The hosts of the registries the Cluster keeps a login for. */
+  readonly registryLogins: () => Effect.Effect<readonly string[], PloyzSdkError>;
+  readonly removeRegistryLogin: (host: string) => Effect.Effect<void, PloyzSdkError>;
+  /** The digest a private tag names now, read by the entry with the login the Cluster keeps. */
+  readonly resolveImage: (tag: string) => Effect.Effect<Awaited<ReturnType<Client["resolveImage"]>>, PloyzSdkError>;
   /** The part of `staged` the Servers already run, whoever deployed it: none while a Deploy runs there or a Server is silent. */
   readonly alreadyRuns: (staged: Patch) => Effect.Effect<Patch, PloyzSdkError>;
   /** Every copy of every Volume the Cluster's Servers hold, read over this session. */
@@ -498,6 +503,9 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     observeNamespace: (namespace) => sdkPromise("observe namespace", () => client.observeNamespace(namespace)),
     installedSpecs: (namespace) => sdkPromise("read installed specs", () => client.installedSpecs(namespace)),
     alreadyRuns: (staged) => sdkPromise("read what already runs", () => client.alreadyRuns(staged)),
+    registryLogins: () => sdkPromise("list registry logins", () => client.registryLogins()),
+    removeRegistryLogin: (host) => sdkPromise("remove registry login", () => client.removeRegistryLogin(host)),
+    resolveImage: (tag) => sdkPromise("resolve image", () => client.resolveImage(tag)),
     observeCopies: () => sdkPromise("observe copies", () => client.observeCopies()),
     stopContainer: (machine, container) => sdkPromise("stop container", () => client.stopContainer(machine, container)),
     startContainer: (machine, container) => sdkPromise("start container", () => client.startContainer(machine, container)),

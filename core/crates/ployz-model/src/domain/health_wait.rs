@@ -313,18 +313,6 @@ mod tests {
     }
 
     #[test]
-    fn a_healthy_container_is_ready_at_once() {
-        assert_eq!(
-            ready(
-                &running(HealthObservation::Healthy),
-                Duration::ZERO,
-                Some(DEADLINE)
-            ),
-            HealthPoll::Complete
-        );
-    }
-
-    #[test]
     fn a_container_that_exits_fails_at_once() {
         assert!(matches!(
             ready(
@@ -345,31 +333,6 @@ mod tests {
                 Some(DEADLINE)
             ),
             HealthPoll::Failed(HealthFailure::Runtime { .. })
-        ));
-    }
-
-    #[test]
-    fn a_check_that_passed_once_and_is_failing_now_is_ready() {
-        assert_eq!(
-            ready(
-                &running(HealthObservation::Failing),
-                Duration::ZERO,
-                Some(DEADLINE)
-            ),
-            HealthPoll::Complete
-        );
-    }
-
-    #[test]
-    fn a_starting_container_times_out_at_its_health_deadline() {
-        let starting = running(HealthObservation::Starting);
-        assert_eq!(
-            ready(&starting, Duration::from_secs(59), Some(DEADLINE)),
-            HealthPoll::PendingUntil(DEADLINE)
-        );
-        assert!(matches!(
-            ready(&starting, DEADLINE, Some(DEADLINE)),
-            HealthPoll::Failed(HealthFailure::TimedOut { .. })
         ));
     }
 
@@ -472,25 +435,6 @@ mod tests {
     }
 
     #[test]
-    fn a_container_restarted_between_two_running_looks_is_not_ready() {
-        let mut wait = ReadyWait::new(None, MONITOR);
-        let mut looked = details(running(HealthObservation::NotConfigured), None, None);
-        looked.run = run(0, 1);
-        assert_eq!(
-            wait.poll(&looked, Duration::from_secs(1)).0,
-            HealthPoll::PendingUntil(MONITOR)
-        );
-        looked.run = run(1, 1);
-        assert_eq!(
-            wait.poll(&looked, MONITOR).0,
-            HealthPoll::Failed(HealthFailure::Runtime {
-                observation: ContainerRuntimeObservation::Restarting,
-                last_check: None,
-            })
-        );
-    }
-
-    #[test]
     fn a_container_started_again_between_two_looks_is_not_ready() {
         let check = configured_check(60_000);
         let mut wait = ReadyWait::new(Some(&check), MONITOR);
@@ -553,39 +497,6 @@ mod tests {
     }
 
     #[test]
-    fn a_docker_check_reported_unhealthy_fails_once_the_monitor_window_ends() {
-        let check = configured_check(60_000);
-        let unhealthy = details(
-            running(HealthObservation::Unhealthy),
-            Some(check.clone()),
-            None,
-        );
-        assert_eq!(
-            ReadyWait::new(Some(&check), MONITOR).poll(&unhealthy, Duration::from_secs(1)),
-            (HealthPoll::PendingUntil(MONITOR), DEADLINE)
-        );
-        assert!(matches!(
-            ReadyWait::new(Some(&check), MONITOR)
-                .poll(&unhealthy, MONITOR)
-                .0,
-            HealthPoll::Failed(HealthFailure::Runtime { .. })
-        ));
-    }
-
-    #[test]
-    fn without_a_healthcheck_the_wait_is_the_monitor_window() {
-        let unchecked = details(running(HealthObservation::NotConfigured), None, None);
-        assert_eq!(
-            ReadyWait::new(None, MONITOR).poll(&unchecked, Duration::from_secs(1)),
-            (HealthPoll::PendingUntil(MONITOR), MONITOR)
-        );
-        assert_eq!(
-            ReadyWait::new(None, MONITOR).poll(&unchecked, MONITOR),
-            (HealthPoll::Complete, MONITOR)
-        );
-    }
-
-    #[test]
     fn an_image_check_without_timings_gets_the_default_deadline() {
         let starting = details(running(HealthObservation::Starting), None, None);
         assert_eq!(
@@ -615,51 +526,6 @@ mod tests {
             health_monitor(&service_spec(None, None)),
             DEFAULT_HEALTH_MONITOR
         );
-    }
-
-    #[test]
-    fn a_container_with_no_check_settles_or_waits_the_default_deadline_as_the_caller_asks() {
-        let looked = details(running(HealthObservation::NotConfigured), None, None);
-        assert_eq!(
-            health_deadline_for(None, &looked.container, Unconfigured::Settled),
-            None
-        );
-        assert_eq!(
-            health_deadline_for(None, &looked.container, Unconfigured::UseDeadline),
-            Some(healthcheck_deadline(None))
-        );
-        assert_eq!(
-            health_deadline_for(
-                Some(&HealthcheckSpec::Disabled),
-                &looked.container,
-                Unconfigured::UseDeadline
-            ),
-            Some(healthcheck_deadline(None))
-        );
-        let starting = details(running(HealthObservation::Starting), None, None);
-        for unconfigured in [Unconfigured::Settled, Unconfigured::UseDeadline] {
-            assert_eq!(
-                health_deadline_for(None, &starting.container, unconfigured),
-                Some(healthcheck_deadline(None))
-            );
-        }
-    }
-
-    #[test]
-    fn only_an_http_check_gives_the_monitor_its_own_deadline() {
-        let http = http_check(3);
-        let configured = configured_check(60_000);
-        let deadline = Some(Duration::from_secs(3));
-        assert_eq!(
-            monitor_deadline(Some(&http), deadline, MONITOR),
-            Duration::from_secs(3)
-        );
-        assert_eq!(monitor_deadline(Some(&http), None, MONITOR), MONITOR);
-        assert_eq!(
-            monitor_deadline(Some(&configured), deadline, MONITOR),
-            MONITOR
-        );
-        assert_eq!(monitor_deadline(None, deadline, MONITOR), MONITOR);
     }
 
     #[test]

@@ -303,7 +303,7 @@ mod tests {
         assert!(stream.next().await.is_none());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn serve_logs_emits_heartbeat_bodies_while_following() {
         let (_sender, receiver) = mpsc::channel(1);
         let mut stream = serve_logs(

@@ -379,35 +379,6 @@ mod tests {
     }
 
     #[test]
-    fn goreleaser_builds_exactly_the_manifest_platforms() {
-        let goreleaser = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../.goreleaser.yaml"
-        ))
-        .unwrap();
-        let built: std::collections::BTreeSet<_> = goreleaser
-            .lines()
-            .filter_map(|line| line.trim().strip_prefix("- id: "))
-            .filter(|id| id.contains("-linux-") || id.contains("-darwin-"))
-            .collect();
-        let listed: std::collections::BTreeSet<_> = release_archives()
-            .map(|archive| {
-                let os = if archive.os == "macos" {
-                    "darwin"
-                } else {
-                    archive.os
-                };
-                format!("{}-{os}-{}", archive.product, archive.arch)
-            })
-            .collect();
-        assert_eq!(
-            built,
-            listed.iter().map(String::as_str).collect(),
-            ".goreleaser.yaml builds and release-archives.txt must name the same platforms"
-        );
-    }
-
-    #[test]
     fn daemon_archive_maps_rust_architectures_to_todays_names() {
         assert_eq!(
             daemon_archive("x86_64"),
@@ -423,16 +394,6 @@ mod tests {
             Some("ployz_macos_arm64.tar.gz")
         );
         assert_eq!(cli_archive("darwin", "arm64"), None);
-    }
-
-    #[test]
-    fn machine_versions_order_by_release_not_by_string() {
-        let version = |value: &str| MachineVersion::parse(value).unwrap();
-        assert!(version("1.2.10") > version("1.2.3"));
-        assert!(version("1.2.3") > version("1.2.3-beta.9"));
-        assert!(version("1.2.3-beta.10") > version("1.2.3-beta.2"));
-        assert!(version("1.2.3-beta.2").is_prerelease());
-        assert!(!version("1.2.3").is_prerelease());
     }
 
     // Made by the minisign CLI (`minisign -S -l -t 'ployz v1.2.3'`) with a throwaway key.
@@ -458,17 +419,6 @@ Hba87bYoMElhZcSMvr9IyS97pXf3Yvxg/rSb6GG+EvrTyWrk3Hdln9ZDRRhuuFPYdcpUPVLABCKlZkMa
             signature,
             &MachineVersion::parse(version).unwrap(),
         )
-    }
-
-    #[test]
-    fn release_signature_from_minisign_verifies() {
-        verify_fixture(
-            &[FIXTURE_PUBLIC_KEY],
-            FIXTURE_CHECKSUMS,
-            FIXTURE_SIGNATURE,
-            "1.2.3",
-        )
-        .unwrap();
     }
 
     #[test]

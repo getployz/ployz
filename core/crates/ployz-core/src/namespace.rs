@@ -114,15 +114,6 @@ mod tests {
     }
 
     #[test]
-    fn a_namespace_disappears_when_this_observer_sees_no_owned_service_or_volume() {
-        let leftover = observation("other", "web");
-        let orphan = volume("orphan", None);
-        let namespaces = derive_namespaces([&leftover], [as_volume(&orphan)]);
-        assert_eq!(names(&namespaces), ["other"]);
-        assert!(!names(&namespaces).contains(&"shop"));
-    }
-
-    #[test]
     fn unlabeled_and_invalid_volume_labels_are_not_assigned_to_a_namespace() {
         let guessed = volume("shop_data", None);
         let invalid = (

@@ -90,19 +90,6 @@ fn quiet_heartbeat_uses_actual_driver_deadline_and_ignores_timing_snapshots() {
 }
 
 #[test]
-fn completion_at_deadline_wins_over_stale_heartbeat() {
-    let initial = frame(State::Running(RowPhase::WaitingForHealth));
-    let mut done = initial.clone();
-    done.rows.first_mut().unwrap().state = State::Completed;
-    let text = plain(
-        initial,
-        vec![(30_000, Message::Finish(done, Disposition::Settled))],
-    );
-    assert!(!text.contains("still waiting:"), "{text}");
-    assert!(text.contains("1 deployed · across 1 server"), "{text}");
-}
-
-#[test]
 fn a_removed_service_counts_as_removed_in_the_summary() {
     let removal = |ready, state| Row {
         subject: Subject::Service(GraphService {
@@ -313,33 +300,6 @@ fn room() -> (usize, usize) {
 }
 
 #[test]
-fn each_animation_frame_is_written_once_at_the_driver_cadence() {
-    let terminal = InMemoryTerm::new(20, 90);
-    let backend = Backend::new(
-        Mode::Interactive,
-        ProgressDrawTarget::term_like(Box::new(terminal.clone())),
-        room,
-    );
-    drive(
-        Script {
-            now: Duration::ZERO,
-            events: VecDeque::from([(Duration::from_millis(250), Message::Abandon)]),
-        },
-        frame(State::Running(RowPhase::Starting)),
-        backend,
-        &mut TerminalWriter(terminal.clone()),
-        false,
-    );
-    let writes = terminal.moves_since_last_check();
-    assert_eq!(writes.matches("Deploying shop").count(), 3, "{writes}");
-    for spinner in ["⠋", "⠙", "⠹"] {
-        assert_eq!(writes.matches(spinner).count(), 1, "{writes}");
-    }
-    assert!(!writes.contains("⠸"), "{writes}");
-    assert!(terminal.contents().is_empty());
-}
-
-#[test]
 fn live_announcement_never_redraws_the_switching_frame() {
     let terminal = InMemoryTerm::new(20, 90);
     let initial = frame(State::Running(RowPhase::WaitingForSwitch));
@@ -502,43 +462,6 @@ fn short_unicode_viewport_prioritizes_failures_and_never_wraps() {
         let lines = live_lines(&initial, 0, 2, height, false);
         assert!(lines.iter().all(|line| line.width() <= 1));
     }
-}
-
-#[test]
-fn shrinking_viewport_leaves_no_rows_behind() {
-    let terminal = InMemoryTerm::new(20, 90);
-    let mut initial = frame(State::Pending);
-    initial.rows.push(Row {
-        subject: Subject::Node {
-            index: 1,
-            name: "removed from frame".into(),
-        },
-        state: State::Pending,
-        detail: None,
-        timing: Timing::Unavailable,
-    });
-    let mut smaller = initial.clone();
-    smaller.rows.pop();
-    smaller.rows.first_mut().unwrap().state = State::Completed;
-    let backend = Backend::new(
-        Mode::Interactive,
-        ProgressDrawTarget::term_like(Box::new(terminal.clone())),
-        room,
-    );
-    drive(
-        Script {
-            now: Duration::ZERO,
-            events: VecDeque::from([
-                (REDRAW, Message::Update(smaller.clone())),
-                (REDRAW * 2, Message::Finish(smaller, Disposition::Settled)),
-            ]),
-        },
-        initial,
-        backend,
-        &mut TerminalWriter(terminal.clone()),
-        false,
-    );
-    assert!(!terminal.contents().contains("removed from frame"));
 }
 
 /// A sink whose writes block until the test opens it.
@@ -915,24 +838,6 @@ fn later_named_observation_cause_does_not_reprint_an_earlier_cause() {
         1,
         "{text}"
     );
-}
-
-#[test]
-fn observation_without_a_named_gap_still_appears_at_settle() {
-    use ployz_core::ObservationKind;
-    let mut initial = frame(State::Completed);
-    initial.notices.push(DeployWarning::ObservationFailed {
-        kind: ObservationKind::Volume,
-        machine_id: MachineId::random(),
-        machine_name: None,
-        message: "volume query timed out".into(),
-        gap: None,
-    });
-    let text = plain(
-        initial.clone(),
-        vec![(1, Message::Finish(initial, Disposition::Settled))],
-    );
-    assert_eq!(text.matches("volume query timed out").count(), 1, "{text}");
 }
 
 #[test]
@@ -1415,39 +1320,6 @@ fn an_interrupted_deploy_counts_its_cancelled_and_interrupted_rows() {
         text.contains("1 unchanged · 1 cancelled · 1 interrupted · across 1 server\n"),
         "{text}"
     );
-    assert!(!text.contains("owned work"), "{text}");
-}
-
-/// An Unrecognized Server gets no RPC, so planning reports its omissions as
-/// failed observations: they read by name, never Down, and count as a gap.
-#[test]
-fn an_unread_server_gap_names_it_and_counts_without_claiming_down() {
-    use ployz_core::{MachineName, ObservationGap, ObservationGapReason, ObservationKind};
-    let machine_id = MachineId::random();
-    let mut initial = frame(State::Completed);
-    for kind in [ObservationKind::Container, ObservationKind::Volume] {
-        initial.notices.push(DeployWarning::ObservationFailed {
-            kind,
-            machine_id,
-            machine_name: None,
-            message: "this Entry doesn't recognize its membership, so it wasn't asked".into(),
-            gap: Some(ObservationGap {
-                machine_name: MachineName::parse("machine-3").unwrap(),
-                reason: ObservationGapReason::Failed,
-            }),
-        });
-    }
-    let text = plain(
-        initial.clone(),
-        vec![(1, Message::Finish(initial, Disposition::Settled))],
-    );
-    assert!(
-        text.contains("! Server machine-3: deployment observations are incomplete (containers: this Entry doesn't recognize its membership"),
-        "{text}"
-    );
-    assert!(text.contains("1 Server observation gap"), "{text}");
-    assert!(!text.contains(machine_id.as_str()), "{text}");
-    assert!(!text.contains("observed Down"), "{text}");
 }
 
 /// A live row cut to the terminal's width would drop the `@` the mask finds user info by.

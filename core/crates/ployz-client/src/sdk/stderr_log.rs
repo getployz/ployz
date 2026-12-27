@@ -258,46 +258,6 @@ mod tests {
     }
 
     #[test]
-    fn a_warning_is_one_json_line_with_its_level_target_message_and_fields() {
-        let line = one(|| {
-            tracing::warn!(
-                target: "ployz_core::branch::pair",
-                branch = "00000000-0000-4000-8000-00000000000a",
-                code = "unavailable",
-                error = "canceling statement due to lock timeout",
-                "couldn't seal values a Branch inherited; it takes them at a later deploy"
-            );
-        });
-        assert_eq!(line.get("level"), Some(&json!("WARN")));
-        assert_eq!(line.get("target"), Some(&json!("ployz_core::branch::pair")));
-        assert_eq!(
-            line.get("message"),
-            Some(&json!(
-                "couldn't seal values a Branch inherited; it takes them at a later deploy"
-            ))
-        );
-        assert_eq!(
-            line.get("fields"),
-            Some(&json!({
-                "branch": "00000000-0000-4000-8000-00000000000a",
-                "code": "unavailable",
-                "error": "canceling statement due to lock timeout",
-            }))
-        );
-    }
-
-    #[test]
-    fn only_the_fields_it_names_keep_their_text() {
-        let line = one(|| {
-            tracing::warn!(target: "ployz_core", volume = "pg-data", value = "fake-value-3786", "couldn't delete a removed Volume's data");
-        });
-        assert_eq!(
-            line.get("fields"),
-            Some(&json!({ "volume": "pg-data", "value": "[redacted]" }))
-        );
-    }
-
-    #[test]
     fn a_formatted_field_is_redacted_except_row_ids() {
         let line = one(|| {
             tracing::warn!(

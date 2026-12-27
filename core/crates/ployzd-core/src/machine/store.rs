@@ -2490,7 +2490,7 @@ mod device_slot_tests {
 mod commit_tests {
     use std::fs;
 
-    use super::{LocalMachineRecord, LocalMachineStore, StoreError, TEMPORARY_FILE_NAME, path};
+    use super::{LocalMachineStore, StoreError, TEMPORARY_FILE_NAME, path};
 
     fn opened() -> (tempfile::TempDir, LocalMachineStore) {
         let dir = tempfile::tempdir().unwrap();
@@ -2500,10 +2500,6 @@ mod commit_tests {
 
     fn url(text: &str) -> Option<reqwest::Url> {
         Some(reqwest::Url::parse(text).unwrap())
-    }
-
-    fn stored(store: &LocalMachineStore) -> LocalMachineRecord {
-        serde_json::from_slice(&fs::read(path(store.data_dir())).unwrap()).unwrap()
     }
 
     #[test]
@@ -2585,21 +2581,6 @@ mod commit_tests {
                     .removes_member(fresh, Some(WireGuardPublicKey([4; 32])))
             );
         }
-    }
-
-    #[test]
-    fn a_change_is_written_and_then_held() {
-        let (_dir, mut store) = opened();
-
-        store
-            .set_push_target(url("https://cloud.example/push"))
-            .unwrap();
-
-        assert_eq!(
-            store.record().push_target(),
-            url("https://cloud.example/push").as_ref()
-        );
-        assert_eq!(stored(&store), *store.record());
     }
 
     #[test]

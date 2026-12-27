@@ -678,3 +678,169 @@ fn a_change_that_adds_a_copy_on_a_size_limited_volume_is_refused() {
     patch.put_new(mounting("provisioned", false, 2));
     assert_eq!(kinds(&overlay(&patch, &base(&[]))), refused);
 }
+
+/// What a person agreed to start again once its Server was gone.
+#[test]
+fn a_returning_service_keeps_its_id_and_starts_once() {
+    let lost = running(id('a'), &web());
+    let away = Base::of(&[], false);
+    let back = |base: &Base, patch: &Patch| overlay(patch, &base.clone().returning([&lost]));
+
+    let started = back(&away, &bump());
+    assert_eq!(kinds(&started), Vec::<&ConflictKind>::new());
+    let target = only(&started);
+    assert_eq!(target.service_id, Some(id('a')));
+    assert_eq!(target.spec.container.image, "nginx:1.29-alpine");
+    let environment = &target.spec.container.environment;
+    assert_eq!(environment.get("SECRET"), Some(&sealed(9)));
+    let intent = started
+        .intent(
+            &away.clone().returning([&lost]),
+            &BTreeSet::new(),
+            namespace(),
+            PlanOptions::default(),
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        intent.options.returning,
+        BTreeMap::from([(name("web"), id('a'))])
+    );
+
+    let nothing = Patch::empty(namespace());
+    assert!(
+        overlay(&nothing, &away).is_noop(),
+        "nobody said yes to it, so nothing starts"
+    );
+    assert_eq!(
+        back(&base(std::slice::from_ref(&lost)), &nothing),
+        Overlay::default(),
+        "it runs by now"
+    );
+    let namesake = back(&base(&[running(id('b'), &web())]), &nothing);
+    assert_eq!(kinds(&namesake), [&ConflictKind::Taken]);
+}
+
+/// Volume `name`, whose data is `nonce`'s.
+fn volume(name: &str, nonce: u8) -> crate::patch::MountedVolume {
+    serde_json::from_value(json!({
+        "name": name, "maximum_bytes": 1024,
+        "birth": {"namespace": namespace(), "name": name, "made_at": 1000, "nonce": format!("{nonce:032x}")},
+    }))
+    .unwrap()
+}
+
+/// A database on `volume`, mounted read-only at `/backup` too when `twice`.
+fn database(volume: &crate::patch::MountedVolume, twice: bool) -> RequestedServiceSpec {
+    let mut db = serde_json::to_value(copies(web(), 1)).unwrap();
+    db["volumes"] = json!([{"reference": "pg", "source": {
+        "kind": "provisioned", "name": volume.name, "maximum_bytes": volume.maximum_bytes,
+        "birth": volume.birth,
+    }}]);
+    db["mounts"] = json!([{"volume": "pg", "target": "/data", "subpath": "pgdata"}]);
+    db["update"] = json!({"order": "start_first"});
+    if twice {
+        let mounts = db["mounts"].as_array_mut().unwrap();
+        mounts.push(json!({"volume": "pg", "target": "/backup", "read_only": true}));
+    }
+    let mut db: RequestedServiceSpec = serde_json::from_value(db).unwrap();
+    db.mount_graph = db.mount_graph.scope_to_namespace(&namespace()).unwrap();
+    db
+}
+
+fn switch(from: &crate::patch::MountedVolume, to: &crate::patch::MountedVolume) -> Edit {
+    Edit::Volume {
+        target: crate::ContainerPath::parse("/data").unwrap(),
+        from: Box::new(from.clone()),
+        to: Box::new(to.clone()),
+    }
+}
+
+#[test]
+fn a_service_moves_onto_another_volume_and_back_to_the_spec_it_left() {
+    let (old, new) = (volume("data", 1), volume("data-2", 2));
+    for twice in [false, true] {
+        let runs = database(&old, twice);
+        let there = overlay(
+            &edited(vec![switch(&old, &new)]),
+            &base(&[running(id('a'), &runs)]),
+        );
+        let there = &only(&there).spec;
+        let graph = there.volume_graph();
+        let at = |target: &str| {
+            let mount = (graph.mounts().iter())
+                .find(|mount| mount.target.as_str() == target)
+                .unwrap();
+            (mount.clone(), graph.volume_for(mount).source.clone())
+        };
+        let (mount, source) = at("/data");
+        assert_eq!(source.birth(), Some(&new.birth));
+        assert_eq!(
+            source.docker_volume_name().unwrap().as_str(),
+            "shop--production_data-2",
+            "in the Environment its other volumes are in"
+        );
+        assert!(mount.subpath.is_some(), "the mount keeps its own options");
+        if twice {
+            assert_eq!(at("/backup").1.birth(), Some(&old.birth));
+        }
+        let back = overlay(
+            &edited(vec![switch(&new, &old)]),
+            &base(&[running(id('a'), there)]),
+        );
+        assert_eq!(only(&back).spec, runs, "mounted twice: {twice}");
+    }
+}
+
+#[test]
+fn a_volume_change_is_refused_on_other_data_or_beside_a_second_copy() {
+    let (old, new) = (volume("data", 1), volume("data-2", 2));
+    let edit = switch(&old, &new);
+    let moved = ConflictKind::Moved {
+        field: edit.field(),
+    };
+    let one_writer = ConflictKind::OneWriter {
+        volume: "data-2".into(),
+    };
+    for (why, runs, expected) in [
+        (
+            "another volume of that name",
+            database(&volume("data", 3), false),
+            &moved,
+        ),
+        ("nothing mounted there", copies(web(), 1), &moved),
+        ("two copies", copies(database(&old, false), 2), &one_writer),
+    ] {
+        let overlay = overlay(
+            &edited(vec![edit.clone()]),
+            &base(&[running(id('a'), &runs)]),
+        );
+        assert_eq!(kinds(&overlay), [expected], "{why}");
+        assert!(overlay.targets.is_empty(), "{why}");
+    }
+}
+
+#[test]
+fn a_service_moves_onto_a_volume_another_service_uses_only_when_both_share_it() {
+    let (old, new) = (volume("data", 1), volume("data-2", 2));
+    let beside = |shared: bool| {
+        let specs = [("web", 'a', &old), ("reports", 'b', &new)].map(|(called, of, on)| {
+            let mut spec = database(on, false);
+            spec.name = name(called);
+            if shared {
+                let pg = crate::ServiceVolumeReference::parse("pg").unwrap();
+                spec.container.shared_writes.insert(pg);
+            }
+            running(id(of), &spec)
+        });
+        overlay(&edited(vec![switch(&old, &new)]), &base(&specs))
+    };
+    let used = beside(false);
+    let in_use = ConflictKind::InUse {
+        volume: "data-2".into(),
+        by: name("reports"),
+    };
+    assert_eq!(kinds(&used), [&in_use]);
+    assert!(used.targets.is_empty());
+    assert_eq!(only(&beside(true)).spec.name, name("web"));
+}

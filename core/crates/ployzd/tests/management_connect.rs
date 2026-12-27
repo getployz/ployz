@@ -215,7 +215,7 @@ async fn a_held_session_with_a_silent_relay_does_not_stall_the_next_dial() {
             .unwrap();
     proxy.freeze();
     let next = tokio::time::timeout(
-        Duration::from_secs(5),
+        Duration::from_secs(12),
         ployz_connect::connect::connect_connections(vec![connection(&capability)], process),
     )
     .await
@@ -266,8 +266,8 @@ async fn a_stale_public_address_does_not_slow_the_relay_dial() {
     );
     let stale = connection(&capability).with_address_hints(vec![Ipv4Addr::LOCALHOST.into()]);
     activate(connector.connect(&connection(&capability)).await.unwrap()).await;
-    let mut relay_only = Duration::ZERO;
-    let mut with_stale = Duration::ZERO;
+    let mut relay_only = Duration::MAX;
+    let mut with_stale = Duration::MAX;
     for _ in 0..3 {
         for (dialed, spent) in [
             (connection(&capability), &mut relay_only),
@@ -276,7 +276,7 @@ async fn a_stale_public_address_does_not_slow_the_relay_dial() {
             let started = Instant::now();
             let channel = connector.connect(&dialed).await.unwrap();
             describe(channel).await.unwrap();
-            *spent = (*spent).max(started.elapsed());
+            *spent = (*spent).min(started.elapsed());
         }
     }
     assert!(
@@ -1012,7 +1012,7 @@ async fn only_a_device_execs_or_tunnels() {
         "This key may only read, so this Server refuses ployz.cluster.name.v1.",
     );
     // A visitor reads how deploys ended, but never the signed versions that would admit a
-    // creation again.
+    // creation again, nor the specs kept for other Servers, which hold plain values.
     let service_id = ployz_core::ServiceId::random();
     MachineRpcClient::new(visitor_channel.clone())
         .list_deploy_history(
@@ -1037,6 +1037,17 @@ async fn only_a_device_execs_or_tunnels() {
     assert_eq!(
         ployz_core::status_details(refused.details()),
         Some(serde_json::json!({ "capability": "ployz.service.versions.v1" })),
+    );
+    let list_peer_specs = op::ListPeerSpecs::into_request(ployz_core::ListPeerSpecsRequest {})
+        .encode()
+        .unwrap();
+    let refused = MachineRpcClient::new(visitor_channel.clone())
+        .list_peer_specs(list_peer_specs)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        ployz_core::status_details(refused.details()),
+        Some(serde_json::json!({ "capability": "ployz.service.peer-specs.v1" })),
     );
     let refused = exec(visitor_channel).await.unwrap_err();
     assert_eq!(

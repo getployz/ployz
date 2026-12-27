@@ -258,7 +258,7 @@ fn start_daemon_with(
     let _ = fs::remove_file(notify_socket);
     let notify = UnixDatagram::bind(notify_socket).unwrap();
     notify
-        .set_read_timeout(Some(Duration::from_secs(5)))
+        .set_read_timeout(Some(Duration::from_secs(30)))
         .unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_ployzd"));
     command

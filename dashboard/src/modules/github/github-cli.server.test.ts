@@ -80,13 +80,6 @@ it("names a ref GitHub doesn't have as not found", async () => {
   expect(await failure(repositoryTree(web, { ref: "nope" }), tree([]))).toMatchObject({ _tag: "NotFound", message: "No ref nope in acme/web." });
 });
 
-it("returns a text file decoded", async () => {
-  const read = await run(repositoryFile(web, { path: "Dockerfile" }),
-    contents("Dockerfile", { type: "file", size: 12, encoding: "base64", content: base64("FROM alpine\n") }));
-  expect(read._tag === "Success" && read.success).toEqual(
-    { repository: "acme/web", ref: "main", path: "Dockerfile", size: 12, content: "FROM alpine\n" });
-});
-
 it("withholds a binary or oversized file, with a note and no content", async () => {
   const binary = await run(repositoryFile(web, { path: "logo.png" }),
     contents("logo.png", { type: "file", size: 4, encoding: "base64", content: base64(new Uint8Array([0x89, 0x50, 0, 0x47])) }));

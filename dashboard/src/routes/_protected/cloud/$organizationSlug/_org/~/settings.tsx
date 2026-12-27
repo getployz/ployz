@@ -19,6 +19,8 @@ import { OrganizationNameSection } from "#/routes/_protected/cloud/$organization
 import { EnrollmentSection } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/enrollment-section";
 import { OrganizationDanger } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/organization-danger";
 import { BackupsSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/backups-settings";
+import { RegistryLoginsSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/registry-logins-settings";
+import { registryLoginsQuery } from "#/modules/registry-logins/registry-logins.queries";
 import { TrashSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/trash-settings";
 import { organizationTrash } from "#/modules/trash/trash.queries";
 import { AgentsSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/agents-settings";
@@ -47,6 +49,7 @@ const SECTION_PAGES = {
   tokens: TokensSettings,
   github: GithubSettings,
   backups: BackupsSettings,
+  "registry-logins": RegistryLoginsSettings,
   trash: TrashSettings,
   agents: AgentsSettings,
 };
@@ -64,6 +67,7 @@ export const Route = createFileRoute(
   loaderDeps: ({ search }) => ({ section: settingsSection(search.section), offer: search.offer }),
   loader: ({ params: { organizationSlug }, context, deps: { section, offer } }) => {
     if (section === "trash") streamRemote(context, organizationTrash(organizationSlug));
+    if (section === "registry-logins") streamRemote(context, registryLoginsQuery(organizationSlug));
     return prefetchRemote(context,
       organizationMembersQueryOptions(organizationSlug),
       ...section === "tokens" ? [organizationTokensQueryOptions(organizationSlug)] : [],

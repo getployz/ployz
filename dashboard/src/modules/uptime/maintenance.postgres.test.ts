@@ -4,7 +4,7 @@ import { Inngest } from "inngest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createUptimeMaintenanceFunctions } from "#/modules/uptime/maintenance.inngest";
 import { pruneUptimeBatch, rollupUptime } from "#/modules/uptime/maintenance.server";
-import { retentionCutoff } from "#/modules/uptime/retention";
+import { RETAINED, retentionCutoff } from "#/modules/uptime/retention";
 import { failureClass } from "#/modules/uptime/uptime";
 import { FAILURE_CLASSES } from "#/modules/uptime/uptime-status";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
@@ -265,10 +265,11 @@ describe("uptime-prune", () => {
   const now = new Date("2026-10-11T10:05:00.000Z");
   const before = (cutoff: Date) => new Date(cutoff.getTime() - 1).toISOString();
   const prunes = { raw: retentionCutoff("raw", now), hourly: retentionCutoff("hourly", now),
-    incidents: retentionCutoff("incidents", now), finishedAlerts: retentionCutoff("finishedAlerts", now) };
+    incidents: retentionCutoff("incidents", now), finishedAlerts: retentionCutoff("finishedAlerts", now),
+    retiredChecks: retentionCutoff("retiredChecks", now) };
 
   async function pruneAll() {
-    for (const kind of ["raw", "hourly", "incidents", "finishedAlerts"] as const) {
+    for (const kind of RETAINED) {
       while (await harness.runEffect(pruneUptimeBatch(kind, now)) > 0) { /* drain */ }
     }
   }
@@ -334,6 +335,22 @@ describe("uptime-prune", () => {
       "select a.incident_id, a.kind from uptime_alert a join uptime_incident i on i.id = a.incident_id where i.check_id = $1", [a]);
     expect(new Set(alerts.rows.map((row) => `${row.incident_id}:${row.kind}`)))
       .toEqual(new Set([`${recent}:resolved`, `${atCutoff}:opened`]));
+  });
+
+  it("deletes checks retired more than 30 days ago with their history, and never one a person turned off", async () => {
+    const [old, atCutoff, turnedOff] = [await createCheck(), await createCheck(), await createCheck()];
+    const retire = (id: string, at: string | null) => harness.pool.query(
+      "update uptime_check set enabled = false, retired_at = $2, updated_at = '2020-01-01' where id = $1", [id, at]);
+    await result(old, "eu", now.toISOString(), "pass", 1);
+    await retire(old, before(prunes.retiredChecks));
+    await retire(atCutoff, prunes.retiredChecks.toISOString());
+    await retire(turnedOff, null);
+
+    await pruneAll();
+
+    const { rows } = await harness.pool.query<{ id: string }>("select id from uptime_check where id = any($1)", [[old, atCutoff, turnedOff]]);
+    expect(new Set(rows.map((row) => row.id))).toEqual(new Set([atCutoff, turnedOff]));
+    expect((await harness.pool.query("select 1 from uptime_result where check_id = $1", [old])).rowCount).toBe(0);
   });
 
   it("deletes 5,000 rows per batch, and the cron batches until nothing expired is left", async () => {

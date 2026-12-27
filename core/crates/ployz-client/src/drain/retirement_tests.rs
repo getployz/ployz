@@ -124,6 +124,10 @@ impl CopyLifecycle for Cluster {
             .collect())
     }
 
+    async fn servers_cut_off(&self) -> BTreeSet<MachineId> {
+        BTreeSet::new()
+    }
+
     async fn replicated_containers(&self) -> Result<Vec<ContainerObservation>, RpcError> {
         Ok(self.containers.lock().unwrap().clone())
     }

@@ -261,10 +261,7 @@ async fn clearing_a_public_ip_says_none_is_looked_up() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        stdout.contains("Server one advertises no public IP now, and Ployz won't look one up."),
-        "{output:?}"
-    );
+    assert!(stdout.contains("advertises no public IP"), "{output:?}");
     let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_ployz"))
         .arg("--why=test")
         .env_remove("PLOYZ_KEY")

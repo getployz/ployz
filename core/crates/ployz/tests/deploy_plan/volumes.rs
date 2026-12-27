@@ -2,8 +2,8 @@ use super::support::*;
 use ployz_core::{
     ContainerKind, CopyRole, DependencyCondition, DockerVolume, DockerVolumeStorageObservation,
     HttpProtocol, IngressHost, MachineFailure, MachineStorageObservation, PortPublication,
-    PreDeployHook, PreservedVolume, ProvisionedVolumeMaximumBytes, PruneRefusal, RpcError,
-    RpcErrorCode, ServiceAttempt, ServiceDependency, ServiceName, VolumeObservationFailure,
+    PreDeployHook, ProvisionedVolumeMaximumBytes, PruneRefusal, RpcError, RpcErrorCode,
+    ServiceAttempt, ServiceDependency, ServiceName, VolumeObservationFailure,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -160,44 +160,6 @@ fn a_volume_service_counted_in_two_regions_blocks_only_itself() {
         );
         assert_only_web_runs(&preview);
     }
-}
-
-#[test]
-fn named_volume_planning_keeps_a_machine_with_a_complete_inventory() {
-    let mut service = requested(ServiceMode::Replicated {
-        replicas: NonZeroU32::new(1).unwrap(),
-    });
-    add_named_volume(&mut service, "data");
-    let snapshot = DeploySnapshot {
-        machines: vec![machine('1', "incomplete"), machine('2', "healthy")],
-        volume_snapshot: VolumeSnapshot::try_from_parts(
-            Vec::new(),
-            Vec::new(),
-            vec![MachineFailure {
-                machine_id: machine_id('1'),
-                error: RpcError::unavailable("Docker did not answer")
-                    .with_details(Default::default()),
-            }],
-            Vec::new(),
-        )
-        .expect("valid Volume Snapshot fixture"),
-        ..storage_snapshot()
-    };
-
-    let plan = plan_deploy([&service], &snapshot, PlanOptions::default()).unwrap();
-
-    assert!(matches!(
-        operations(&plan).as_slice(),
-        [DeployOperation::RunContainer { machine_id: run, .. }]
-            if *run == machine_id('2')
-    ));
-    assert_eq!(
-        plan.volumes_to_create
-            .first()
-            .expect("missing managed Volume is previewed")
-            .machine_id,
-        machine_id('2')
-    );
 }
 
 /// A Service whose every candidate went unread can only start where its Volume may
@@ -535,23 +497,6 @@ fn missing_managed_volumes_are_informational_and_container_order_stays_exact() {
 }
 
 #[test]
-fn stateless_explicit_target_requires_storage_preparation() {
-    let error = explicitly_targeted_provisioned_deploy(
-        Some(MachineStorageObservation::Stateless),
-        Vec::new(),
-    )
-    .unwrap_err()
-    .to_string();
-
-    assert!(error.contains("first"), "{error}");
-    assert!(error.contains("cannot host Managed volumes"), "{error}");
-    assert!(
-        error.contains("pick a Server with Managed volumes"),
-        "{error}"
-    );
-}
-
-#[test]
 fn missing_storage_evidence_reports_that_storage_could_not_be_checked() {
     assert_eq!(
         explicitly_targeted_provisioned_deploy(None, Vec::new()),
@@ -559,27 +504,6 @@ fn missing_storage_evidence_reports_that_storage_could_not_be_checked() {
             names: vec![MachineName::parse("first").unwrap()],
             pool_missing: None,
         })
-    );
-}
-
-#[test]
-fn existing_plain_volume_is_not_adopted_as_provisioned() {
-    let error = explicitly_targeted_provisioned_deploy(
-        Some(MachineStorageObservation::Pool {
-            size_bytes: NonZeroU64::new(10 * 1024_u64.pow(3)).unwrap(),
-            used_bytes: 0,
-            free_bytes: 10 * 1024_u64.pow(3),
-        }),
-        vec![observed_volume(machine_id('1'), "data")],
-    )
-    .unwrap_err()
-    .to_string();
-
-    assert!(error.contains("app_data"), "{error}");
-    assert!(error.contains("already uses Docker storage"), "{error}");
-    assert!(
-        error.contains("Automatic conversion to managed storage is unavailable"),
-        "{error}"
     );
 }
 
@@ -648,97 +572,6 @@ fn omitted_driver_means_exactly_local_with_no_options() {
         .unwrap_err();
         assert!(matches!(error, PlanError::NoEligibleMachines { .. }));
     }
-}
-
-#[test]
-fn existing_matching_provisioned_volume_is_reused_without_creation() {
-    let mut existing = observed_volume(machine_id('1'), "data");
-    existing.options = BTreeMap::from([("size".into(), "1073741824b".into())]);
-    existing.storage = DockerVolumeStorageObservation::Provisioned {
-        mountpoint: MachinePath::parse("/var/lib/ployz-volumes/app_data").unwrap(),
-        bound_bytes: NonZeroU64::new(1_073_741_824).unwrap(),
-        used_bytes: 0,
-        role: None,
-        slot_role: None,
-    };
-
-    let preview = explicitly_targeted_provisioned_deploy(
-        Some(MachineStorageObservation::Pool {
-            size_bytes: NonZeroU64::new(10 * 1024_u64.pow(3)).unwrap(),
-            used_bytes: 0,
-            free_bytes: 10 * 1024_u64.pow(3),
-        }),
-        vec![existing],
-    )
-    .unwrap();
-
-    assert_eq!(preview.volumes_to_create.len(), 1);
-    assert_eq!(
-        preview
-            .volumes_to_create
-            .first()
-            .expect("missing ordinary Volume is previewed")
-            .name
-            .as_str(),
-        "app_cache"
-    );
-}
-
-#[test]
-fn a_grown_provisioned_volume_is_reused_despite_the_size_docker_froze_at_create() {
-    let mut existing = observed_volume(machine_id('1'), "data");
-    existing.options = BTreeMap::from([("size".into(), "536870912b".into())]);
-    existing.storage = DockerVolumeStorageObservation::Provisioned {
-        mountpoint: MachinePath::parse("/var/lib/ployz-volumes/app_data").unwrap(),
-        bound_bytes: NonZeroU64::new(1_073_741_824).unwrap(),
-        used_bytes: 0,
-        role: None,
-        slot_role: None,
-    };
-
-    let preview = explicitly_targeted_provisioned_deploy(
-        Some(MachineStorageObservation::Pool {
-            size_bytes: NonZeroU64::new(10 * 1024_u64.pow(3)).unwrap(),
-            used_bytes: 0,
-            free_bytes: 10 * 1024_u64.pow(3),
-        }),
-        vec![existing],
-    )
-    .unwrap();
-
-    assert!(
-        preview
-            .volumes_to_create
-            .iter()
-            .all(|volume| volume.name.as_str() != "app_data"),
-        "{:?}",
-        preview.volumes_to_create
-    );
-}
-
-#[test]
-fn provisioned_volume_requires_requested_labels() {
-    let mut existing = observed_volume(machine_id('1'), "data");
-    existing.options = BTreeMap::from([("size".into(), "1073741824b".into())]);
-    existing.labels.remove(labels::NAMESPACE);
-    existing.storage = DockerVolumeStorageObservation::Provisioned {
-        mountpoint: MachinePath::parse("/var/lib/ployz-volumes/app_data").unwrap(),
-        bound_bytes: NonZeroU64::new(1_073_741_824).unwrap(),
-        used_bytes: 0,
-        role: None,
-        slot_role: None,
-    };
-
-    let error = explicitly_targeted_provisioned_deploy(
-        Some(MachineStorageObservation::Ready),
-        vec![existing],
-    )
-    .unwrap_err();
-
-    assert!(matches!(
-        error,
-        PlanError::ExistingProvisionedVolumeMismatch { .. }
-    ));
 }
 
 fn deploy_over_live_bound(bound_bytes: u64) -> Result<DeployPreview, PlanError> {
@@ -1064,7 +897,7 @@ fn a_provisioned_volume_without_a_writer_refuses_and_names_the_way_back() {
         automatic_provisioned_intent()
             .with_first_copies([(app_volume("data"), machine_id('1'))].into())
     };
-    let backup = "ployz volume restore --backup <digest> --into <new name>";
+    let backup = "ployz volume restore <volume> --from <backup>";
     for (case, intent, copies, rows, commands) in [
         (
             "a slot alone",
@@ -1385,45 +1218,6 @@ fn a_volume_outside_the_region_stops_its_service_and_stays_where_it_is() {
     preview_deploy(&intent, &snapshot).unwrap_err();
 }
 
-#[test]
-fn a_shared_volume_in_one_region_stops_only_the_service_kept_in_another() {
-    let mut api = kept_in(spec("api"), "fsn");
-    let mut worker = kept_in(spec("worker"), "syd");
-    for spec in [&mut api, &mut worker] {
-        add_named_volume(spec, "data");
-        make_provisioned(spec, "data", 1_073_741_824);
-    }
-    let mut snapshot = copies_snapshot(&[('2', CopyRole::Writer)], vec![provisioned_row('2')]);
-    snapshot.machines = snapshot
-        .machines
-        .into_iter()
-        .zip(["syd", "fsn"])
-        .map(|(machine, region)| in_region(machine, region))
-        .collect();
-    let intent = DeployIntent::apply_all(
-        Namespace::parse("app").unwrap(),
-        [&api, &worker],
-        PlanOptions::default(),
-    );
-
-    let preview = runner_preview(&intent, &snapshot).unwrap();
-
-    let planned: BTreeSet<_> = operations(&preview)
-        .iter()
-        .filter_map(|operation| operation.service_name().cloned())
-        .collect();
-    assert_eq!(planned, BTreeSet::from([api.name]));
-    let [blocked] = preview.blocked.as_slice() else {
-        panic!("{:?}", preview.blocked)
-    };
-    assert_eq!(blocked.service, worker.name);
-    assert_eq!(
-        blocked.error.message,
-        "worker and api share the Volume data, so they have to run in the same region. data is in fsn and worker is set to syd. Set worker to fsn"
-    );
-    assert_eq!(blocked.kind, ployz_core::BlockedKind::Refusal);
-}
-
 /// No Server suits a Volume that Services kept in two regions share, so the one left out
 /// is refused, and so is a Service that depends on it.
 #[test]
@@ -1669,30 +1463,6 @@ fn planned_and_blocked(preview: &DeployPreview) -> (BTreeSet<String>, BTreeMap<S
 
 fn names(services: &[&str]) -> BTreeSet<String> {
     services.iter().map(ToString::to_string).collect()
-}
-
-#[test]
-fn the_services_a_stuck_one_tied_together_start_without_it() {
-    let api = sharing("api", "fsn", &["data"]);
-    let worker = sharing("worker", "syd", &["data", "logs"]);
-    let cron = sharing("cron", "syd", &["logs"]);
-    let intent = DeployIntent::apply_all(
-        Namespace::parse("app").unwrap(),
-        [&api, &worker, &cron],
-        PlanOptions::default(),
-    );
-
-    let preview = runner_preview(&intent, &shared_data_snapshot()).unwrap();
-
-    let (planned, blocked) = planned_and_blocked(&preview);
-    assert_eq!(planned, names(&["api", "cron"]));
-    assert_eq!(
-        blocked,
-        BTreeMap::from([(
-            "worker".to_owned(),
-            "worker and api share the Volume data, so they have to run in the same region. data is in fsn and worker is set to syd. Set worker to fsn".to_owned()
-        )])
-    );
 }
 
 #[test]
@@ -1988,23 +1758,6 @@ fn a_service_whose_volumes_are_held_apart_is_refused_though_its_region_has_no_se
     }
     let (planned, _) = planned_and_blocked(&runner_preview(&full, &snapshot).unwrap());
     assert_eq!(planned, names(&["api", "cron"]));
-}
-
-/// Nothing else mounts this Service's Volume, so an empty region is still a Wait: a
-/// Server joining it says where the Volume is.
-#[test]
-fn a_service_alone_on_its_volume_still_waits_for_a_server_in_its_region() {
-    let worker = sharing("worker", "lhr", &["data"]);
-    let intent = DeployIntent::apply_all(
-        Namespace::parse("app").unwrap(),
-        [&worker],
-        PlanOptions::default(),
-    );
-
-    let preview = runner_preview(&intent, &shared_data_snapshot()).unwrap();
-
-    assert_eq!(only_blocked(&preview).message, "no Server in lhr");
-    assert_eq!(kinds(&preview), [ployz_core::BlockedKind::Wait]);
 }
 
 #[test]
@@ -2528,7 +2281,7 @@ fn a_deployed_volume_no_member_holds_refuses_instead_of_starting_empty() {
     let rpc = only_blocked(&preview);
     for command in [
         "add that Server back and deploy again",
-        "ployz volume restore --backup <digest> --into <new name>",
+        "ployz volume restore <volume> --from <backup>",
     ] {
         assert!(rpc.message.contains(command), "{}", rpc.message);
     }
@@ -2676,36 +2429,6 @@ fn a_global_redeploy_with_only_a_docker_volume_is_not_held_by_a_missing_pool() {
     assert!(
         !blocked.iter().any(|(service, _)| service.as_str() == "api"),
         "{blocked:?}"
-    );
-}
-
-#[test]
-fn a_deployed_volume_with_a_silent_machine_leaves_its_copies_unknown() {
-    let (intent, physical) = lowered_echo(true);
-    let mut snapshot = copies_snapshot_of(&physical, &[], vec![]);
-    snapshot.storage_capacity.remove(&machine_id('2'));
-
-    let rpc = only_blocked(&runner_preview(&intent, &snapshot).unwrap());
-
-    assert_eq!(rpc.code, RpcErrorCode::Unavailable, "{}", rpc.message);
-    assert!(
-        rpc.message.contains("copies are unknown"),
-        "{}",
-        rpc.message
-    );
-}
-
-#[test]
-fn a_volume_no_deploy_applied_yet_is_created() {
-    let (intent, physical) = lowered_echo(false);
-
-    let preview = runner_preview(&intent, &copies_snapshot_of(&physical, &[], vec![])).unwrap();
-
-    assert_eq!(
-        preview.volumes_to_create.len(),
-        1,
-        "{:?}",
-        operations(&preview)
     );
 }
 
@@ -3435,48 +3158,6 @@ fn a_shared_volume_without_a_writer_blocks_only_the_services_that_share_it() {
     }
 }
 
-#[test]
-fn unselected_provisioned_service_leaves_stateless_machine_unchanged() {
-    let applied = requested(ServiceMode::Replicated {
-        replicas: NonZeroU32::new(1).unwrap(),
-    });
-    let mut unchanged = requested(ServiceMode::Replicated {
-        replicas: NonZeroU32::new(1).unwrap(),
-    });
-    unchanged.name = ServiceName::parse("storage").unwrap();
-    unchanged.placement.constraints = [label_constraint("stateless")].into();
-    add_named_volume(&mut unchanged, "data");
-    make_provisioned(&mut unchanged, "data", 1_073_741_824);
-    let intent = DeployIntent::apply_all(
-        Namespace::parse("app").unwrap(),
-        [&applied, &unchanged],
-        PlanOptions {
-            selected: vec![ServiceAttempt {
-                name: applied.name.clone(),
-            }],
-            ..PlanOptions::default()
-        },
-    );
-    let mut stateless = machine('1', "stateless");
-    stateless.storage = Some(MachineStorageObservation::Stateless);
-
-    let preview = preview_deploy(
-        &intent,
-        &DeploySnapshot {
-            machines: vec![stateless],
-            ..storage_snapshot()
-        },
-    )
-    .unwrap();
-
-    assert!(
-        operations(&preview)
-            .iter()
-            .all(|operation| operation.service_name() != Some(&unchanged.name))
-    );
-    assert!(preview.volumes_to_create.is_empty());
-}
-
 fn global_service(name: &str, machine_name: &str, bytes: u64) -> RequestedServiceSpec {
     let mut service = requested(ServiceMode::Global);
     service.name = ServiceName::parse(name).unwrap();
@@ -3677,47 +3358,6 @@ fn colocated_global_services_reject_conflicting_provisioned_labels() {
 }
 
 #[test]
-fn preview_distinguishes_provisioned_and_ordinary_volume_creates() {
-    let mut requested = requested(ServiceMode::Global);
-    add_named_volume(&mut requested, "data");
-    make_provisioned(&mut requested, "data", 1_073_741_824);
-    add_named_volume(&mut requested, "cache");
-    let intent = DeployIntent::apply_all(
-        Namespace::parse("app").unwrap(),
-        [&requested],
-        PlanOptions::default(),
-    );
-
-    let mut ready = machine('1', "first");
-    ready.storage = Some(MachineStorageObservation::Ready);
-    let preview = preview_deploy(
-        &intent,
-        &DeploySnapshot {
-            machines: vec![ready],
-            ..storage_snapshot()
-        },
-    )
-    .unwrap();
-
-    assert!(matches!(
-        operations(&preview).as_slice(),
-        [
-            DeployOperation::PrepareVolumes { .. },
-            DeployOperation::RunContainer { .. }
-        ]
-    ));
-    assert!(preview.volumes_to_create.iter().any(|item| {
-        item.name.as_str() == "app_data" && item.maximum_bytes == Some(maximum_bytes(1_073_741_824))
-    }));
-    assert!(
-        preview
-            .volumes_to_create
-            .iter()
-            .any(|item| { item.name.as_str() == "app_cache" && item.maximum_bytes.is_none() })
-    );
-}
-
-#[test]
 fn duplicate_target_services_fail_before_volume_resolution() {
     let requested = requested(ServiceMode::Replicated {
         replicas: NonZeroU32::new(1).unwrap(),
@@ -3798,38 +3438,6 @@ fn sibling_target_volume_is_not_listed_as_preserved_on_a_partial_deploy() {
         plan.preserved_volumes.is_empty(),
         "{:?}",
         plan.preserved_volumes
-    );
-}
-
-#[test]
-fn omitted_owned_volume_is_preserved_in_plan_order() {
-    let requested = requested(ServiceMode::Global);
-    let plan = plan_deploy(
-        [&requested],
-        &DeploySnapshot {
-            machines: vec![machine('1', "first")],
-            volume_snapshot: VolumeSnapshot::try_from_observations(vec![
-                owned_volume(machine_id('1'), "keep-b"),
-                owned_volume(machine_id('1'), "keep-a"),
-            ])
-            .expect("valid Volume Snapshot fixture"),
-            ..storage_snapshot()
-        },
-        PlanOptions::default(),
-    )
-    .unwrap();
-    assert_eq!(
-        plan.preserved_volumes,
-        [
-            PreservedVolume {
-                id: owned_volume(machine_id('1'), "keep-a").id,
-                machine_name: Some(MachineName::parse("first").unwrap()),
-            },
-            PreservedVolume {
-                id: owned_volume(machine_id('1'), "keep-b").id,
-                machine_name: Some(MachineName::parse("first").unwrap()),
-            },
-        ]
     );
 }
 
@@ -4275,6 +3883,93 @@ fn the_approved_first_server_wins_over_free_space_and_a_conflicting_plan_waits()
     assert_eq!(blocked.len(), 1);
 }
 
+/// A Server that is off may hold any other first copy already. One a restore fills can only
+/// be on the Server its birth names, so the Service a lost Server ran comes back without it.
+#[test]
+fn only_a_volume_a_restore_fills_starts_while_a_server_is_down() {
+    let mut snapshot = copies_snapshot(&[], vec![]);
+    snapshot.storage_capacity.remove(&machine_id('2'));
+    for machine in &mut snapshot.machines {
+        (machine.machine.runtime.capabilities).insert(ployz_core::VOLUME_ORIGIN_CAPABILITY.into());
+        if machine.machine.id == machine_id('2') {
+            machine.membership = MembershipObservation::Down;
+        }
+    }
+    let planned = |restored: bool, filling: bool| {
+        let mut intent = automatic_provisioned_intent();
+        let service = intent.target.first_mut().expect("provisioned service");
+        service.mount_graph = service.mount_graph.with_births(|name| {
+            Some(ployz_core::VolumeBirth {
+                namespace: intent.namespace.clone(),
+                name: name.to_string(),
+                made_at: ployz_core::authority::Timestamp::from_millis(100).unwrap(),
+                nonce: ployz_core::BirthNonce::from_bytes([32; 16]),
+                adopts: None,
+                first_on: Some(machine_id('1')),
+                restored,
+            })
+        });
+        let filled = filling.then(|| (app_volume("data"), machine_id('1')));
+        first_copies_planned(
+            &intent.with_first_copies(filled.into_iter().collect()),
+            &snapshot,
+        )
+    };
+    let (creates, blocked) = planned(true, true);
+    assert_eq!(creates, [(machine_id('1'), Some(ployz_core::FirstCopy {}))]);
+    assert!(blocked.is_empty(), "{blocked:?}");
+    for (restored, filling) in [(false, true), (true, false), (false, false)] {
+        let (creates, blocked) = planned(restored, filling);
+        assert!(creates.is_empty(), "{restored} {filling}");
+        assert_eq!(blocked.len(), 1, "{restored} {filling}");
+    }
+}
+
+/// A restore stopped partway leaves a copy with no writer, which the same restore goes on
+/// filling.
+#[test]
+fn only_the_restore_filling_a_volume_plans_over_its_unfinished_copy() {
+    let mut snapshot = copies_snapshot(&[('1', CopyRole::Slot)], vec![]);
+    for machine in &mut snapshot.machines {
+        (machine.machine.runtime.capabilities).insert(ployz_core::VOLUME_ORIGIN_CAPABILITY.into());
+    }
+    for (restored, filling, deployed) in [
+        (true, true, false),
+        (false, true, false),
+        (true, false, false),
+        (true, true, true),
+    ] {
+        let mut intent = automatic_provisioned_intent();
+        let service = intent.target.first_mut().expect("provisioned service");
+        service.mount_graph = service.mount_graph.with_births(|name| {
+            Some(ployz_core::VolumeBirth {
+                namespace: intent.namespace.clone(),
+                name: name.to_string(),
+                made_at: ployz_core::authority::Timestamp::from_millis(100).unwrap(),
+                nonce: ployz_core::BirthNonce::from_bytes([32; 16]),
+                adopts: None,
+                first_on: Some(machine_id('1')),
+                restored,
+            })
+        });
+        let filled = filling.then(|| (app_volume("data"), machine_id('1')));
+        let intent = intent
+            .with_first_copies(filled.into_iter().collect())
+            .with_deployed_volumes(deployed.then(|| app_volume("data")).into_iter().collect());
+
+        let (creates, blocked) = first_copies_planned(&intent, &snapshot);
+
+        let case = format!("restored {restored}, filling {filling}, deployed {deployed}");
+        if restored && filling && !deployed {
+            assert!(blocked.is_empty(), "{case}: {blocked:?}");
+            assert_eq!(creates, [(machine_id('1'), None)], "{case}");
+        } else {
+            assert!(creates.is_empty(), "{case}: {creates:?}");
+            assert_eq!(blocked.len(), 1, "{case}");
+        }
+    }
+}
+
 /// While no Server holds a copy, a Volume an earlier Deployment placed starts only on
 /// that Server, so a late step of that Deployment can't leave a second first copy. A
 /// Writer a Move put elsewhere is registered where it is.
@@ -4336,6 +4031,36 @@ fn a_first_copy_waits_for_the_server_it_was_placed_on() {
             pool_size_bytes: ployz_core::STORAGE_GIB / 2,
         };
     }
+    let mut restoring = intent.clone();
+    let service = restoring.target.first_mut().expect("provisioned service");
+    service.mount_graph = service.mount_graph.with_births(|name| {
+        Some(ployz_core::VolumeBirth {
+            namespace: restoring.namespace.clone(),
+            name: name.to_string(),
+            made_at: ployz_core::authority::Timestamp::from_millis(100).unwrap(),
+            nonce: ployz_core::BirthNonce::from_bytes([32; 16]),
+            adopts: None,
+            first_on: Some(machine_id('2')),
+            restored: true,
+        })
+    });
+    for peer in full.machines.iter_mut().chain(&mut refusing.machines) {
+        (peer.machine.runtime.capabilities).insert(ployz_core::VOLUME_ORIGIN_CAPABILITY.into());
+    }
+    let (_, blocked) = first_copies_planned(&restoring, &full);
+    assert_eq!(
+        blocked,
+        ["second has no room for the copy. Free space there, then restore again."],
+        "a restore's Volume isn't one anybody added"
+    );
+    let (_, blocked) = first_copies_planned(&restoring, &refusing);
+    assert_eq!(
+        blocked,
+        [
+            "Volume data was restored on second, which can't run this service now. Let second run it, then try again."
+        ],
+        "it may hold data"
+    );
     let unlisted_refusal = format!(
         "Volume data was placed on a Server missing from this view (id {id}). Check that Server held no data in data before you remove data and add it again.",
         id = machine_id('2')

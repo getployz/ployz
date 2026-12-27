@@ -342,12 +342,6 @@ mod tests {
         let config = dir.path().join("config.yaml");
         std::fs::write(links_path(&config), "[[[").unwrap();
         let error = load(&config).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .ends_with("Delete it, then run ployz link again in each directory you linked."),
-            "{error}"
-        );
         assert_eq!(
             error.hints(),
             [Hint::Next(format!(

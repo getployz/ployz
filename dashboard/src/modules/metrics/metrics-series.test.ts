@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { HOST_METRICS, SCRAPES_METRIC, SERVICE_METRICS, VOLUME_METRICS, hostPoints, servicePoints, type DiskRow, type MetricRow } from "./metrics-history";
-import { counterRate, counterShare, gapsBetween, silentSince, stepFor } from "./metrics-series";
+import { counterRate, gapsBetween, silentSince, stepFor } from "./metrics-series";
 
 const STEP = 10_000;
 const window = { from: 0, to: 60_000 };
@@ -149,10 +149,6 @@ describe("host points", () => {
 });
 
 describe("buckets", () => {
-  it("shares one counter's growth between two series", () => {
-    const at = (value: number, bucket: number) => ({ series: "s", at: bucket, sampledAt: bucket, value });
-    expect(counterShare([at(0, 0), at(30, 10_000)], [at(0, 0), at(70, 10_000)]).get(10_000)).toBe(0.3);
-  });
 
   it("widens the step to about 300 buckets in whole sampling periods", () => {
     expect(stepFor({ from: 0, to: 5 * 60_000 })).toBe(10_000);

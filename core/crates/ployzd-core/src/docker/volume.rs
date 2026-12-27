@@ -218,6 +218,13 @@ impl Volumes {
             if carried != expected {
                 return Err(other_data(name));
             }
+            if matches!(
+                source.kind(),
+                ployz_core::RawVolumeSource::Provisioned { .. }
+            ) && let Some(birth) = source.birth()
+            {
+                keep_birth(plugin, name, birth).await;
+            }
         }
         Ok(())
     }
@@ -424,6 +431,9 @@ impl Volumes {
                 Ok((volume, incarnation)) => {
                     if let Some(incarnation) = incarnation {
                         inventory.incarnations.push(VolumeIncarnationEntry {
+                            birth: (served.get(volume.id.name.as_str()))
+                                .and_then(|served| served.status.get("birth"))
+                                .and_then(|birth| serde_json::from_value(birth.clone()).ok()),
                             name: volume.id.name.clone(),
                             incarnation,
                         });
@@ -747,6 +757,22 @@ fn volume_in_use(holders: Vec<Option<QualifiedService>>) -> Error {
     Error::VolumeInUse {
         message,
         services: named,
+    }
+}
+
+/// Have the plugin keep `birth` with the data of `name`. No Container waits on it: the pass
+/// over what runs here tries again.
+pub(crate) async fn keep_birth(
+    plugin: &crate::storage::Plugin,
+    name: &DockerVolumeName,
+    birth: &ployz_core::VolumeBirth,
+) {
+    let request = crate::volume_copy::BirthRequest {
+        name: name.clone(),
+        birth: birth.clone(),
+    };
+    if let Err(error) = (plugin.call::<()>(crate::volume_copy::BIRTH_ROUTE, &request)).await {
+        tracing::warn!(%name, error = %error.message, "could not keep where a Volume's data began");
     }
 }
 

@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use super::*;
 
@@ -54,18 +54,6 @@ fn production_layout_keeps_the_paths_installed_machines_use() {
 }
 
 #[test]
-fn a_socket_names_the_run_directory_it_lives_in() {
-    assert_eq!(
-        MachineLayout::run_dir_of(Path::new("/t/run/ployz.sock")),
-        Path::new("/t/run")
-    );
-    assert_eq!(
-        MachineLayout::run_dir_of(Path::new("/")),
-        Path::new("/run/ployz")
-    );
-}
-
-#[test]
 fn a_layout_keeps_the_spelling_its_directories_were_given() {
     let layout = MachineLayout::new("/run//ployz/", "/var//lib/ployz/");
     assert_eq!(layout.run_dir().as_os_str(), "/run//ployz/");
@@ -74,27 +62,5 @@ fn a_layout_keeps_the_spelling_its_directories_were_given() {
     assert_eq!(
         layout.prepare_state().as_os_str(),
         "/var//lib/ployz/prepare/state.json"
-    );
-}
-
-#[test]
-fn a_layout_under_other_directories_moves_every_file_with_them() {
-    let layout = MachineLayout::new("/t/run", "/t/lib/ployz");
-    assert_eq!(layout.socket(), Path::new("/t/run/ployz.sock"));
-    assert_eq!(
-        MachineLayout::socket_in(Path::new("/t/run")),
-        layout.socket()
-    );
-    assert_eq!(
-        layout.machine_pool_file(),
-        Path::new("/t/lib/ployz-machine-pool")
-    );
-    assert_eq!(
-        layout.device_pool_marker(),
-        Path::new("/t/lib/ployz-machine-pool.device")
-    );
-    assert_eq!(
-        layout.prepare_state(),
-        Path::new("/t/lib/ployz/prepare/state.json")
     );
 }

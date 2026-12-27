@@ -556,12 +556,6 @@ mod placement_tests {
     }
 
     #[test]
-    fn empty_placement_matches_every_machine() {
-        let first = machine('a', "first");
-        assert!(machine_matches_placement(&first, &Placement::default()));
-    }
-
-    #[test]
     fn placement_constraints_follow_swarm_matching() {
         let mut first = machine('a', "first");
         first

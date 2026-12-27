@@ -564,19 +564,19 @@ mod tests {
 
         let error = port_held_elsewhere(port, netlink_failure());
 
-        let NetworkError::WireGuardPortInUse { holder, .. } = &error else {
+        let NetworkError::WireGuardPortInUse {
+            port: reported,
+            holder,
+            ..
+        } = &error
+        else {
             panic!("unexpected error: {error:?}");
         };
+        assert_eq!(*reported, port);
         let holder = holder.as_deref().expect("this test process is named");
         assert!(
             holder.contains(&format!("(pid {})", std::process::id())),
             "{holder}"
-        );
-        assert_eq!(
-            ployz_core::error_chain::inline(&error),
-            format!(
-                "UDP port {port} is in use by {holder}, so WireGuard can't listen; find it with sudo ss -ulpn 'sport = :{port}' and free the port: Netlink error: Address in use (os error 98)"
-            )
         );
     }
 

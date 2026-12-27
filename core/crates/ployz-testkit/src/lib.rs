@@ -1031,17 +1031,6 @@ mod tests {
         ));
     }
 
-    #[tokio::test]
-    async fn initialize_first_reports_an_unavailable_machine() {
-        let cluster =
-            Cluster::planned(ClusterPlan::new("l3-init-unavailable", 1).unwrap()).unwrap();
-
-        assert!(matches!(
-            cluster.initialize_first().await,
-            Err(TestkitError::Rpc(_))
-        ));
-    }
-
     #[test]
     fn rejects_an_invalid_cluster_name() {
         assert!(matches!(

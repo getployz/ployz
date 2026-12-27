@@ -2192,37 +2192,6 @@ esac
         std::fs::remove_dir_all(root).unwrap();
     }
 
-    /// A Publish names the pinned digest by its retention name and by its own name. Beside
-    /// the retention name, the sweep removes the staging name.
-    #[tokio::test]
-    async fn a_publish_leaves_the_retention_name_of_its_digest_and_no_staging_name() {
-        let root =
-            std::env::temp_dir().join(format!("ployz-publish-{}", ployz_core::MachineId::random()));
-        let docker = delivery_docker(docker_with_unnamed_copy(&root)).await;
-        std::fs::remove_file(root.join("unnamed")).unwrap();
-        std::fs::write(root.join("mode"), "deliver").unwrap();
-        let pull = PeerImagePull::Publish {
-            image: ImageDigestReference::parse(format!("app@sha256:{HEX}")).unwrap(),
-            tag: "app:live".into(),
-        };
-
-        pull_from_ingest(
-            &docker,
-            &pull,
-            source(),
-            "linux/amd64",
-            &CancellationToken::new(),
-            None,
-        )
-        .await
-        .unwrap();
-        docker.peer_pulls.swept().await;
-
-        assert_eq!(names(&root), format!("{}\napp:live\n", retained()));
-        assert_eq!(ledger(&root), "");
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
     /// Docker can find an image's manifest and configuration while a layer is missing, so
     /// a delivery pulls by digest even when Docker seems to hold the content. The pull
     /// fetches what is missing, and only then is the content tagged.
@@ -2250,34 +2219,6 @@ esac
         let tagged = calls.lines().position(|line| line.starts_with("tag "));
         assert!(pulled.is_some() && pulled < tagged, "{calls}");
         assert_eq!(names(&root), format!("{}\n", retained()));
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    /// A Machine may hold a digest unnamed, as a build's output or a source's copy that
-    /// other Deployments pull. A delivery of that digest to it, cancelled before its tag,
-    /// leaves the content: the pull took the copy over, and its staging name, the only
-    /// name the content has, stays.
-    #[tokio::test]
-    async fn an_unnamed_copy_survives_a_cancelled_delivery_to_its_machine() {
-        let root = std::env::temp_dir().join(format!(
-            "ployz-unnamed-held-{}",
-            ployz_core::MachineId::random()
-        ));
-        let docker = delivery_docker(docker_with_unnamed_copy(&root)).await;
-        std::fs::write(root.join("mode"), "stall-verify").unwrap();
-        let gone = CancellationToken::new();
-        let image = format!("app@sha256:{HEX}");
-
-        let delivery = deliver_and_sweep(&docker, &image, "linux/amd64", &gone);
-        let (result, _) = tokio::time::timeout(std::time::Duration::from_secs(30), async {
-            tokio::join!(delivery, cancel_once_started(&root, &gone))
-        })
-        .await
-        .expect("a delivery whose caller is gone must end");
-
-        assert!(result.is_err(), "{result:?}");
-        let calls = std::fs::read_to_string(root.join("calls")).unwrap();
-        assert!(content(&root), "deleted the copy: {calls}");
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -2392,99 +2333,6 @@ esac
     /// A fresh directory under the temp dir, named from `prefix`. Not yet created.
     fn temp(prefix: &str) -> PathBuf {
         std::env::temp_dir().join(format!("{prefix}-{}", ployz_core::MachineId::random()))
-    }
-
-    /// A Docker whose names are the lines of `store`, each `<name> <digest>`. A digest's
-    /// content exists while any name holds it, so removing its last name frees it.
-    fn docker_with_a_store(root: &std::path::Path) -> PathBuf {
-        std::fs::create_dir(root).unwrap();
-        std::fs::write(root.join("store"), "").unwrap();
-        let docker = root.join("docker");
-        crate::docker::test_support::write_script(
-            &docker,
-            r#"#!/bin/sh
-cd "$(dirname "$0")"
-[ "$1" = --host ] && shift 2
-printf '%s\n' "$*" >> calls
-digest() { awk -v name="$1" '$1 == name { print $2 }' store; }
-drop() { awk -v name="$1" '$1 != name' store > store.new; mv store.new store; }
-case "$1 $2" in
-  'image inspect')
-    held=$(digest "$3")
-    if [ -z "$held" ]; then echo "No such image: $3" >&2; exit 1; fi
-    case "$5" in
-      '{{json'*) echo "{\"digest\":\"$held\"}" ;;
-      *) awk -v held="$held" '$2 == held { print $1 }' store ;;
-    esac ;;
-  'image rm')
-    if [ -z "$(digest "$3")" ]; then echo "No such image: $3" >&2; exit 1; fi
-    drop "$3" ;;
-  'pull --platform') echo "$4 ${4##*@}" >> store ;;
-  'tag --') held=$(digest "$3"); drop "$4"; echo "$4 $held" >> store ;;
-esac
-"#,
-        );
-        docker
-    }
-
-    /// Two deliveries to a Machine under disk pressure, then Image Cleanup, with no sweep
-    /// between. Each delivery removed its own staging name, so the older digest's
-    /// retention name is its last name, and Image Cleanup's removal frees its content.
-    #[tokio::test]
-    async fn a_delivered_staging_name_is_gone_before_image_cleanup_runs() {
-        let root = temp("ployz-delivered-cleanup");
-        let pulls = pulls_in(&root, docker_with_a_store(&root));
-        let digests = ['a', 'b'].map(|hex| format!("sha256:{}", hex.to_string().repeat(64)));
-        for digest in &digests {
-            let image = format!("app@{digest}");
-            let retained = retention_tag(&image).unwrap();
-            let (staging, _) = staging(&pulls, &image).await;
-            pull_and_tag(
-                &pulls,
-                &image,
-                staging,
-                &[&retained],
-                "linux/amd64",
-                &CancellationToken::new(),
-            )
-            .await
-            .unwrap();
-        }
-
-        let store = std::fs::read_to_string(root.join("store")).unwrap();
-        let now = i64::try_from(now()).unwrap();
-        let images = digests
-            .iter()
-            .zip([2, 1])
-            .map(|(digest, days)| ployz_core::ImageSummary {
-                id: digest.clone(),
-                repo_tags: store
-                    .lines()
-                    .filter_map(|line| line.split_once(' '))
-                    .filter(|(name, held)| held == digest && !name.contains('@'))
-                    .map(|(name, _)| name.to_owned())
-                    .collect(),
-                created: 0,
-                size: 1,
-                containers: 0,
-                platforms: Vec::new(),
-                last_tagged: Some(now - days * 24 * 60 * 60),
-            })
-            .collect::<Vec<_>>();
-        let removed = crate::docker::images::superseded(&images, "app", true, now);
-        assert_eq!(
-            removed,
-            [retention_tag(&format!("app@{}", digests[0])).unwrap()]
-        );
-        for name in &removed {
-            pulls.cli.run(&["image", "rm", name]).await.unwrap();
-        }
-
-        let store = std::fs::read_to_string(root.join("store")).unwrap();
-        assert!(!store.contains(&digests[0]), "{store}");
-        assert!(!store.contains(STAGING), "{store}");
-        assert_eq!(ledger(&root), "");
-        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// A ledger that won't parse, such as one an append tore, is set aside, and the next

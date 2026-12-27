@@ -362,32 +362,6 @@ fn empty_current_context_yaml_fails_to_load() {
 }
 
 #[test]
-fn absent_or_null_current_context_yaml_loads_as_none() {
-    let root = std::env::temp_dir().join(format!("ployz-null-current-yaml-{}", std::process::id()));
-    let path = root.join("config.yaml");
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(&root).unwrap();
-
-    fs::write(&path, "contexts: {}\n").unwrap();
-    assert_eq!(Config::load(&path).unwrap().current_context(), None);
-
-    fs::write(&path, "current_context: null\n").unwrap();
-    assert_eq!(Config::load(&path).unwrap().current_context(), None);
-
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn load_or_empty_with_no_file_has_no_current_context() {
-    let path =
-        std::env::temp_dir().join(format!("ployz-missing-config-{}.yaml", std::process::id()));
-    let _ = fs::remove_file(&path);
-
-    let config = Config::load_or_empty(&path).unwrap();
-    assert_eq!(config.current_context(), None);
-}
-
-#[test]
 fn selecting_connections_with_no_current_context_is_no_current_context() {
     let prod = Connection::tcp(format!("127.0.0.1:{MACHINE_API_PORT}").parse().unwrap());
     let path = PathBuf::from("/tmp/config.yaml");

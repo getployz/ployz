@@ -129,6 +129,8 @@ macro_rules! rpc_catalog {
                 RecallVersions: (recall_versions, RecallVersionsRequest, VersionsRecalled, RECALL_VERSIONS_CAPABILITY, "ployz.service.versions.recall.v1", Container, Operator, Read),
                 ApplyVersions: (apply_versions, ApplyVersionsRequest, VersionsApplied, APPLY_VERSIONS_CAPABILITY, "ployz.service.versions.apply.v1", Container, Operator, WantedState),
                 ListDeployHistory: (list_deploy_history, ListDeployHistoryRequest, DeployHistory, LIST_DEPLOY_HISTORY_CAPABILITY, "ployz.service.deploy-history.v1", Container, ReadOnly, Read),
+                ListPeerSpecs: (list_peer_specs, ListPeerSpecsRequest, PeerSpecs, LIST_PEER_SPECS_CAPABILITY, "ployz.service.peer-specs.v1", Container, Operator, Read),
+                DropPeerSpecs: (drop_peer_specs, DropPeerSpecsRequest, PeerSpecsDropped, DROP_PEER_SPECS_CAPABILITY, "ployz.service.peer-specs.drop.v1", Container, Full, WantedState),
                 ListRules: (list_rules, ListRulesRequest, HeldRules, LIST_RULES_CAPABILITY, "ployz.rule.list.v1", Always, Operator, Read),
                 HoldRule: (hold_rule, HoldRuleRequest, RuleHeld, HOLD_RULE_CAPABILITY, "ployz.rule.hold.v1", Always, Operator, WantedState),
                 FindRuleCopy: (find_rule_copy, FindRuleCopyRequest, RuleCopyFound, FIND_RULE_COPY_CAPABILITY, "ployz.rule.copy.v1", Container, Operator, Read),
@@ -147,6 +149,9 @@ macro_rules! rpc_catalog {
                 ReadClusterName: (read_cluster_name, ReadClusterNameRequest, ClusterNamed, READ_CLUSTER_NAME_CAPABILITY, "ployz.cluster.name.read.v1", Cluster, ReadOnly, Read),
                 SetClusterName: (set_cluster_name, SetClusterNameRequest, ClusterNamed, SET_CLUSTER_NAME_CAPABILITY, "ployz.cluster.name.v1", Cluster, Operator, WantedState),
                 SetClusterDoors: (set_cluster_doors, SetClusterDoorsRequest, ClusterDoorsDeclared, SET_CLUSTER_DOORS_CAPABILITY, "ployz.cluster.doors.v1", Cluster, Operator, WantedState),
+                SetRegistryLogin: (set_registry_login, SetRegistryLoginRequest, RegistryLoginSet, SET_REGISTRY_LOGIN_CAPABILITY, "ployz.registry.login.v1", Cluster, Operator, WantedState),
+                ListRegistryLogins: (list_registry_logins, ListRegistryLoginsRequest, RegistryLogins, LIST_REGISTRY_LOGINS_CAPABILITY, "ployz.registry.list.v1", Cluster, ReadOnly, Read),
+                ResolveImage: (resolve_image, ResolveImageRequest, ImageResolved, RESOLVE_IMAGE_CAPABILITY, "ployz.image.resolve.v1", Cluster, Operator, Read),
                 MetricsLive: (metrics_live, MetricsLiveRequest, MetricsLiveReply, METRICS_LIVE_CAPABILITY, "ployz.metrics.live.v1", Container, ReadOnly, Read),
                 CheckContainer: (check_container, EnsureContainerRequest, ContainerAdmitted, CHECK_CONTAINER_CAPABILITY, "ployz.container.check.v1", Container, Operator, Read),
             }

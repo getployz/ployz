@@ -30,7 +30,7 @@ pub use out::{Answer, Done, Follow, Item, Lines, Output, Raw, Run, Std};
 pub use ployz_core::userinfo::mask;
 pub use prompt::{
     ALLOWED_NEEDS_CONFIRM, CHOICE_REQUIRED, PromptError, SECRET_REQUIRED, Unasked, agree, confirm,
-    input, secret, select, set_prompt_guard, unasked,
+    input, offer, secret, select, set_prompt_guard, unasked,
 };
 use result::event;
 pub use result::{

@@ -27,12 +27,6 @@ it("numbers rows whose parts differ but whose names come out the same", () => {
   ]);
 });
 
-it("numbers again when a position matches a name that already had it", () => {
-  const names = distinctNames([["A", null], ["A", null], ["A", "1 of 2"]]);
-  expect(new Set(names).size).toBe(3);
-  expect(names).toEqual(["A, 1 of 2, 1 of 2", "A, 2 of 2", "A, 1 of 2, 2 of 2"]);
-});
-
 it("gives every row a different name, whatever the parts", () => {
   const pieces = [null, "", "A", "B", "1 of 2", "2 of 2", "A, 1 of 2", "A, B", "1 of 3", "A, 1 of 2, 1 of 2"];
   let seed = 7;

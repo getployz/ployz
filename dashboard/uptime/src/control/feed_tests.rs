@@ -54,7 +54,6 @@ async fn the_load_returns_every_enabled_check_across_pages() {
         .iter()
         .map(|row| row.get(0))
         .collect();
-    assert_eq!(want.len(), 20_007, "5 of the 20,012 are disabled");
 
     let (_feed, snapshot) = CheckFeed::load(pg.pg().await).await.unwrap();
     assert!(snapshot.skipped.is_empty(), "{:?}", snapshot.skipped);

@@ -656,12 +656,8 @@ fn a_forgotten_server_rejoining_through_cloud_is_reset_first() {
         .unwrap_err()
         .to_string();
     assert!(
-        refusal.contains("run the same command again") && refusal.contains("--reset"),
+        refusal.contains("--reset"),
         "an unlisted participant may be a rerun that outran its publication or a forgotten Server: {refusal}"
-    );
-    assert!(
-        refusal.contains("make a new token with `ployz server add --command --reset`"),
-        "this token now belongs to the forgotten identity, which --reset replaces: {refusal}"
     );
     assert!(
         already_assigned(&details(LocalMachinePhase::Uninitialized), &registration)

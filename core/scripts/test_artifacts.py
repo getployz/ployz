@@ -435,6 +435,15 @@ class Slots(Scratch):
             waiter.join()
         self.assertEqual(said.getvalue(), "waiting for one of 2 build slots\n")
 
+    def test_a_harness_build_inside_a_slot_command_never_waits_for_a_second_slot_or_its_own_lock(self):
+        path = self.root / "cargo.lock"
+        nested = [sys.executable, str(Path(artifacts.__file__)), "build", "true"]
+        environment = {"PLOYZ_BUILD_LOCK": str(path), "XDG_CACHE_HOME": str(self.root)}
+        with mock.patch.dict(os.environ, environment), mock.patch.object(artifacts, "CACHE", self.root / "ployz" / "artifacts"), \
+                artifacts.build_slot():
+            # The other slot is the only one free, so a nested build that wanted its own would hang.
+            self.assertEqual(artifacts.in_slot(["timeout", "20", *nested]).returncode, 0)
+
     def test_the_build_lock_is_held_for_the_compile_only(self):
         path = self.root / "cargo.lock"
         held = []

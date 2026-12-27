@@ -996,11 +996,6 @@ impl Pool {
             tokio::time::sleep_until(next).await;
         }
     }
-
-    #[cfg(test)]
-    fn open(&self) -> usize {
-        lock(&self.inner).channels.len()
-    }
 }
 
 impl Drop for Lease {

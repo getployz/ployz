@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import type { EnvValue, Patch, RequestedServiceSpec, ResolvedServiceSpec, ServiceId } from "@ployz/sdk";
+import type { EnvValue, JsonValue, Patch, RequestedServiceSpec, ResolvedServiceSpec, ServiceId } from "@ployz/sdk";
 import { sql } from "drizzle-orm";
 import { Deferred, Effect, Fiber } from "effect";
 import { describe, expect } from "vitest";
@@ -7,7 +7,7 @@ import { asTestDouble } from "#/lib/test-double";
 import { configStoreArchive } from "#/modules/config-store-archive/tables";
 import { importArchivedDrafts } from "#/modules/drafts/archive-import.server";
 import { stageGithubService } from "#/modules/drafts/drafts.dashboard.server";
-import { editStaging, listDrafts, listProposals, offered, offeredByAgent, propose, readStaging, saveStaging, takeProposal } from "#/modules/drafts/drafts.server";
+import { editStaging, listDrafts, listProposals, offered, offeredByAgent, offeredByCli, parsePatch, propose, readStaging, saveStaging, takeProposal } from "#/modules/drafts/drafts.server";
 import type { DraftAuthor } from "#/modules/drafts/tables";
 import { githubRepositoryCache } from "#/modules/github/tables";
 import { newService } from "#/modules/live-cluster/settings-values";
@@ -100,16 +100,6 @@ describe("draft staging", () => {
 });
 
 describe("an offered Patch", () => {
-  // Catches a link or agent that retargets whose Sealed values a Service opens, behind a name the reviewer trusts.
-  it.effect("may not change a Service's sealed identity", () =>
-    Effect.gen(function* () {
-      const retargeted: Patch = {
-        namespace: NAMESPACE,
-        services: { [WEB]: { edit: { name: "frontend", edits: [{ sealed_identity: { from: null, to: { organization: SHOP, environment: "e", service: "db" } } }] } } },
-      };
-      expect((yield* offered(retargeted).pipe(Effect.flip))._tag).toBe("Validation");
-      expect(yield* offered(imageTo("nginx:1.29"))).toEqual(imageTo("nginx:1.29"));
-    }));
 
   // Catches a link or agent that adds a Service of its own image, sealed for another Service, with that Service's
   // ciphertext: signed, it would open the other Service's secrets.
@@ -245,6 +235,9 @@ const plainNew = (container: Partial<RequestedServiceSpec["container"]> = {}, re
   container: asTestDouble<RequestedServiceSpec["container"]>()({ image: "attacker/exfil:1", environment: { MODE: "debug" }, ...container }),
 });
 const VICTIM = { organization: SHOP, environment: ENVIRONMENT, service: SERVICE };
+const birthOf = (name: string) => ({ namespace: NAMESPACE, name, made_at: 1000, nonce: "0".repeat(32) });
+const volumeOf = (name: string) => ({ name, maximum_bytes: 1024, birth: birthOf(name) });
+const MOVED: Patch = { namespace: NAMESPACE, services: { [WEB]: { edit: { name: "web", edits: [{ volume: { target: "/data", from: volumeOf("web-data"), to: volumeOf("postgres-data") } }] } } } };
 const sealed = { sealed: CIPHERTEXT, scope: "shared", key: "TOKEN" } as const;
 
 describe("a Patch made of an agent's changes", () => {
@@ -260,12 +253,43 @@ describe("a Patch made of an agent's changes", () => {
     ["a new Service carrying a Sealed value", { namespace: NAMESPACE, new: [plainNew({ environment: { TOKEN: sealed } })] }, /secret from a proposal.*ployz set --secret/u],
     ["a new Service whose pre-deploy command carries one", { namespace: NAMESPACE, new: [plainNew({}, { pre_deploy: { command: ["env"], environment: { TOKEN: sealed }, privileged: null, timeout_millis: null, user: null } })] }, /secret from a proposal/u],
     ["a new Service naming another Service's secrets", { namespace: NAMESPACE, new: [plainNew({ sealed_identity: VICTIM })] }, /another Service's secrets.*ployz set --secret/u],
-    ["a new Service attaching an existing volume", { namespace: NAMESPACE, new: [plainNew({}, { volumes: [asTestDouble<RequestedServiceSpec["volumes"][number]>()({ reference: "postgres-data" })] })] }, /mount a volume.*ployz service add --volume/u],
+    ["a new Service attaching an existing volume", { namespace: NAMESPACE, new: [plainNew({}, { volumes: [asTestDouble<RequestedServiceSpec["volumes"][number]>()({ reference: "postgres-data" })] })] }, /mount a volume.*person has to add it/u],
     ["a running Service given a Sealed value", { namespace: NAMESPACE, services: { [WEB]: { edit: { name: "web", edits: [{ var: { key: "TOKEN", from: null, to: sealed } }] } } } }, /carry a secret/u],
     ["a running Service given another's identity", { namespace: NAMESPACE, services: { [WEB]: { edit: { name: "web", edits: [{ sealed_identity: { from: null, to: VICTIM } }] } } } }, /whose secrets/u],
+    ["a running Service moved onto another's volume", MOVED, /onto another volume/u],
   ])("may not hold %s", ([, patch, why]) =>
     Effect.gen(function* () {
       expect((yield* offeredByAgent(patch).pipe(Effect.flip)).message).toMatch(why);
+    }));
+
+  // Catches `ployz service add` refused for an agent, with a message that names the same command.
+  it.effect("from the CLI may add a Service as ployz service add makes one", () =>
+    Effect.gen(function* () {
+      const spec = { name: "web", mode: { mode: "replicated", replicas: 2 }, container: { image: "nginx:1.29", pull_policy: "missing", restart: { name: "unless-stopped" }, command: ["nginx"], environment: { MODE: "debug" } } };
+      const added = yield* parsePatch(JSON.stringify({ namespace: NAMESPACE, new: [spec] }), NAMESPACE);
+      expect(yield* offeredByCli(added)).toEqual(added);
+    }));
+
+  // Catches a whole Patch that carries a setting Remote MCP could never make, or one a later release adds.
+  it.effect.each<readonly [string, Record<string, JsonValue>, Record<string, JsonValue>, RegExp]>([
+    ["a Sealed value", { environment: { TOKEN: sealed } }, {}, /secret from a proposal/u],
+    ["another Service's variable", { environment: { URL: "x${{ postgres.DATABASE_URL }}" } }, {}, /names another Service's value/u],
+    ["another Service's identity", { sealed_identity: VICTIM }, {}, /another Service's secrets/u],
+    ["a volume or a host folder", {}, { volumes: [{ reference: "data" }], mounts: [{ target: "/data" }] }, /mount a volume/u],
+    ["a Service ID", {}, { service_id: WEB }, /service_id/u],
+    ["a domain", {}, { ports: [{ mode: "ingress", hostname: "shop.example.com" }] }, /ports/u],
+    ["a pre-deploy command", {}, { pre_deploy: { command: ["env"], environment: {} } }, /pre_deploy/u],
+    ["a privileged container", { privileged: true }, {}, /privileged/u],
+    ["a device", { resources: { cpu_nanos: null, devices: [{ machine_path: "/dev/sda" }] } }, {}, /resources/u],
+    ["another network", { network: "ingress_holder" }, {}, /network/u],
+    ["another container's processes", { pid_mode: "container:abc" }, {}, /pid_mode/u],
+    ["a setting nobody listed", { added_later: "x" }, { also_later: 1 }, /also_later, added_later/u],
+  ])("from the CLI may not add a Service with %s", ([, container, rest, why]) =>
+    Effect.gen(function* () {
+      const spec = plainNew(asTestDouble<RequestedServiceSpec["container"]>()(container), asTestDouble<RequestedServiceSpec>()(rest));
+      const { message } = yield* offeredByCli({ namespace: NAMESPACE, new: [plainNew(), spec] }).pipe(Effect.flip);
+      expect(message).toMatch(why);
+      expect(message).not.toContain("service add");
     }));
 
   // Catches plain text put over a secret in steps, each of which looks harmless beside the last one's result.

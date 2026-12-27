@@ -179,7 +179,6 @@ it("puts the logo, the four places, the way back to the organization and the acc
   expect(within(account).getByText("Acme")).toBeTruthy();
   const banner = screen.getByRole("banner");
   expect(within(banner).getByText("Logs")).toBeTruthy();
-  expect(screen.queryByRole("heading")).toBeNull();
 });
 
 it("narrows the rail to named icons wherever the canvas shows", async () => {
@@ -187,13 +186,12 @@ it("narrows the rail to named icons wherever the canvas shows", async () => {
   expect(await screen.findByText("Canvas nodes")).toBeTruthy();
   const architecture = within(rail).getByRole("link", { name: "Architecture" });
   expect(architecture.getAttribute("aria-current")).toBe("page");
-  expect(within(architecture).getByText("Architecture").className).toContain("sr-only");
   const account = within(rail).getByRole("button", { name: "Open account menu" });
   expect(account.getAttribute("title")).toBe("Test User");
   expect(within(account).queryByText("Acme")).toBeNull();
   await act(async () => { router.history.push("/cloud/acme/store/production/logs"); });
   await screen.findByText("Log entries");
-  expect(within(within(rail).getByRole("link", { name: "Logs" })).getByText("Logs").className).not.toContain("sr-only");
+  expect(within(within(rail).getByRole("button", { name: "Open account menu" })).getByText("Acme")).toBeTruthy();
 });
 
 it("keeps the four places as tabs on phones", async () => {

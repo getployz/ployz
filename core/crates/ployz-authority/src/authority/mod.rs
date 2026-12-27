@@ -15,6 +15,7 @@ pub mod bucket;
 pub mod copy;
 pub mod coverage;
 pub mod deploy;
+pub mod fill_mount;
 pub mod join;
 pub mod key;
 pub mod keys;

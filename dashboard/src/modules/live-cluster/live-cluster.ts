@@ -22,7 +22,7 @@ const APPROVAL_WINDOW_MS = 10 * 60_000;
 export const VISIT_MS = 15 * 60_000;
 
 /** How long one Server may take to answer before the read goes on without it. */
-const ANSWER_MS = 10_000;
+export const ANSWER_MS = 10_000;
 
 /** This visit's key: random bytes that live only in this page's memory, never in any storage. */
 let visitSecret: Uint8Array<ArrayBuffer> | null = null;
@@ -66,7 +66,7 @@ export async function ask<Answer>(machine: Pick<Machine, "call">, command: strin
   return (await machine.call(command, payload)) as Answer;
 }
 
-const within = <T,>(work: Promise<T>, ms: number) =>
+export const within = <T,>(work: Promise<T>, ms: number) =>
   Promise.race([work, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("The Server didn't answer in time.")), ms))]);
 
 /** The field the generated type skips: a Server's Management Identity as 64 hex digits, which `ployz` dials it by. */

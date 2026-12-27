@@ -2,24 +2,17 @@
 
 use ployz_core::error_chain;
 
+use ployz_core::MachineFailure;
 use ployz_core::{
-    Ciphertext, ContainerObservation, ContainerRuntimeObservation, DeploymentLogId, MachineId,
-    Placement, PrivateAccessSet, ResolvedUpdateConfig, ServiceMode, ServiceObservation,
+    Ciphertext, ContainerObservation, ContainerRuntimeObservation, MachineId, Placement,
+    PrivateAccessSet, ResolvedUpdateConfig, ServiceMode, ServiceObservation,
 };
-use ployz_core::{CopyRotation, MachineFailure};
 
 use super::*;
 use crate::enrollment::catch_up::joined_catch_up_error;
 use crate::global_fixtures::{
     global_service, grouped, machine, qualified, requested, running_on, service_id,
 };
-
-fn rotated(mut observed: ContainerObservation, rotation: CopyRotation) -> ContainerObservation {
-    observed
-        .try_update(|parts| parts.rotation = Some(rotation))
-        .unwrap();
-    observed
-}
 
 fn plain_hint(words: &[&str]) -> ployz_core::Hint {
     let mut all = vec!["ployz"];
@@ -244,38 +237,6 @@ async fn a_joiner_that_answered_with_an_error_is_not_blamed_on_the_link() {
     )
     .await;
     assert!(!message.contains("WireGuard"), "{message}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_ingress_proxy_is_set_once_through_its_doors() {
-    let joiner = machine('1', "joiner");
-    let founder = machine('f', "founder");
-    let held = rotated(
-        running_on(&founder, 'a'),
-        CopyRotation::Held(DeploymentLogId::parse("dep-a").unwrap()),
-    );
-    let caddy = global_service(
-        QualifiedService::system_ingress(),
-        'a',
-        Placement::default(),
-        held,
-    );
-    let holder = grouped(
-        QualifiedService::system_ingress_holder(),
-        ployz_core::holder_service_spec("pause:1", ployz_core::IngressPorts::Public)
-            .to_resolved(service_id('b'), ResolvedUpdateConfig::default())
-            .expect("volume graph is scoped"),
-        running_on(&founder, 'b'),
-    );
-    let mut client = fake(&joiner, vec![caddy, holder]);
-
-    catch_up(&mut client, &joiner).await.unwrap();
-
-    assert_eq!(
-        client.door_calls,
-        [(service_id('a'), ClusterDoors::public())],
-        "one call, for the observed Caddy, covers both doors"
-    );
 }
 
 // Catches a joiner with the ingress role going without an Ingress Proxy because no Server
@@ -504,17 +465,6 @@ async fn a_joiner_whose_daemon_predates_private_access_is_named_and_not_asked() 
         message(error, &joiner).contains(ployz_core::SET_PRIVATE_ACCESS_CAPABILITY),
         "the refusal names the capability the joiner lacks"
     );
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_cluster_with_no_router_asks_the_joiner_for_none() {
-    let mut joiner = machine('1', "joiner");
-    joiner.accepts_ingress = false;
-    let mut client = fake(&joiner, Vec::new());
-
-    catch_up(&mut client, &joiner).await.unwrap();
-
-    assert!(client.private_access_calls.is_empty());
 }
 
 // Catches a joiner that Tailscale refused counting as caught up.

@@ -81,6 +81,11 @@ pub struct PlanOptions {
     #[serde(skip)]
     #[ts(skip)]
     pub tidied: BTreeSet<ServiceName>,
+    /// The ID of each Service that starts again after every Server that ran it stopped
+    /// answering. Never serialized.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub returning: std::collections::BTreeMap<ServiceName, ServiceId>,
     #[serde(skip)]
     #[ts(skip)]
     pub admitted_prune: AdmittedPrune,
@@ -1923,10 +1928,21 @@ pub struct PartwayService {
     pub service: ServiceName,
     /// Every Restore brought the old version back.
     pub restored: bool,
+    /// The Volume the stopped Deploy was moving the Service onto, whose copy may have written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub left: Option<LeftVolume>,
     /// Each Server whose Restore failed, by name, with why.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(optional, as = "Option<BTreeMap<String, String>>")]
     pub failed_on: BTreeMap<String, String>,
+}
+
+/// A move to another Volume that was undone, by the names the Service declares.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct LeftVolume {
+    pub volume: DockerVolumeName,
+    pub back_on: DockerVolumeName,
 }
 
 fn stopped_partway(services: &[PartwayService]) -> String {
@@ -1943,6 +1959,12 @@ fn stopped_partway(services: &[PartwayService]) -> String {
                     .join(", ");
                 format!(
                     "{service}'s last deploy stopped partway, and its old version couldn't be brought back on {on}."
+                )
+            } else if let (true, Some(LeftVolume { volume, back_on })) =
+                (partway.restored, &partway.left)
+            {
+                format!(
+                    "{service}'s last deploy stopped partway. Its old version is back, on {back_on}. Anything written to {volume} stays there."
                 )
             } else if partway.restored {
                 format!("{service}'s last deploy stopped partway. Its old version is back.")
@@ -2557,29 +2579,6 @@ mod tests {
         assert_eq!(
             warning.to_string(),
             "volume observation failed on Server machine-3: target Machine RPC timed out"
-        );
-    }
-
-    #[test]
-    fn compensation_lines_say_what_became_of_each_container_in_order() {
-        let restored = ReplacementCompensation::<String>::OldStopped {
-            stop_new_container: Some(StopAttempt::Stopped),
-            restore_old_container: RestoreAttempt::Restored,
-        };
-        assert_eq!(
-            restored.lines(),
-            [
-                "Stopped the new Container.",
-                "Restored the old Container; it serves again."
-            ]
-        );
-        let held = ReplacementCompensation::<String>::OldStopped {
-            stop_new_container: None,
-            restore_old_container: RestoreAttempt::LeftHeld,
-        };
-        assert_eq!(
-            held.lines(),
-            ["The old Container is left Held by another Deploy."]
         );
     }
 }

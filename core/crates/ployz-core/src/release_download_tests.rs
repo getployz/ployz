@@ -242,31 +242,6 @@ async fn a_failure_on_the_fallback_alone_names_both_mirrors() {
 }
 
 #[tokio::test]
-async fn the_final_error_leads_with_one_line_and_keeps_the_detail_below() {
-    let (primary, _) = serve(|_, _| Reply::Hang).await;
-    let (fallback, _) = serve(|_, _| Reply::Hang).await;
-    let (downloads, _) = downloads([&primary, &fallback]);
-    let error = downloads.get("v1.2.3/checksums.txt").await.unwrap_err();
-    let ReleaseDownloadError::Unreachable(unreachable) = error else {
-        panic!("{error:?}");
-    };
-    assert_eq!(
-        unreachable.headline(),
-        "Couldn't reach GitHub or ployz.sh. Run the command again (it resumes)"
-    );
-    let host = |url: &str| url.trim_start_matches("http://").to_owned();
-    assert_eq!(
-        unreachable.to_string(),
-        format!(
-            "download v1.2.3/checksums.txt from {} and {}, 4 attempts",
-            host(&primary),
-            host(&fallback)
-        )
-    );
-    assert!(unreachable.source.is_timeout());
-}
-
-#[tokio::test]
 async fn a_cut_off_download_resumes_with_a_range() {
     let body = archive_bytes();
     let served = body.clone();

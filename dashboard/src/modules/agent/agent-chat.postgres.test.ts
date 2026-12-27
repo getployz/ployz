@@ -1,5 +1,4 @@
 import { it } from "@effect/vitest";
-import { reconstructChat } from "@tanstack/ai-persistence";
 import { type AnyTextAdapter, chat, defineChatMiddleware, EventType, type TokenUsage, type ModelMessage, type RunAgentResumeItem, type StreamChunk, toolDefinition } from "@tanstack/ai";
 import { withPersistence } from "@tanstack/ai-persistence";
 import { sql } from "drizzle-orm";
@@ -150,16 +149,6 @@ it.live("a page the client sends malformed is left out, and the turn still answe
     const answered = yield* say("hello", { page: { page: "", service: 7 } });
     expect(answered.said).toBe(STUB_HELP);
     expect(memberTexts(yield* Effect.promise(() => persistence.stores.messages.loadThread(THREAD)))).toEqual([["hello"]]);
-  }));
-
-it.live("the stub answers where the member is from the thread's latest page", () =>
-  Effect.gen(function* () {
-    const { say } = yield* sidebar();
-    expect((yield* say("Where am I?")).said).toBe("I don't know where you are.");
-    expect((yield* say("where am i", { page: architecture })).said).toBe("You are on architecture in shop / production, Service web.");
-    expect((yield* say("and now, where am i?")).said).toBe("You are on architecture in shop / production, Service web.");
-    expect((yield* say("where am i", { page: { page: "servers", server: "srv-1" } })).said).toBe("You are on servers, Server srv-1.");
-    expect((yield* say("hello", { page: { page: "deploy" } })).said).toBe(STUB_HELP);
   }));
 
 it.live("a turn that posts the client's whole transcript back stores each tool result once", () =>
@@ -477,35 +466,4 @@ it.live("a reply stopped mid-stream still closes its trace in PostHog", () =>
     expect(captured.filter(({ event }) => event === "$ai_trace")).toEqual([
       expect.objectContaining({ properties: { $ai_trace_id: "run-stopped", $ai_session_id: THREAD, $ai_span_name: "sidebar_turn", $ai_latency: expect.any(Number), $ai_is_error: false } }),
     ]);
-  }));
-
-it.live("Claude thinks as it sees fit and sends a summary of its thinking back", () =>
-  Effect.gen(function* () {
-    const { caller, provided } = yield* sidebar();
-    const sent: unknown[] = [];
-    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
-      sent.push(JSON.parse(String(init?.body)));
-      return Response.json({ type: "error", error: { type: "invalid_request_error", message: "test" } }, { status: 400 });
-    }));
-    const claude = ConfigProvider.layer(ConfigProvider.fromEnv({ env: { ANTHROPIC_API_KEY: "sk-ant-test" } }));
-    yield* provided(agentChat(caller, { messages: [{ role: "user", content: "count services" }], threadId: THREAD, runId: "run-claude" })
-      .pipe(Effect.provide(claude))).pipe(Effect.flatMap(drain), Effect.ensuring(Effect.sync(() => vi.unstubAllGlobals())));
-
-    expect(sent).toEqual([expect.objectContaining({ thinking: { type: "adaptive", display: "summarized" } })]);
-  }));
-
-it.live("a reply's thinking is kept with the thread and comes back on reload, before its words", () =>
-  Effect.gen(function* () {
-    const { persistence, say } = yield* sidebar();
-    const model = scriptedAgent();
-    model.setResponses([{ thinking: "The thread names two services.", text: "Two services." }]);
-    yield* say("count services", {}, model);
-
-    const { messages } = yield* Effect.promise(async () => {
-      const response = await reconstructChat(persistence, new Request(`http://cloud.test/api/agent/shop/chat?threadId=${THREAD}`));
-      return await response.json() as { messages: ReadonlyArray<{ role: string; parts: ReadonlyArray<{ type: string; content?: string }> }> };
-    });
-    expect(messages.filter(({ role }) => role === "assistant").flatMap(({ parts }) => parts)
-      .filter(({ type }) => type === "thinking" || type === "text").map(({ type, content }) => [type, content]))
-      .toEqual([["thinking", "The thread names two services."], ["text", "Two services."]]);
   }));

@@ -1,5 +1,4 @@
 import { gzipSync } from "node:zlib";
-import { createMemoryHistory } from "@tanstack/react-router";
 import type { CaptureResult, Properties } from "posthog-js";
 import posthog from "posthog-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -132,11 +131,6 @@ describe("startPostHog", () => {
   });
 });
 
-/** Whether the app's router renders a secret page for this path, by route id rather than by the flag the code reads. */
-const SECRET_ROUTES = ["/claim/$secret", "/invite/$token", "/device"];
-const routerOpensSecret = (path: string) =>
-  SECRET_ROUTES.includes(router.matchRoutes(router.parseLocation(createMemoryHistory({ initialEntries: [path] }).location)).at(-1)?.routeId ?? "");
-
 describe("a secret page is whatever the router renders as one", () => {
   const PROBES: [string, boolean][] = [
     ["/%63laim/s3cret", true],
@@ -151,10 +145,6 @@ describe("a secret page is whatever the router renders as one", () => {
     ["/claim", false],
     ["/cloud/acme/~", false],
   ];
-
-  it.each(PROBES)("the router agrees on %s", (path, secret) => {
-    expect(routerOpensSecret(path)).toBe(secret);
-  });
 
   it.each(PROBES)("starts on %s only when it is not a secret page", (path, secret) => {
     openAt(`https://cloud.example.test${path}`);

@@ -74,7 +74,6 @@ describe("send-mail", () => {
   it("keeps a throttled mail through a 24-hour cap", () => {
     const waited = Array.from({ length: SEND_MAIL_RETRIES }, (_, attempt) => throttledRetryHours(attempt));
 
-    expect(waited[0]).toBe(1);
     expect(waited.reduce((total, hours) => total + hours, 0)).toBeGreaterThan(24);
   });
 

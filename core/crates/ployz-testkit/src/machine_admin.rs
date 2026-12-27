@@ -124,8 +124,10 @@ impl Cluster {
             .ok_or_else(|| TestkitError::Rpc("missing enrollment snapshot".into()))?;
         // The joiner takes its restrictions from ConfirmJoin, which `confirm` relays.
         let capabilities = (token.runtime.claim(JOIN_TRUST_CAPABILITY) == Claim::Advertises)
-            .then(|| JOIN_TRUST_CAPABILITY.to_owned())
+            .then_some(JOIN_TRUST_CAPABILITY)
             .into_iter()
+            .chain([ployz_core::SET_CLUSTER_DOORS_CAPABILITY])
+            .map(str::to_owned)
             .collect();
         let mut request = RegisterRequest {
             join_approval: None,

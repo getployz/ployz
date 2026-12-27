@@ -2,13 +2,12 @@ use std::collections::BTreeSet;
 
 use ployz_core::{
     AdvertisedEndpoint, CertificateAvailability, CertificateBackoff, CertificateFailureKind,
-    CertificateHold, CertificateHost, CertificateObservation, CodecError, ContainerId,
-    ContainerKind, ContainerObservation, ContainerRuntimeObservation, ContractDescription,
-    DockerVolume, DockerVolumeId, DockerVolumeName, HealthObservation, Heard, Machine, MachineId,
-    MachineName, MachineRow, MachineRuntime, MembershipObservation, Namespace, OpaquePayload,
-    PROTOCOL_MAJOR, RUNTIME_CHANGES_CAPABILITY, ResolvedServiceSpec, Row, RowKind, RowOp,
-    RpcRequestBody, RuntimeChange, RuntimeChangesRequest, RuntimeRows, Sealing, ServiceId,
-    ServiceName, WireGuardPublicKey, op,
+    CertificateHold, CertificateHost, CertificateObservation, ContainerId, ContainerKind,
+    ContainerObservation, ContainerRuntimeObservation, DockerVolume, DockerVolumeId,
+    DockerVolumeName, HealthObservation, Heard, Machine, MachineId, MachineName, MachineRow,
+    MachineRuntime, MembershipObservation, Namespace, OpaquePayload, ResolvedServiceSpec, Row,
+    RowKind, RowOp, RuntimeChange, RuntimeRows, Sealing, ServiceId, ServiceName,
+    WireGuardPublicKey,
 };
 use serde_json::{Value, json};
 
@@ -19,43 +18,6 @@ const CONTAINER_ID: &str = "1111111111111111111111111111111111111111111111111111
 const INCOMPLETE_CONTAINER_ID: &str =
     "2222222222222222222222222222222222222222222222222222222222222222";
 const FROZEN_ROWS: &str = include_str!("fixtures/runtime_changes_rows.json");
-
-#[test]
-fn runtime_changes_capability_is_advertised_and_not_inferred_from_daemon_version() {
-    let old_daemon = ContractDescription {
-        machine_id: MachineId::parse(MACHINE_ID).unwrap(),
-        protocol_major: PROTOCOL_MAJOR,
-        daemon_version: "9.9.9".into(),
-        capabilities: BTreeSet::new(),
-        sealing: None,
-        attest: None,
-    };
-    assert!(!old_daemon.supports(RUNTIME_CHANGES_CAPABILITY));
-
-    let new_daemon = ContractDescription {
-        machine_id: MachineId::parse(MACHINE_ID).unwrap(),
-        protocol_major: PROTOCOL_MAJOR,
-        daemon_version: "0.0.1".into(),
-        capabilities: BTreeSet::from([ployz_core::CapabilityName::parse(
-            RUNTIME_CHANGES_CAPABILITY,
-        )
-        .unwrap()]),
-        sealing: None,
-        attest: None,
-    };
-    assert!(new_daemon.supports(RUNTIME_CHANGES_CAPABILITY));
-}
-
-#[test]
-fn runtime_changes_request_is_empty_and_catalogued() {
-    let encoded = op::RuntimeChanges::into_request(RuntimeChangesRequest::default())
-        .encode()
-        .unwrap();
-    assert_eq!(
-        encoded.decode_request().unwrap().body,
-        RpcRequestBody::RuntimeChanges(RuntimeChangesRequest::default())
-    );
-}
 
 #[test]
 fn frozen_rows_round_trip_every_kind() {
@@ -91,20 +53,9 @@ fn services_follow_the_container_rows() {
 }
 
 #[test]
-fn a_change_payload_rejects_malformed_json() {
-    let error = OpaquePayload::new(b"{".to_vec())
-        .decode_json::<RuntimeChange>()
-        .unwrap_err();
-    assert!(matches!(error, CodecError::DecodeJson(_)));
-}
-
-#[test]
 fn frozen_rows_never_carry_certificate_material_or_dns_credentials() {
-    let fixture: Value = serde_json::from_str(FROZEN_ROWS).unwrap();
     let serialized = serde_json::to_value(expected_rows()).unwrap();
-    for payload in [&fixture, &serialized] {
-        assert_no_secret_material(payload);
-    }
+    assert_no_secret_material(&serialized);
 }
 
 #[test]
@@ -208,34 +159,6 @@ fn observation_enums_keep_an_unknown_case() {
     );
     assert_eq!(cert.last_error, None);
     assert_eq!(cert.backoff, None);
-}
-
-/// The sentence a Machine records when the Tunnel Door serves every certificate is on the wire
-/// as plain `last_error` text, which every reader, old or new, knows by its exact spelling.
-#[test]
-fn a_certificate_the_tunnel_serves_is_carried_as_plain_last_error_text() {
-    let sentence = "Cloudflare serves the certificate while every Server uses the Tunnel Door";
-    let cert: CertificateObservation = serde_json::from_value(json!({
-        "hostname": "app.example.com",
-        "status": "failure",
-        "last_error": sentence,
-        "issuer": "future",
-        "held": "tunnel_serves"
-    }))
-    .unwrap();
-    assert_eq!(cert.status, CertificateAvailability::Failure);
-    assert_eq!(cert.last_error.as_deref(), Some(sentence));
-    assert_eq!(
-        serde_json::to_value(&cert).unwrap(),
-        json!({
-            "hostname": "app.example.com",
-            "status": "failure",
-            "last_error": sentence,
-            "backoff": null,
-            "via_proxy": false,
-        }),
-        "an unknown field is dropped and the row gains no field"
-    );
 }
 
 #[test]

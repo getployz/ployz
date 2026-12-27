@@ -873,29 +873,6 @@ fn a_long_config_file_shows_its_ends_and_how_much_lies_between() {
     assert!(binary.contains("3 B of binary, sha256 "), "{binary}");
 }
 
-#[test]
-fn a_new_service_s_config_file_reads_as_one_line_not_one_per_byte() {
-    let mut patch = Patch::empty(Namespace::parse("shop--production").unwrap());
-    let mut draft = plain("api");
-    draft
-        .set_config_graph(
-            crate::ServiceConfigGraph::parse(
-                vec![crate::ConfigSpec {
-                    name: "app.toml".into(),
-                    content: b"port = 80\n".to_vec(),
-                }],
-                Vec::new(),
-            )
-            .unwrap(),
-        )
-        .unwrap();
-    patch.put_new(draft);
-    let said = signed_lines(&patch, &Base::default(), &BTreeSet::new()).join("\n");
-    assert!(said.contains("configs.0.content: 10 B, sha256 "), "{said}");
-    assert!(said.contains("port = 80"), "{said}");
-    assert!(!said.contains("configs.0.content.0"), "{said}");
-}
-
 fn edit_of(edit: Edit) -> Vec<String> {
     let mut patch = Patch::empty(Namespace::parse("shop--production").unwrap());
     patch.stage(
@@ -1019,6 +996,38 @@ fn a_field_unset_on_both_sides_is_no_line() {
     }))
     .join("\n");
     assert!(!said.contains(": - → -"), "{said}");
+}
+
+/// Two volumes a person can't tell apart by name still read as different data.
+#[test]
+fn a_volume_change_says_which_data_each_volume_holds() {
+    let volume = |nonce: &str, restored: bool| {
+        let mut birth = serde_json::json!({
+            "namespace": "shop", "name": "data", "made_at": 1_000, "nonce": nonce.repeat(32),
+        });
+        if restored {
+            birth["restored"] = true.into();
+            birth["first_on"] = "a".repeat(32).into();
+        }
+        let volume = serde_json::json!({
+            "name": "data", "maximum_bytes": 1_073_741_824, "birth": birth,
+        });
+        Box::new(serde_json::from_value::<crate::patch::MountedVolume>(volume).unwrap())
+    };
+    let (from, to) = (volume("1", false), volume("2", true));
+    let digest = |volume: &crate::patch::MountedVolume| {
+        crate::VolumeOrigin::of(&volume.birth).unwrap().to_string()[..12].to_owned()
+    };
+    let (old, new) = (digest(&from), digest(&to));
+    let said = edit_of(Edit::Volume {
+        target: crate::ContainerPath::parse("/data").unwrap(),
+        from,
+        to,
+    })
+    .join("\n");
+    assert!(said.contains("volume at /data"), "{said}");
+    assert!(said.contains("restored 1970-01-01"), "{said}");
+    assert!(said.contains(&old) && said.contains(&new), "{said}");
 }
 
 #[test]

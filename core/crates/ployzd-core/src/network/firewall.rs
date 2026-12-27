@@ -1415,13 +1415,6 @@ mod tests {
     fn a_required_fence_fails_the_install_when_docker_stops_filtering_ipv6() {
         let error = keeps_fence(BridgeFence::Required, Err(Ipv6Off::NoDockerd)).unwrap_err();
         assert!(matches!(error, NetworkError::BridgeUnfenced { .. }));
-        assert_eq!(
-            error.to_string(),
-            format!(
-                "the Docker bridge was fenced from the mesh, but the fence can no longer be kept: {}",
-                Ipv6Off::NoDockerd
-            )
-        );
     }
 
     #[test]

@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "1de9dc45-aa99-4f0e-acf1-d00995bf50e0",
+  "prevIds": [
+    "d623a1a2-a581-4ef7-a376-7197cbfe4f95"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "draft_patch",
+        "unshipped"
+      ],
+      "writes": [
+        "s|col|public.draft_patch.unshipped",
+        "n|col|public.draft_patch.unshipped",
+        "e|col|public.draft_patch.unshipped"
+      ],
+      "reads": [
+        "n|tbl|public.draft_patch",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "draft_patch",
+        "name": "unshipped",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

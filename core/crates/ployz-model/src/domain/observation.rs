@@ -376,6 +376,13 @@ impl ContainerObservationParts {
         self.r#gen.unwrap_or(Gen::FIRST)
     }
 
+    /// Orders a Service's copies newest first, one out of routing after every routed one.
+    #[must_use]
+    pub fn newest_first(&self) -> impl Ord + use<> {
+        let routed = self.rotation == Some(CopyRotation::In);
+        std::cmp::Reverse((routed, self.copy_gen(), self.created_at_unix_nanos))
+    }
+
     /// The Deploy this Container was created under, from its `ployz.deployment.id` label.
     #[must_use]
     pub fn deploy_label(&self) -> Option<DeploymentLogId> {
@@ -958,47 +965,6 @@ mod tests {
                 actual: ContainerKind::ServiceContainer,
             })
         ));
-    }
-
-    #[test]
-    fn mixed_container_observation_keeps_kind_on_the_wire() {
-        let service = observation(ContainerKind::ServiceContainer);
-        let hook = observation(ContainerKind::PreDeployHook);
-        let service_json = serde_json::to_value(&service).unwrap();
-        let hook_json = serde_json::to_value(&hook).unwrap();
-
-        assert_eq!(service_json.get("kind"), Some(&json!("service_container")));
-        assert_eq!(hook_json.get("kind"), Some(&json!("pre_deploy_hook")));
-        assert_eq!(
-            serde_json::from_value::<ContainerObservation>(service_json).unwrap(),
-            service
-        );
-        assert_eq!(
-            serde_json::from_value::<ContainerObservation>(hook_json).unwrap(),
-            hook
-        );
-    }
-
-    #[test]
-    fn mixed_container_observation_keeps_namespace_and_retained_service_name_on_the_wire() {
-        let service = observation(ContainerKind::ServiceContainer);
-        let json = serde_json::to_value(&service).unwrap();
-
-        assert_eq!(json.get("namespace"), Some(&json!("app")));
-        assert_eq!(json.pointer("/resolved_spec/name"), Some(&json!("api")));
-        assert_eq!(
-            serde_json::from_value::<ContainerObservation>(json).unwrap(),
-            service
-        );
-    }
-
-    #[test]
-    fn mixed_container_observation_rejects_missing_namespace() {
-        let mut json = serde_json::to_value(observation(ContainerKind::ServiceContainer)).unwrap();
-        json.as_object_mut()
-            .expect("observation serializes as an object")
-            .remove("namespace");
-        assert!(serde_json::from_value::<ContainerObservation>(json).is_err());
     }
 
     #[test]

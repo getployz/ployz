@@ -83,25 +83,8 @@ mod tests {
         time::Duration,
     };
 
-    use super::{HostnameProbe, resolve_ingress_addresses};
+    use super::HostnameProbe;
     use crate::{IngressHost, VerifyAnswer};
-
-    #[tokio::test]
-    async fn an_address_literal_resolves_to_itself_whatever_the_port_and_a_failed_lookup_to_nothing()
-     {
-        let literal = IngressHost::parse("127.0.0.1").unwrap();
-        for port in [0, 80] {
-            assert_eq!(
-                resolve_ingress_addresses(&literal, port).await,
-                ["127.0.0.1".parse::<std::net::IpAddr>().unwrap()]
-            );
-        }
-        assert!(
-            resolve_ingress_addresses(&IngressHost::parse("no-such-host.invalid").unwrap(), 80)
-                .await
-                .is_empty()
-        );
-    }
 
     fn serve_once(response: &'static str) -> (SocketAddr, std::thread::JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -138,21 +121,5 @@ mod tests {
         let request = request.join().unwrap();
         assert!(request.starts_with("GET /.well-known/acme-challenge/ployz-verify HTTP/1.1"));
         assert!(request.to_lowercase().contains("host: app.example.com"));
-    }
-
-    #[tokio::test]
-    async fn a_closed_port_is_no_answer() {
-        let address = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap();
-        let probe = HostnameProbe::new(Duration::from_secs(2)).unwrap();
-
-        assert_eq!(
-            probe
-                .answer(&IngressHost::parse("app.example.com").unwrap(), address)
-                .await,
-            VerifyAnswer::NoAnswer
-        );
     }
 }

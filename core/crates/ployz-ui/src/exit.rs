@@ -208,18 +208,4 @@ mod tests {
             assert_eq!(exit_code(&code), expected, "{code}");
         }
     }
-
-    #[test]
-    fn color_is_painted_and_stripped_by_the_stream() {
-        let mut colored = Vec::new();
-        error::write(&mut colored, "Nope.", Some("boom"), &[]).unwrap();
-        let colored = String::from_utf8(colored).unwrap();
-        assert!(colored.contains("\u{1b}["), "{colored:?}");
-        let mut plain = anstream::StripStream::new(Vec::new());
-        error::write(&mut plain, "Nope.", Some("boom"), &[]).unwrap();
-        assert_eq!(
-            String::from_utf8(plain.into_inner()).unwrap(),
-            "error: Nope.\n  cause: boom\n"
-        );
-    }
 }

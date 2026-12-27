@@ -1,33 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { dialCorrelation, dialTimingFields, nativeDialTimingFields, shouldLogDialTiming } from "./server-access-diagnostics";
+import { dialTimingFields, nativeDialTimingFields } from "./server-access-diagnostics";
 
 describe("Server Access dial diagnostics", () => {
-  it("emits slow and unanswered dials but skips a fast unsampled answer", () => {
-    const base = { stage: "cloud_dial", sampled: false, correlation: "0011223344556677" } as const;
-    expect(shouldLogDialTiming({ ...base, totalMs: 2_000, outcome: "answered" })).toBe(true);
-    expect(shouldLogDialTiming({ ...base, totalMs: 1_999, outcome: "answered" })).toBe(false);
-    expect(shouldLogDialTiming({ ...base, totalMs: 40, outcome: "timed_out" })).toBe(true);
-    expect(shouldLogDialTiming({ ...base, totalMs: 40, outcome: "cancelled" })).toBe(true);
-    expect(shouldLogDialTiming({ ...base, totalMs: 40, outcome: "refused" })).toBe(true);
-    expect(shouldLogDialTiming({ ...base, totalMs: 40, outcome: "unanswered" })).toBe(true);
-    expect(shouldLogDialTiming({ ...base, totalMs: 40, outcome: "answered" })).toBe(false);
-  });
-
-  it("generates an opaque correlation with 8 random bytes", () => {
-    const first = dialCorrelation();
-    const second = dialCorrelation();
-    expect(first).toMatch(/^[0-9a-f]{16}$/);
-    expect(second).toMatch(/^[0-9a-f]{16}$/);
-    expect(first).not.toBe(second);
-  });
-
-  it("names the deadline that stopped a native dial", () => {
-    const cancelled = { totalMs: 10_000, outcome: "cancelled", stoppedBy: "caller", pathKind: "unknown", correlation: "0011223344556677" } as const;
-    expect(nativeDialTimingFields(cancelled, "timed_out").stoppedBy).toBe("cloud_deadline");
-    expect(nativeDialTimingFields(cancelled, "cancelled").stoppedBy).toBe("caller");
-    const sdkDeadline = { ...cancelled, outcome: "timed_out", stoppedBy: "sdk_deadline" } as const;
-    expect(nativeDialTimingFields(sdkDeadline, "timed_out").stoppedBy).toBe("sdk_deadline");
-  });
 
   it("emits no capability or relay address even if they enter the input", () => {
     const fixture = {

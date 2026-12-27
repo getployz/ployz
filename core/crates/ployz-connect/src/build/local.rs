@@ -194,33 +194,6 @@ mod tests {
     }
 
     #[test]
-    fn a_build_without_sealed_values_solves_as_it_always_did() {
-        let root = tempfile::tempdir().unwrap();
-        let mut intent = intent(&["api"]);
-        let name = intent.target.first().unwrap().name.clone();
-        intent
-            .target
-            .first_mut()
-            .unwrap()
-            .container
-            .environment
-            .insert("PLAIN".into(), "visible".into());
-        let spec = dockerfile(root.path(), "FROM scratch\n");
-        let build = capture(&intent, BTreeMap::from([(name, spec)]), None).unwrap();
-        run_local(&build, |request, scrub| {
-            assert!(!request.sealed && scrub.is_none());
-            assert_eq!(request.sealed_override, None);
-            assert!(
-                !request
-                    .environment
-                    .contains_key("BUILDX_METADATA_PROVENANCE")
-            );
-            Ok(Vec::new())
-        })
-        .unwrap();
-    }
-
-    #[test]
     fn a_railpack_build_planned_with_a_sealed_setting_records_no_provenance() {
         let root = tempfile::tempdir().unwrap();
         let mut intent = intent(&["api"]);

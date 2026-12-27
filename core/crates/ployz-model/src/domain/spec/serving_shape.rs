@@ -278,35 +278,10 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroU32;
 
     use serde_json::json;
 
-    use crate::{PullPolicy, ResolvedServiceSpec, ServiceId, ServiceMode};
-
-    #[test]
-    fn serving_shape_ignores_service_id_resources_replica_count_and_pull_policy() {
-        let spec: ResolvedServiceSpec = serde_json::from_value(json!({
-            "service_id": "a".repeat(32),
-            "name": "api",
-            "mode": { "mode": "replicated", "replicas": 1 },
-            "container": { "image": "api:1", "pull_policy": "missing" }
-        }))
-        .unwrap();
-        assert_eq!(spec.serving_shape(), spec.to_requested().serving_shape());
-
-        let mut other = spec.clone();
-        other.service_id = ServiceId::parse("b".repeat(32)).unwrap();
-        other.container.resources.memory_bytes = Some(crate::ByteQuantity::try_from(64).unwrap());
-        other.container.pull_policy = PullPolicy::Always;
-        other.mode = ServiceMode::Replicated {
-            replicas: NonZeroU32::new(3).unwrap(),
-        };
-        assert_eq!(spec.serving_shape(), other.serving_shape());
-
-        other.container.image = "api:2".into();
-        assert_ne!(spec.serving_shape(), other.serving_shape());
-    }
+    use crate::ResolvedServiceSpec;
 
     fn mounting(source: serde_json::Value) -> ResolvedServiceSpec {
         serde_json::from_value(json!({

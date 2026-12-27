@@ -345,6 +345,12 @@ export function sealValue(recipient: string, identity: SealedIdentity, key: stri
 /** `plaintext` sealed for `purpose` to the Cluster whose Sealing Key is `cluster`: it opens for that purpose there only. */
 export function sealPlatform(cluster: string, purpose: PlatformPurpose, plaintext: string): string;
 
+/**
+ * The host a login for the registry a person typed is kept under, and whether that registry is known not to run on
+ * Ployz. For any other, a person says so before a login is sealed. Throws an Error for what names no registry.
+ */
+export function registryHost(typed: string): { host: string; hosted: boolean };
+
 /** `login` sealed to the Cluster whose Sealing Key is `cluster`: it opens there only, to pull an image from `host`. */
 export function sealLogin(cluster: string, host: string, login: RegistryAuth): SealedLogin;
 

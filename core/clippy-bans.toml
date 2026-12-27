@@ -14,6 +14,7 @@ ployz-connect = ["tls", "cause-chains", "masked-output", "writer-handouts?", "fo
 ployz-connect-wasm = ["tls"]
 ployz-core = ["tls"]
 ployz-decide = ["tls", "pure-decisions"]
+ployz-dev-features = ["tls"]
 ployz-host = ["tls"]
 ployz-model = ["tls"]
 ployz-project = ["tls"]

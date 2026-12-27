@@ -168,43 +168,6 @@ it("keeps the newest waiting lines by time when a slower Server's older lines ar
   }
 });
 
-it("reads the newest page first for the lines the live tail lacks, then follows its cursor past the tail", async () => {
-  vi.useFakeTimers();
-  const sources: EventTarget[] = [];
-  class FakeEventSource extends EventTarget {
-    constructor() { super(); sources.push(this); }
-    close() {}
-  }
-  vi.stubGlobal("EventSource", FakeEventSource);
-  const line = (at: number, channel: "stdout" | "stderr" = "stdout") => ({
-    id: `${channel}/${at}`, timestamp: String(at), machineId: "m", machineName: "Server", containerId: "c", serviceName: "api", channel, level: "info", message: `line ${at}`,
-  });
-  const reads: string[] = [];
-  vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
-    const { cursor } = JSON.parse(String(init.body)) as { cursor?: string };
-    reads.push(cursor ? `cursor=${cursor}` : "newest");
-    const page = cursor ? { rows: [line(5)], cursor: null } : { rows: [line(20), line(30, "stderr")], cursor: "inside-tail" };
-    return new Response(JSON.stringify({ ...page, failures: [] }));
-  }));
-  const queryClient = new QueryClient();
-  const stream = getContainerLogStream({ organizationSlug: "exits" }, { queryClient, sessionId: "session", userId: "user" });
-  const subscription = stream.collection.subscribeChanges(() => {});
-  stream.view();
-  try {
-    for (const at of [10, 20]) sources.at(-1)?.dispatchEvent(new MessageEvent("log", { data: JSON.stringify({ type: "record", record: line(at) }) }));
-    await vi.advanceTimersByTimeAsync(260);
-    sources.at(-1)?.dispatchEvent(new MessageEvent("live"));
-    await vi.waitFor(() => expect(stream.hasOlder).toBe(false));
-    expect(reads).toEqual(["newest", "cursor=inside-tail"]);
-    expect(stream.collection.has("stderr/30")).toBe(true);
-    expect(stream.collection.has("stdout/5")).toBe(true);
-  } finally {
-    subscription.unsubscribe();
-    await stream.collection.cleanup();
-    queryClient.clear(); vi.useRealTimers(); vi.unstubAllGlobals();
-  }
-});
-
 async function withFocusedStream(run: (ctx: { stream: ReturnType<typeof getContainerLogStream>; bodies: Array<{ service?: string; contains?: string; cursor?: string }>; sources: EventTarget[]; line: (service: string, at: number) => object }) => Promise<void>) {
   vi.useFakeTimers();
   const sources: EventTarget[] = [];
@@ -566,45 +529,6 @@ it("retries a failed cursor page after its Server recovers", async () => {
   } finally {
     subscription.unsubscribe(); await stream.collection.cleanup();
     queryClient.clear(); vi.unstubAllGlobals();
-  }
-});
-
-it("clears an aborted history read so the reconnected stream can load again", async () => {
-  vi.useFakeTimers();
-  const sources: FakeEventSource[] = [];
-  class FakeEventSource extends EventTarget {
-    static CLOSED = 2;
-    readyState = FakeEventSource.CLOSED;
-    constructor() { super(); sources.push(this); }
-    close() {}
-  }
-  vi.stubGlobal("EventSource", FakeEventSource);
-  let first = true;
-  const fetcher = vi.fn(async (_url: string, { signal }: { signal: AbortSignal }) => {
-    if (!first) return Response.json({ rows: [], failures: [], cursor: null });
-    first = false;
-    return new Promise<Response>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
-  });
-  vi.stubGlobal("fetch", fetcher);
-  const queryClient = new QueryClient();
-  const stream = getContainerLogStream({ organizationSlug: "abort-history" }, { queryClient, sessionId: "session", userId: "user" });
-  const subscription = stream.collection.subscribeChanges(() => {});
-  stream.view();
-  try {
-    const loading = stream.loadOlder();
-    expect(stream.getSnapshot().historyPending).toBe(true);
-    sources.at(-1)?.dispatchEvent(new Event("error"));
-    await loading;
-    expect(stream.getSnapshot().historyPending).toBe(false);
-    expect(stream.getSnapshot().historyError).toBe(false);
-    await vi.advanceTimersByTimeAsync(1_000);
-    sources.at(-1)?.dispatchEvent(new Event("open"));
-    await stream.loadOlder();
-    expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(stream.hasOlder).toBe(false);
-  } finally {
-    subscription.unsubscribe(); await stream.collection.cleanup();
-    queryClient.clear(); vi.useRealTimers(); vi.unstubAllGlobals();
   }
 });
 

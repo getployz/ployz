@@ -274,6 +274,18 @@ pub(super) async fn push_rules(client: &mut Client) -> Result<Vec<PushRule>, Rpc
         .collect())
 }
 
+/// The Services of `namespace` a rule deploys by itself.
+pub(crate) async fn ruled(
+    client: &mut Client,
+    namespace: &Namespace,
+) -> Result<BTreeSet<ServiceName>, RpcError> {
+    Ok((listed(client).await?.into_iter())
+        .filter(|rule| rule.body.namespace == *namespace)
+        .flat_map(|rule| rule.body.services)
+        .map(|service| service.name)
+        .collect())
+}
+
 /// Build and deploy `push` under each rule the Servers hold for its branch.
 pub(super) async fn push(
     client: &mut Client,
@@ -425,17 +437,21 @@ pub(super) async fn follow(
         let mut specs = Vec::new();
         let mut proofs = RuleProofs::default();
         let mut unpinned = Vec::new();
-        for service in &rule.body.services {
-            if !running.contains(&(rule.body.namespace.clone(), service.name.clone())) {
-                continue;
-            }
-            let Some(mut spec) = rule.templates.get(&service.name).cloned() else {
-                continue;
-            };
-            let Some(tag) = tag_of(&spec.container.image) else {
-                continue;
-            };
-            match crate::image::pin_public(tag).await {
+        let followed: Vec<_> = (rule.body.services.iter())
+            .filter(|service| {
+                running.contains(&(rule.body.namespace.clone(), service.name.clone()))
+            })
+            .filter_map(|service| {
+                let spec = rule.templates.get(&service.name)?;
+                Some((service, spec.clone(), tag_of(&spec.container.image)?))
+            })
+            .collect();
+        let pinned = futures_util::future::join_all(
+            (followed.iter()).map(|(.., tag)| crate::image::pin_image(client, tag)),
+        )
+        .await;
+        for ((service, mut spec, _), pinned) in followed.into_iter().zip(pinned) {
+            match pinned {
                 Ok(pinned) => spec.container.image = pinned.as_str().to_owned(),
                 Err(error) => {
                     unpinned.push(format!("{}: {error}", service.name));

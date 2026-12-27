@@ -175,33 +175,43 @@ pub fn confirm<E: From<PromptError>>(
     refusal: impl FnOnce(Unasked) -> E,
     declined: &str,
 ) -> Result<(), E> {
-    let term = terminal(asking(refusal)?).map_err(PromptError::from)?;
-    let answer = ask(&term, |term| {
-        Confirm::new()
-            .with_prompt(mask(question))
-            .default(false)
-            .interact_on_opt(term)
-    })?;
-    if answer == Some(true) {
-        Ok(())
-    } else {
-        Err(decline(declined))
+    match yes_or_no(question, false, refusal)? {
+        Some(true) => Ok(()),
+        Some(false) | None => Err(decline(declined)),
     }
 }
 
+/// Ask a yes/no question that defaults to yes. Esc or Ctrl-C declines.
 pub fn agree<E: From<PromptError>>(
     question: &str,
     refusal: impl FnOnce(Unasked) -> E,
     declined: &str,
 ) -> Result<bool, E> {
+    yes_or_no(question, true, refusal)?.ok_or_else(|| decline(declined))
+}
+
+/// Ask a yes/no question that defaults to no, where the command goes on without it. Esc or
+/// Ctrl-C declines.
+pub fn offer<E: From<PromptError>>(
+    question: &str,
+    refusal: impl FnOnce(Unasked) -> E,
+    declined: &str,
+) -> Result<bool, E> {
+    yes_or_no(question, false, refusal)?.ok_or_else(|| decline(declined))
+}
+
+fn yes_or_no<E: From<PromptError>>(
+    question: &str,
+    default: bool,
+    refusal: impl FnOnce(Unasked) -> E,
+) -> Result<Option<bool>, E> {
     let term = terminal(asking(refusal)?).map_err(PromptError::from)?;
-    let answer = ask(&term, |term| {
+    ask(&term, |term| {
         Confirm::new()
             .with_prompt(mask(question))
-            .default(true)
+            .default(default)
             .interact_on_opt(term)
-    })?;
-    answer.ok_or_else(|| decline(declined))
+    })
 }
 
 pub fn input<T, ParseErr: std::fmt::Display, E: From<PromptError>>(

@@ -33,9 +33,8 @@ async fn exec_service_logs_and_machine_logs_cross_a_real_two_machine_cluster() {
     .unwrap();
     let service_id = ServiceId::random();
     let spec = service_spec(&service_id);
-    let mut created = Vec::new();
     for machine in [&machines[0], &machines[0], &machines[1]] {
-        let container = containers::run(
+        containers::run(
             &client,
             machine.id,
             ContainerKind::ServiceContainer,
@@ -44,7 +43,6 @@ async fn exec_service_logs_and_machine_logs_cross_a_real_two_machine_cluster() {
         )
         .await
         .unwrap();
-        created.push(container);
     }
     let observed = wait_for_service(&mut client, &service_id, 3).await;
 
@@ -208,7 +206,6 @@ async fn exec_service_logs_and_machine_logs_cross_a_real_two_machine_cluster() {
             &tokio_util::sync::CancellationToken::new(),
         )
         .await;
-    assert_eq!(created.len(), 3);
 }
 
 async fn assert_service_logs(

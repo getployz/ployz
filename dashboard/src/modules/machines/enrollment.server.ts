@@ -64,7 +64,8 @@ const admittingServerUnavailable = () => new Unavailable({
 /** The capability whose refusal says a joiner's Ployz can't keep a Cluster's declared Doors. */
 const DOORS_CAPABILITY = "ployz.cluster.doors.v1";
 
-export const CANNOT_KEEP_DOORS = ENROLLMENT_REFUSALS.cannot_keep_doors;
+/** The capability whose refusal says a joiner's Ployz can't read a Cluster's registry logins. */
+const REGISTRY_LOGIN_CAPABILITY = "ployz.registry.login.v1";
 
 /** A founding stage's answer while Cloud can't reach the Server; the Server retries it until its own wait ends. */
 const cantReachServer = (cause: unknown) => new Unavailable({
@@ -730,6 +731,9 @@ export const enrollMachine = Effect.fn("MachineEnrollment.enrollMachine")(
           const cannotKeepDoors = Schema.is(Schema.Struct({
             details: Schema.Struct({ capability: Schema.Literal(DOORS_CAPABILITY) }),
           }))(error.cause);
+          const cannotReadLogins = Schema.is(Schema.Struct({
+            details: Schema.Struct({ capability: Schema.Literal(REGISTRY_LOGIN_CAPABILITY) }),
+          }))(error.cause);
           const identityConflict = Schema.is(Schema.Struct({
             details: Schema.Struct({ reason: Schema.Literal("identity_conflict") }),
           }))(error.cause);
@@ -737,6 +741,8 @@ export const enrollMachine = Effect.fn("MachineEnrollment.enrollMachine")(
             ? refuse("forgotten")
             : cannotKeepDoors
             ? refuse("cannot_keep_doors")
+            : cannotReadLogins
+            ? refuse("cannot_read_logins")
             : identityConflict
             ? refuse("identity_conflict")
             : alreadyAdmitted

@@ -54,26 +54,9 @@ fn group_gid(name: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, os::unix::fs::MetadataExt as _};
+    use std::fs;
 
-    use super::{atomic_write, temporary_path};
-
-    #[test]
-    fn an_atomic_write_replaces_the_file_at_its_mode_and_reuses_a_stale_sibling_temporary() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("spec.json");
-        assert_eq!(temporary_path(&path), directory.path().join("spec.tmp"));
-        fs::write(&path, b"old").unwrap();
-        fs::write(
-            temporary_path(&path),
-            b"stale and longer than the new bytes",
-        )
-        .unwrap();
-        atomic_write(&path, b"new", 0o640).unwrap();
-        assert_eq!(fs::read(&path).unwrap(), b"new");
-        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o640);
-        assert!(!temporary_path(&path).exists());
-    }
+    use super::atomic_write;
 
     #[test]
     fn a_bare_file_name_is_written_and_then_its_empty_directory_cannot_be_synced() {

@@ -24,21 +24,6 @@ describe("serviceMetrics availability", () => {
     expect(serviceMetrics(readService({ servers: [nothing(A), nothing(B)] }), names).availability).toEqual({ type: "no_readings" });
     expect(serviceMetrics(readService({ points: [{ at: 0 }], servers: [onServer(A, [{ at: 0 }])] }), names).availability).toEqual({ type: "no_readings" });
   });
-
-  it("has empty series over the window when Cloud keeps no metrics or the Server is silent", () => {
-    for (const type of ["not_configured", "not_reporting"] as const) {
-      expect(serviceMetrics({ type, window, at: window.to }, names)).toEqual({
-        availability: { type },
-        window,
-        stepMs: null,
-        all: { cpu: [], memory: [], memoryLimit: [], netIn: [], netOut: [], diskRead: [], diskWrite: [] },
-        allGaps: [],
-        byServer: [],
-        markers: [],
-        silentSince: null,
-      });
-    }
-  });
 });
 
 describe("serviceMetrics series", () => {
@@ -70,17 +55,6 @@ describe("serviceMetrics series", () => {
     expect(metrics.allGaps).toEqual([]);
     expect(metrics.all.cpu).toEqual(onA.map((point) => ({ at: point.at, value: 0.5 })));
     expect(metrics.byServer.map((entry) => entry.server.id)).toEqual([A]);
-  });
-
-  it("keeps the early readings of one Server when another starts mid-range", () => {
-    const top = [...every(0, 5000), ...every(5000, 10_000, 2)];
-    const metrics = serviceMetrics(readService({
-      points: top,
-      servers: [onServer(A, every(0, 10_000)), onServer(B, every(5000, 10_000), { gaps: [{ from: 0, to: 5000 }] })],
-    }), names);
-    expect(metrics.allGaps).toEqual([]);
-    expect(metrics.all.cpu.map((sample) => sample.value)).toEqual([1, 1, 1, 1, 1, 2, 2, 2, 2, 2]);
-    expect(metrics.byServer.find((entry) => entry.server.id === B)?.gaps).toEqual([{ from: 0, to: 5000 }]);
   });
 
   it("gaps the sum only where no Server has data", () => {

@@ -20,7 +20,7 @@ export type FleetState =
 
 type LiveCluster = { readonly organizationSlug: string; readonly state: FleetState; readonly connect: () => void; readonly sealed: Set<string> };
 
-const Context = createContext<LiveCluster | null>(null);
+export const LiveClusterContext = createContext<LiveCluster | null>(null);
 
 export function LiveClusterProvider({ organizationSlug, children }: { organizationSlug: string; children: ReactNode }) {
   const [state, setState] = useState<FleetState>({ kind: "locked" });
@@ -65,11 +65,11 @@ export function LiveClusterProvider({ organizationSlug, children }: { organizati
   useEffect(() => () => void opened.current?.close(), []);
 
   const value = useMemo(() => ({ organizationSlug, state, connect, sealed }), [organizationSlug, state, connect, sealed]);
-  return <Context.Provider value={value}>{children}</Context.Provider>;
+  return <LiveClusterContext.Provider value={value}>{children}</LiveClusterContext.Provider>;
 }
 
 export function useLiveCluster(): LiveCluster {
-  const value = useContext(Context);
+  const value = useContext(LiveClusterContext);
   if (value === null) throw new Error("useLiveCluster needs a LiveClusterProvider.");
   return value;
 }

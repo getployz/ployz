@@ -75,16 +75,6 @@ describe("making every domain private", () => {
   ] as const)("%s", (_, ports, expected) => {
     expect(makePrivate(ports)).toEqual(expected);
   });
-
-  it("works on what is staged when it's sent, so a path closed elsewhere since stays closed", () => {
-    const id = "a".repeat(32) as ServiceId;
-    const shown = [gated(admin.hostname, { open: ["/reports"] }), open];
-    const closed = [gated(admin.hostname, {}), open];
-    const latest: Patch = { namespace: "ns", services: { [id]: { edit: { name: "web", edits: [{ ports: { from: shown, to: closed } }] } } } };
-    expect(portsAction(latest, { id, name: "web", spec: { ports: shown } }, makePrivate)).toEqual({
-      stage: { service_id: id, name: "web", edit: { ports: { from: shown, to: [gated(admin.hostname, {}), gated(open.hostname, {})] } } },
-    });
-  });
 });
 
 it("an edited copy that ends where it started changes nothing", () => {

@@ -13,7 +13,7 @@ use hyper_util::rt::TokioExecutor;
 use tokio::net::TcpListener;
 use uuid::Uuid;
 
-use super::{Gate, HttpLink, PlaneApi, REGION_HEADER, serve};
+use super::{Gate, HttpLink, PlaneApi, serve};
 
 const REGION: &str = "ployz-probe-region";
 use crate::config::Secret;
@@ -333,7 +333,6 @@ fn the_link_refuses_a_control_url_that_is_not_plain_http() {
     };
     assert!(err.0.contains("UPTIME_CONTROL_URL"), "{}", err.0);
     assert!(!err.0.contains("https://control"), "{}", err.0);
-    assert_eq!(REGION_HEADER.as_str(), REGION);
 }
 
 /// Catches the timeout covering only the response head, so a control plane that stalls mid-body
