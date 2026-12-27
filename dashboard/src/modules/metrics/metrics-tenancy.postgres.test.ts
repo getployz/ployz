@@ -366,7 +366,15 @@ const startReads = async () => {
 
 /** The metrics reads since `started`, each with the rows ClickHouse read for it, most first. */
 const readsSince = async (started: string) => {
-  await send("SYSTEM FLUSH LOGS");
+  // ClickHouse can answer a query before it logs its finish, but never before its start.
+  await vi.waitFor(async () => {
+    await send("SYSTEM FLUSH LOGS");
+    const counts = await send(`SELECT countIf(type = 'QueryStart'), countIf(type = 'QueryFinish') FROM system.query_log
+      WHERE query_start_time_microseconds >= fromUnixTimestamp64Micro(${started}) AND Settings['readonly'] = '2' FORMAT TSV`);
+    const [begun, finished] = counts.trim().split("\t").map(Number);
+    expect(begun).toBeGreaterThan(0);
+    expect(finished).toBe(begun);
+  }, { timeout: 10_000, interval: 100 });
   const text = await send(`SELECT read_rows, substring(query, 1, 160) FROM system.query_log WHERE type = 'QueryFinish' AND query_start_time_microseconds >= fromUnixTimestamp64Micro(${started})
     AND hasAny(tables, ['otel.otel_metrics_sum', 'otel.otel_metrics_gauge']) AND Settings['readonly'] = '2' ORDER BY read_rows DESC FORMAT TSV`);
   return text.trim().split("\n").map((line) => ({ rows: Number(line.split("\t")[0]), query: line }));
