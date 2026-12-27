@@ -36,7 +36,7 @@ export function LiveEnvironment({ namespace, children }: { namespace: string; ch
       <div className="canvas-graph" inert={deploy.detailsOpen}>
         {!live.data.complete ? (
           <p className="absolute inset-x-0 top-2 z-10 mx-auto w-fit rounded-md border bg-background px-3 py-1 text-sm text-warning">
-            {live.data.unanswered.map((server) => `${server.name} didn't answer: ${server.problem}`).join(" ")}
+            {live.data.unanswered.map((server) => server.problem === null ? `Still connecting to ${server.name}.` : `${server.name} didn't answer: ${server.problem}`).join(" ")}
           </p>
         ) : null}
         <div className="absolute top-3 left-3 z-10 flex flex-wrap gap-2">

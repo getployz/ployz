@@ -1,0 +1,31 @@
+// @vitest-environment jsdom
+
+import type { Machine } from "@ployz/sdk/browser";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { Fleet } from "./live-cluster";
+import { liveNamespaceQuery } from "./live-cluster.queries";
+
+beforeEach(() => void vi.useFakeTimers());
+afterEach(() => void vi.useRealTimers());
+
+const NAMESPACE = "shop--prod";
+const fleetOf = (containers: () => readonly { kind: string; namespace: string }[], settled: boolean) => {
+  const machine = { call: async (command: string) => command === "list_containers" ? { containers: containers() } : {} } as Machine;
+  return new Fleet([{ id: "one", name: "one", region: null, machine, problem: null }], null, settled, "visit");
+};
+
+it("keeps the page while a grown Fleet is read, and doesn't hammer Servers whose read keeps failing", async () => {
+  let reads = 0;
+  // A copy without a spec, which no read gets past.
+  const failing = fleetOf(() => { reads += 1; return [{ kind: "service_container", namespace: NAMESPACE }]; }, true);
+  const observer = new QueryObserver(new QueryClient({ defaultOptions: { queries: { retry: false } } }), liveNamespaceQuery(fleetOf(() => [], false), NAMESPACE));
+  const stop = observer.subscribe(() => {});
+  await vi.advanceTimersByTimeAsync(100);
+  observer.setOptions(liveNamespaceQuery(failing, NAMESPACE));
+  expect(observer.getCurrentResult().data).toMatchObject({ namespace: NAMESPACE, services: [] });
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(reads).toBeGreaterThan(0);
+  expect(reads).toBeLessThan(6);
+  stop();
+});
