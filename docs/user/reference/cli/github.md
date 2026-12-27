@@ -77,7 +77,7 @@ ployz github rule [OPTIONS] [COMMAND]
 ```
 
 ```text
-Turning it back on is a deploy you sign.
+Anyone who can push to a branch that deploys on push can change what runs.
 ```
 
 ## ployz github rule end
