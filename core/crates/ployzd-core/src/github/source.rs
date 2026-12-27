@@ -25,7 +25,9 @@ const CODELOAD: &str = "codeload.github.com";
 pub enum SourceError {
     #[error("{git_ref} is not a branch name")]
     Ref { git_ref: String },
-    #[error("GitHub names the signed repository {named} now, not {repository}. Deploy again.")]
+    #[error(
+        "GitHub names the signed repository {named} now, not {repository}. Change a setting of a Service that deploys from it and deploy, to approve the new name."
+    )]
     Renamed { repository: String, named: String },
     #[error(
         "The repository moved to another GitHub owner since the automatic deploy rule was approved"

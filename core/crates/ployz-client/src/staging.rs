@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use std::sync::Arc;
 
-use ployz_core::authority::{CommitSha, ServiceSource};
+use ployz_core::authority::{CommitSha, RepositoryName, ServiceSource};
 use ployz_core::patch::{Patch, PatchError};
 use ployz_core::{Namespace, RpcErrorCode, SealingPublicKey, ServiceName};
 use reqwest::Method;
@@ -58,6 +58,18 @@ struct Saved {
     revision: u64,
     #[serde(default)]
     sources: BTreeMap<ServiceName, ServiceSource>,
+}
+
+#[derive(Deserialize)]
+struct Connected {
+    repositories: Vec<Repository>,
+}
+
+#[derive(Deserialize)]
+struct Repository {
+    repository: String,
+    #[serde(default)]
+    repository_id: Option<u64>,
 }
 
 /// How shipping a Service's newest code goes in Ployz Cloud.
@@ -455,6 +467,25 @@ impl Staging {
             Self::Files(_) => Ok(BTreeMap::new()),
             Self::Inbox(inbox) => Ok(inbox.saved(namespace).await?.sources),
         }
+    }
+
+    /// What GitHub calls each repository the Organization connected. None when Ployz Cloud
+    /// doesn't say, as an older one doesn't: a rule then keeps the name it was signed with.
+    pub async fn repositories(&self) -> Vec<RepositoryName> {
+        let Self::Inbox(inbox) = self else {
+            return Vec::new();
+        };
+        let read = refusable_operation::<Connected>(&inbox.credential, Method::GET, "github", None);
+        (read.await.map(|connected| connected.repositories))
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|named| {
+                Some(RepositoryName {
+                    repository_id: named.repository_id?,
+                    repository: named.repository,
+                })
+            })
+            .collect()
     }
 
     /// Ask Ployz Cloud to build and deploy the newest commit of `service`'s branch, or, without

@@ -11,7 +11,6 @@ export const GITHUB_BUILDER_COMMIT = "338f9275bb08e04068951e81ee81b2a82c383d5c";
  * The workflow a repository under an automatic deploy rule runs. A push to any branch, not a tag, builds, and each
  * Server checks the branch against the rule. The run talks to the rule's Servers directly, with no Cloud in between:
  * `PLOYZ_CLUSTER`, a repository variable only its admins can set, names the Cluster and the Server it checks in with.
- * Setting `PLOYZ_BRANCH` skips pushes to other branches.
  */
 export const GITHUB_RULE_WORKFLOW = `name: Ployz build
 on:
@@ -27,4 +26,5 @@ jobs:
     uses: getployz/build/.github/workflows/build.yml@${GITHUB_BUILDER_COMMIT}
     with:
       cluster: \${{ vars.PLOYZ_CLUSTER }}
+      runner: \${{ vars.PLOYZ_RUNNER || 'ubuntu-latest' }}
 `;

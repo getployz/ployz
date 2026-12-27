@@ -31,10 +31,10 @@ use crate::connect::Client;
 use crate::deploy::lease::{Held, LeaseAsk, LeaseCalls, LeaseError, Leases};
 use crate::deploy::pipeline::{CensusTail, Rows, read_rows};
 use crate::deploy::{Approvals, Approved, DeployError, DeployPlan, RuleProofs, cleanup::fresh_run};
-use crate::drive::rules::{RuleHandedOut, RuleMissed};
+use crate::drive::rules::{HeldRules, RuleHandedOut, RuleMissed};
 use crate::image::{PinError, pin_image};
 use crate::lost::Copies;
-use crate::push_rules::{self, Landing, SignedRule};
+use crate::push_rules::{self, Before, Landing, PushTerms, SignedRule};
 
 /// How long a Server keeps this run's lease without a renewal: past a re-plan's read of
 /// every Server and its registry lookups, which renew nothing.
@@ -101,6 +101,10 @@ pub enum PatchDeployError {
     Changed { service: ServiceName },
     #[error(transparent)]
     Rule(#[from] RuleDraftError),
+    #[error(
+        "What this deploy signs for deploy on push changed since it was shown. Nothing was signed or deployed."
+    )]
+    RulesChanged,
     /// The next push would deploy the settings of the rule the Servers still hold.
     #[error(
         "No Server saved what a push deploys, so nothing was deployed{}",
@@ -125,6 +129,7 @@ impl crate::coded::Coded for PatchDeployError {
             | Self::AutoDeploys { .. }
             | Self::VolumeElsewhere { .. }
             | Self::Changed { .. }
+            | Self::RulesChanged
             | Self::Rule(_) => Code::Conflict,
             Self::Fill { source, .. } => source.code.clone(),
             Self::UnboundBuild { .. } => Code::InvalidArgument,
@@ -157,6 +162,7 @@ impl crate::coded::Coded for PatchDeployError {
             Self::RuleUnheld { missed } => Some(serde_json::json!({ "missed": missed })),
             Self::Read(_)
             | Self::NoCluster
+            | Self::RulesChanged
             | Self::Pin(_)
             | Self::Sign(_)
             | Self::Plan(_)
@@ -176,6 +182,8 @@ pub struct Beside {
     pub placed: BTreeSet<ServiceId>,
     /// Those to start again, each as it last ran. A person agreed to each one.
     pub returning: Vec<ResolvedServiceSpec>,
+    /// What it signs for deploy on push.
+    pub push: PushTerms,
 }
 
 /// Whether a plan places a Service with a copy that isn't well, which restarts its copies.
@@ -255,11 +263,14 @@ impl Unread {
         let Rows::Read(view) = read_rows(client).await else {
             return BTreeMap::new();
         };
-        let unread: BTreeSet<MachineId> = (self.failures.iter())
+        ran_under(&view, &self.servers(), namespace, names)
+    }
+
+    fn servers(&self) -> BTreeSet<MachineId> {
+        (self.failures.iter())
             .map(|failure| failure.machine_id)
             .chain(self.omitted.iter().copied())
-            .collect();
-        ran_under(&view, &unread, namespace, names)
+            .collect()
     }
 }
 
@@ -312,6 +323,18 @@ fn clear(
         }
     }
     clear
+}
+
+/// What the Servers show of one Service, those that didn't answer by what they last ran.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Sighting {
+    /// A copy runs, or isn't known to have been stopped by a person.
+    Present,
+    /// No copy runs, and a person stopped the newest.
+    Stopped,
+    Nowhere,
+    /// Nowhere, but nobody can tell what a Server that didn't answer ran.
+    Unknown,
 }
 
 /// Where a switch onto a Volume has a Service, by the copies the Servers show of it.
@@ -443,6 +466,32 @@ impl Observed {
         (self.copies.get(namespace).into_iter().flatten())
             .map(|copy| &copy.resolved_spec)
             .any(|spec| spec.service_id == id || spec.name == *name)
+    }
+
+    /// What the Servers show of `name` in `namespace`.
+    pub(crate) fn sighting(&self, namespace: &Namespace, name: &ServiceName) -> Sighting {
+        let silent = self.silent();
+        let last_seen = (self.rows.iter())
+            .flat_map(|rows| rows.containers())
+            .filter(|copy| silent.contains(&copy.machine_id) && copy.namespace == *namespace)
+            .filter(|copy| copy.kind == ployz_core::ContainerKind::ServiceContainer);
+        let mut copies: Vec<_> = (self.copies.get(namespace).into_iter().flatten())
+            .chain(last_seen)
+            .filter(|copy| copy.resolved_spec.name == *name)
+            .collect();
+        copies.sort_by_key(|copy| copy.newest_first());
+        let Some(newest) = copies.first() else {
+            return match self.last_ran(namespace) {
+                None => Sighting::Unknown,
+                Some(last) if last.ran_service(name) => Sighting::Present,
+                Some(_) => Sighting::Nowhere,
+            };
+        };
+        let by_a_person = newest.stopped && newest.handed_off.is_none();
+        match by_a_person && running(&copies).is_empty() {
+            true => Sighting::Stopped,
+            false => Sighting::Present,
+        }
     }
 
     /// The Services of `namespace` that still run a replaced copy beside the newest version.
@@ -744,7 +793,7 @@ pub(crate) trait Fleet: LeaseCalls {
     /// The Services of `namespace` a rule deploys by itself.
     async fn ruled(&mut self, namespace: &Namespace) -> Result<BTreeSet<ServiceName>, RpcError>;
     /// Every automatic deploy rule the Servers hold, ended ones too.
-    async fn rules(&self) -> Result<Vec<RuleInstall>, RpcError>;
+    async fn rules(&self) -> Result<HeldRules, RpcError>;
     /// Hand each of `rules` to every Server it names.
     async fn hold(&self, rules: Vec<RuleInstall>) -> Result<Vec<RuleHandedOut>, RpcError>;
     /// Ask `machine` to fill a new Volume: the same request again reads how far it is.
@@ -886,8 +935,9 @@ impl Fleet for Live<'_> {
         crate::drive::rules::ruled(self.client, namespace).await
     }
 
-    async fn rules(&self) -> Result<Vec<RuleInstall>, RpcError> {
-        crate::drive::rules::held(&mut self.client.clone()).await
+    async fn rules(&self) -> Result<HeldRules, RpcError> {
+        let silent = self.unread.servers();
+        crate::drive::rules::held(&mut self.client.clone(), silent).await
     }
 
     async fn hold(&self, rules: Vec<RuleInstall>) -> Result<Vec<RuleHandedOut>, RpcError> {
@@ -1248,8 +1298,8 @@ pub(crate) async fn run<F: Fleet>(
     let mut leased = BTreeSet::new();
     let mut replans = 0;
     let run_seed = placement_seed();
-    let (overlay, planned, running) = loop {
-        let (overlay, mut planned, running) = match plan(
+    let (overlay, planned, before) = loop {
+        let (overlay, mut planned, before) = match plan(
             fleet,
             patch,
             first_copies,
@@ -1273,7 +1323,7 @@ pub(crate) async fn run<F: Fleet>(
             planned.touched.extend(fleet.every());
         }
         if planned.touched.is_subset(&leased) {
-            break (overlay, planned, running);
+            break (overlay, planned, before);
         }
         release(fleet, leases.take()).await;
         if replans == REPLANS {
@@ -1298,9 +1348,9 @@ pub(crate) async fn run<F: Fleet>(
     let fleet: &F = fleet;
     let landing = Landing {
         namespace,
-        running,
+        before,
         overlay: &overlay,
-        added: Vec::new(),
+        terms: &beside.push,
     };
     let approving = approved(fleet, cluster, approval, landing);
     let (versions, rules) = match renewing(fleet, &mut leases, approving).await {
@@ -1377,7 +1427,7 @@ fn placement_seed() -> u64 {
 }
 
 /// What a Patch lands as, its plan, and what the Servers ran before it.
-type Landed<P> = (Overlay, Planned<P>, Vec<ResolvedServiceSpec>);
+type Landed<P> = (Overlay, Planned<P>, Before);
 
 /// Land `patch` on what the Servers run now, pin its tags, and plan its Deploy. `None`
 /// when the Patch names nothing to deploy and nothing is beside it.
@@ -1457,7 +1507,7 @@ async fn plan<F: Fleet>(
             volumes: planned.births,
         });
     }
-    Ok(Some((overlay, planned, push_rules::running(&base))))
+    Ok(Some((overlay, planned, Before::of(&base))))
 }
 
 /// One version per target, signed by `signer`: a person's full-access key, whose version

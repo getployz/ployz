@@ -125,7 +125,8 @@ fn a_kept_preview_rule_for_the_same_parent_signs_its_next_generation() {
     let next =
         AutoDeployRule::draft_preview(&serde_json::from_value(with.clone()).unwrap(), terms(5))
             .unwrap();
-    assert_eq!((next.rule, next.generation), (first.rule, 2));
+    assert_eq!(next.rule, first.rule);
+    assert!(next.generation > first.generation);
     with["parent"] = json!("22222222-2222-4222-8222-222222222222");
     let other =
         AutoDeployRule::draft_preview(&serde_json::from_value(with).unwrap(), terms(5)).unwrap();

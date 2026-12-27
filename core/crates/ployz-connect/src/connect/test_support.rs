@@ -244,12 +244,13 @@ impl Connector for Fleet {
 }
 
 fn contract(machine_id: ployz_core::MachineId) -> ployz_core::RpcResponse {
+    let builds = ployz_core::CapabilityName::parse(ployz_core::BUILD_SOURCE_HELD_RULE_CAPABILITY);
     ployz_core::RpcResponse::from(ployz_core::ContractDescription {
         attest: None,
         machine_id,
         protocol_major: ployz_core::PROTOCOL_MAJOR,
         daemon_version: "fixture".into(),
-        capabilities: Default::default(),
+        capabilities: [builds.unwrap()].into(),
         sealing: None,
     })
 }

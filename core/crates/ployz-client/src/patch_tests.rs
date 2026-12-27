@@ -3,9 +3,7 @@ use std::sync::Mutex;
 
 use ployz_core::authority::Signer;
 use ployz_core::authority::fill_mount::{FillMount, FillMountTerms};
-use ployz_core::authority::{
-    AddedFromGithub, RuleInstall, RulesAsked, ServiceSource, Signed, SignerKey,
-};
+use ployz_core::authority::{RuleInstall, Signed, SignerKey};
 use ployz_core::patch::{Base, Change, Edit, MountedVolume, Patch, overlay};
 use ployz_core::{
     AcquireDeployLeaseRequest, CopyRotation, DeployIntent, DeployLeaseAcquired, DeployLeaseId,
@@ -22,8 +20,8 @@ use super::{
 };
 use crate::deploy::Approvals;
 use crate::deploy::lease::{Held, LeaseCalls};
-use crate::drive::rules::{RuleHandedOut, RuleMissed};
-use crate::global_fixtures::{machine as fixture, requested, running_on, service_id};
+use crate::drive::rules::{HeldRules, RuleHandedOut, RuleMissed};
+use crate::global_fixtures::{covering, machine as fixture, requested, running_on, service_id};
 use crate::image::PinError;
 
 /// A Cluster that answers each plan with the next Servers in `plans`, and records what the
@@ -208,8 +206,11 @@ impl Fleet for Fake {
         Ok(self.ruled.clone())
     }
 
-    async fn rules(&self) -> Result<Vec<RuleInstall>, RpcError> {
-        Ok(self.held.clone())
+    async fn rules(&self) -> Result<HeldRules, RpcError> {
+        Ok(HeldRules {
+            rules: self.held.clone(),
+            silent: BTreeSet::new(),
+        })
     }
 
     async fn hold(&self, rules: Vec<RuleInstall>) -> Result<Vec<RuleHandedOut>, RpcError> {
@@ -321,6 +322,14 @@ async fn deploy_patch(
     fake: &mut Fake,
     patch: &Patch,
 ) -> Result<Option<super::Deployed>, PatchDeployError> {
+    deploy_beside(fake, patch, &Beside::default()).await
+}
+
+async fn deploy_beside(
+    fake: &mut Fake,
+    patch: &Patch,
+    beside: &Beside,
+) -> Result<Option<super::Deployed>, PatchDeployError> {
     let signer = Signer::from_seed(&[7; 32]);
     run(
         fake,
@@ -329,7 +338,7 @@ async fn deploy_patch(
         &CancellationToken::new(),
         None,
         &super::FirstCopies::new(),
-        &super::Beside::default(),
+        beside,
     )
     .await
 }
@@ -366,45 +375,6 @@ async fn a_run_plans_again_under_the_leases_it_took_before_any_step() {
     );
 }
 
-/// A rule in force that deploys the running Service on each push to its branch.
-fn covering() -> RuleInstall {
-    let signer = Signer::from_seed(&[7; 32]);
-    let asked = RulesAsked {
-        held: Vec::new(),
-        machines: vec![machine('1'), machine('2')],
-        running: Vec::new(),
-        removed: BTreeSet::new(),
-        added: vec![AddedFromGithub {
-            spec: requested(ServiceMode::Global),
-            source: ServiceSource {
-                repository: "acme/api".into(),
-                repository_id: 7,
-                owner_id: 8,
-                branch: "main".into(),
-                root_dir: ".".into(),
-                build: serde_json::from_value(serde_json::json!({"buildMethod": "railpack", "dockerfilePath": null, "command": null})).unwrap(),
-            },
-        }],
-        seed: ployz_core::RuleId::from_bytes([5; 16]),
-    };
-    let namespace = Namespace::parse("shop--production").unwrap();
-    let mut rules = asked
-        .draft(
-            (SealingPublicKey::from_bytes([1; 32]), &namespace),
-            &[],
-            (
-                ployz_core::authority::Timestamp::now(),
-                SignerKey::from(signer.public()),
-            ),
-        )
-        .unwrap();
-    let rule = rules.remove(0);
-    RuleInstall {
-        rule: Signed::sign(&rule.rule, &signer).unwrap(),
-        templates: rule.templates,
-    }
-}
-
 fn colour(to: &str) -> Patch {
     let mut patch = Patch::empty(Namespace::parse("shop--production").unwrap());
     patch.stage(
@@ -425,7 +395,7 @@ fn colour(to: &str) -> Patch {
 async fn a_settings_deploy_keeps_what_the_next_push_ships_in_step() {
     let on_both = [machine('1'), machine('2')];
     let fake = |down: &[MachineId], servers: &[MachineId]| Fake {
-        held: vec![covering()],
+        held: vec![covering("shop--production")],
         servers: servers.iter().copied().collect(),
         down: down.iter().copied().collect(),
         ..Fake::with_plans(&[&[machine('1')], &[machine('1')]])
@@ -437,7 +407,9 @@ async fn a_settings_deploy_keeps_what_the_next_push_ships_in_step() {
     let [signed] = &deployed.rules[..] else {
         panic!("one rule covers it: {:?}", deployed.rules);
     };
-    assert_eq!(signed.handed_out.generation, 2);
+    assert!(
+        signed.handed_out.generation > covering("shop--production").rule.open().unwrap().generation
+    );
     assert_eq!(signed.handed_out.held, BTreeSet::from([machine('1')]));
     assert_eq!(signed.handed_out.missed[0].machine, machine('2'));
     let handed = one_off.handed.lock().unwrap()[0].clone();
@@ -461,6 +433,35 @@ async fn a_settings_deploy_keeps_what_the_next_push_ships_in_step() {
     ));
     assert_eq!(none_took_it.count("confirm"), 0);
     assert_eq!(none_took_it.count("acquire"), none_took_it.count("release"));
+}
+
+/// Someone else can sign the rule between what a person read of it and their yes.
+#[tokio::test]
+async fn a_deploy_signs_only_the_rules_its_person_was_shown() {
+    let fake = || Fake {
+        held: vec![covering("shop--production")],
+        servers: BTreeSet::from([machine('1')]),
+        ..Fake::with_plans(&[&[machine('1')], &[machine('1')]])
+    };
+    let shown = |rules| {
+        let mut beside = Beside::default();
+        beside.push.shown = Some(rules);
+        beside
+    };
+    let mut changed = fake();
+    assert!(matches!(
+        deploy_beside(&mut changed, &colour("blue"), &shown(Vec::new())).await,
+        Err(PatchDeployError::RulesChanged)
+    ));
+    assert_eq!((changed.count("hold"), changed.count("confirm")), (0, 0));
+    assert_eq!(changed.count("acquire"), changed.count("release"));
+
+    let mut read = fake();
+    let unread = deploy_patch(&mut read, &colour("blue")).await;
+    let rules = unread.unwrap().unwrap().rules;
+    let shown = shown(rules.into_iter().map(|rule| rule.summary).collect());
+    let deployed = deploy_beside(&mut fake(), &colour("blue"), &shown).await;
+    assert_eq!(deployed.unwrap().unwrap().rules.len(), 1);
 }
 
 /// A new Service goes to a Server drawn at random, so a second draw under the leases would
@@ -624,18 +625,20 @@ fn an_unread_server_counts_unless_its_record_shows_no_changed_service() {
         assert!(!clear(ops.clone(), "app", None));
         assert!(clear(ops.clone(), "app", Some("web")));
         assert!(clear(ops.clone(), "shop", Some("api")));
-        let ran_under = |namespace: &str| {
+        let ran_on = |server: char, namespace: &str| {
             let names = ["api", "web"].map(|name| ServiceName::parse(name).unwrap());
             super::ran_under(
                 &read(ops.clone()),
-                &BTreeSet::from([machine('2')]),
+                &BTreeSet::from([machine(server)]),
                 &Namespace::parse(namespace).unwrap(),
                 &BTreeSet::from(names),
             )
         };
         let api = ServiceName::parse("api").unwrap();
-        assert_eq!(ran_under("app"), BTreeMap::from([(api, id)]));
-        assert_eq!(ran_under("shop"), BTreeMap::new());
+        assert_eq!(ran_on('2', "app"), BTreeMap::from([(api, id)]));
+        assert_eq!(ran_on('2', "shop"), BTreeMap::new());
+        // A Server that answered says itself what it runs, and its record can be older.
+        assert_eq!(ran_on('3', "app"), BTreeMap::new());
     }
     // An entry that restarted since has none of its copies, and one that never decoded could
     // be any Service's.

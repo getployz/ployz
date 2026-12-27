@@ -119,6 +119,11 @@ impl Copies {
         self.specs.iter().map(|copy| &copy.spec)
     }
 
+    /// Whether a copy kept says `name` ever ran in `namespace`.
+    pub(crate) fn ran(&self, namespace: &Namespace, name: &ServiceName) -> bool {
+        (self.specs.iter()).any(|copy| copy.namespace == *namespace && copy.spec.name == *name)
+    }
+
     /// What `machines` last ran, or `None` when the copies of one of them aren't whole.
     pub(crate) fn of(
         &self,

@@ -87,6 +87,12 @@ impl LastRan {
         (self.hostnames).extend(explicit_ingress_hosts(&spec.ports).cloned());
     }
 
+    /// Whether Service `name` of the Namespace ran.
+    #[must_use]
+    pub fn ran_service(&self, name: &ServiceName) -> bool {
+        self.names.contains(name)
+    }
+
     fn holds(&self, draft: &RequestedServiceSpec) -> bool {
         self.names.contains(&draft.name)
             || explicit_ingress_hosts(&draft.ports).any(|host| self.hostnames.contains(host))
@@ -211,6 +217,24 @@ impl Base {
             last_ran: None,
             returning: BTreeMap::new(),
         }
+    }
+
+    /// Every Service of the Namespace a Server runs, or last ran when it didn't answer. `None`
+    /// when no one can tell what such a Server ran.
+    #[must_use]
+    pub fn names(&self) -> Option<BTreeSet<ServiceName>> {
+        let last_ran = match (&self.last_ran, self.complete) {
+            (Some(last), _) => last.names.clone(),
+            (None, true) => BTreeSet::new(),
+            (None, false) => return None,
+        };
+        let running = self.services.values().map(|installed| &installed.name);
+        let returning = self.returning.values().map(|spec| &spec.name);
+        Some(
+            (running.chain(returning).cloned())
+                .chain(last_ran)
+                .collect(),
+        )
     }
 
     /// `self`, with Services no Server that answered runs, to start again under their own IDs.
@@ -571,9 +595,15 @@ pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
                 spec: draft.clone(),
                 settled: false,
             }),
-            // An earlier Deploy of this Patch started it, its tag pinned.
+            // An earlier Deploy of this Patch started it, its tag pinned or its build made.
             [(id, installed)] if installed.specs.iter().all(|spec| same_draft(draft, spec)) => {
-                let landed = installed.specs.iter().map(|_| draft.clone()).collect();
+                let mut started = draft.clone();
+                if let Some(newest) = installed.specs.first()
+                    && started.container.image == pending_image(&draft.name)
+                {
+                    (started.container.image).clone_from(&newest.container.image);
+                }
+                let landed = vec![started; installed.specs.len()];
                 let pins: Vec<&String> = (installed.specs.iter())
                     .map(|spec| &spec.container.image)
                     .collect();

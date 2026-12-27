@@ -7,8 +7,9 @@ use futures_util::{StreamExt, stream};
 use ployz_build::remote::{SourceAuthority, SourceBuild};
 use ployz_core::{
     BUILD_REPOSITORY_PREFIX, BUILD_SOURCE_HELD_RULE_CAPABILITY, EnvironmentValues, GithubToken,
-    HoldRuleRequest, ListRulesRequest, MachineId, MachineName, MachineTarget, Namespace,
-    RequestedServiceSpec, RpcError, RpcErrorCode, RuleId, RuleInstall, ServiceName,
+    HoldRuleRequest, ListRulesRequest, MachineFailure, MachineId, MachineName, MachineObservation,
+    MachineTarget, Namespace, RequestedServiceSpec, RpcError, RpcErrorCode, RuleId, RuleInstall,
+    ServiceName,
     authority::{
         AutoDeployRule, BuildStage, CommitSha, KeptRule, RuleEvidence, RuleProof, Signed,
         rule::RuleEvent,
@@ -21,15 +22,35 @@ use ts_rs::TS;
 
 use super::{DriveDeploy, Ended};
 use crate::cluster::Call;
-use crate::coded::Coded as _;
 use crate::connect::Client;
 use crate::deploy::{Approvals, RuleProofs};
+use crate::patch::Sighting;
 
 pub(super) struct Push {
     pub(super) repository_id: u64,
     pub(super) branch: String,
     pub(super) commit: CommitSha,
     pub(super) reader: Option<GithubToken>,
+    pub(super) staged: Option<BTreeMap<Namespace, BTreeSet<ServiceName>>>,
+}
+
+/// Why a push left a Service of its rule as it was.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum LeftOut {
+    /// A person stopped it, and only a person starts it again.
+    Stopped,
+    /// It was discarded before a build ever shipped it.
+    Discarded,
+}
+
+/// Every rule a client drafts the next generation from.
+#[derive(Clone, Debug, Default)]
+pub struct HeldRules {
+    /// The newest generation of each, ended ones too.
+    pub rules: Vec<RuleInstall>,
+    /// The Servers that didn't say which they hold.
+    pub silent: BTreeSet<MachineId>,
 }
 
 /// Where one signed rule is held once a drive handed it to every Server it names.
@@ -60,6 +81,8 @@ pub struct PushRule {
     pub rule: RuleId,
     pub namespace: Namespace,
     pub source: RuleBranch,
+    /// `owner/name`, as the person who signed the rule read it.
+    pub repository: String,
     pub services: Vec<ServiceName>,
 }
 
@@ -80,6 +103,8 @@ const MOST_SERVERS: usize = 1024;
 /// How many Servers are handed a rule at once. Only a request in flight holds its own copy
 /// of the rule.
 const HANDED_AT_ONCE: usize = 8;
+/// How many times a push builds when people keep signing its rule again meanwhile.
+const PUSH_ATTEMPTS: usize = 3;
 /// How many Servers are asked for their rules at once.
 const READ_AT_ONCE: usize = 8;
 
@@ -183,34 +208,33 @@ struct Listed {
     holders: BTreeSet<MachineId>,
 }
 
-/// The live rules any answering Server holds, but preview rules.
-async fn listed(client: &mut Client) -> Result<Vec<Listed>, RpcError> {
-    Ok((newest(client).await?.into_iter())
-        .filter(|listed| !listed.body.ended && listed.body.preview.is_none())
-        .collect())
+/// What each Server answered when asked for its rules, in Cluster order.
+pub(super) struct Answers {
+    pub(super) machines: Vec<MachineObservation>,
+    pub(super) held: Vec<(MachineId, Vec<RuleInstall>)>,
+    pub(super) failures: Vec<MachineFailure<RpcError>>,
 }
 
-/// Every rule a Server holds, ended ones too, for a client to draft the next generation from.
-pub(crate) async fn held(client: &mut Client) -> Result<Vec<RuleInstall>, RpcError> {
-    Ok((newest(client).await?.into_iter())
-        .map(|listed| RuleInstall {
-            rule: listed.signed,
-            templates: listed.templates,
-        })
-        .collect())
+/// Ask every Server for the rules it holds, refusing when none answers. One too old to hold
+/// rules has none, which is an answer.
+pub(super) async fn ask_all(client: &mut Client) -> Result<Answers, RpcError> {
+    ask_all_but(client, &BTreeSet::new()).await
 }
 
-/// The newest generation of each rule any answering Server holds, with the Servers that
-/// answered with exactly it. A Server too old to hold rules has none.
-async fn newest(client: &mut Client) -> Result<Vec<Listed>, RpcError> {
+/// [`ask_all`], without waiting on the Servers in `silent` again.
+async fn ask_all_but(
+    client: &mut Client,
+    silent: &BTreeSet<MachineId>,
+) -> Result<Answers, RpcError> {
     let machines = client.machines().await.map_err(crate::connect::rpc_error)?;
-    let mut rules: BTreeMap<RuleId, Listed> = BTreeMap::new();
-    let (mut answered, mut silent) = (false, false);
-    let mut answers_in_cluster_order = stream::iter(machines)
+    let ids: Vec<MachineId> = (machines.iter().map(|machine| machine.machine.id))
+        .filter(|machine| !silent.contains(machine))
+        .collect();
+    let mut answers_in_cluster_order = stream::iter(ids)
         .map(|machine| {
             let mut client = client.clone();
             async move {
-                let target = MachineTarget::from(&machine.machine.id);
+                let target = MachineTarget::from(&machine);
                 let call = Call::read()
                     .to(&target)
                     .budget(crate::connect::target_read_timeout());
@@ -221,25 +245,72 @@ async fn newest(client: &mut Client) -> Result<Vec<Listed>, RpcError> {
             }
         })
         .buffered(READ_AT_ONCE);
-    while let Some((machine, answer)) = answers_in_cluster_order.next().await {
-        let held = match answer {
-            Ok(held) => held,
-            Err(error) if error.code() == RpcErrorCode::Unsupported => continue,
+    let (mut held, mut failures) = (Vec::new(), Vec::new());
+    while let Some((machine_id, answer)) = answers_in_cluster_order.next().await {
+        match answer {
+            Ok(answer) => held.push((machine_id, answer.rules)),
             Err(error) => {
-                silent = true;
-                tracing::warn!(%error, machine = %machine.machine.id, "could not list a Server's rules");
-                continue;
+                tracing::warn!(%error, machine = %machine_id, "could not list a Server's rules");
+                let error = crate::connect::rpc_error(error);
+                failures.push(MachineFailure { machine_id, error });
             }
-        };
-        answered = true;
-        for install in held.rules {
+        }
+    }
+    drop(answers_in_cluster_order);
+    let old = |failure: &MachineFailure<RpcError>| failure.error.code == RpcErrorCode::Unsupported;
+    if held.is_empty() && !failures.iter().all(old) {
+        return Err(RpcError::unavailable(
+            "No Server answered when asked for its automatic deploy rules.",
+        ));
+    }
+    Ok(Answers {
+        machines,
+        held,
+        failures,
+    })
+}
+
+/// The live rules any answering Server holds, but preview rules.
+async fn listed(client: &mut Client) -> Result<Vec<Listed>, RpcError> {
+    Ok((newest(ask_all(client).await?.held).into_iter())
+        .filter(|listed| !listed.body.ended && listed.body.preview.is_none())
+        .collect())
+}
+
+/// Every rule a Server holds. The Servers in `silent` just failed to answer another read, so
+/// they aren't waited on again.
+pub(crate) async fn held(
+    client: &mut Client,
+    silent: BTreeSet<MachineId>,
+) -> Result<HeldRules, RpcError> {
+    let answers = ask_all_but(client, &silent).await?;
+    let unanswered = (answers.failures.iter())
+        .filter(|failure| failure.error.code != RpcErrorCode::Unsupported)
+        .map(|failure| failure.machine_id);
+    Ok(HeldRules {
+        silent: silent.into_iter().chain(unanswered).collect(),
+        rules: (newest(answers.held).into_iter())
+            .map(|listed| RuleInstall {
+                rule: listed.signed,
+                templates: listed.templates,
+            })
+            .collect(),
+    })
+}
+
+/// The newest generation of each rule in `held`, with the Servers that answered with exactly
+/// it.
+fn newest(held: Vec<(MachineId, Vec<RuleInstall>)>) -> Vec<Listed> {
+    let mut rules: BTreeMap<RuleId, Listed> = BTreeMap::new();
+    for (machine, installs) in held {
+        for install in installs {
             let Ok(body) = install.rule.open() else {
                 continue;
             };
             let listed = Listed {
                 signed: install.rule,
                 templates: install.templates,
-                holders: BTreeSet::from([machine.machine.id]),
+                holders: BTreeSet::from([machine]),
                 body,
             };
             match rules.entry(listed.body.rule) {
@@ -248,25 +319,22 @@ async fn newest(client: &mut Client) -> Result<Vec<Listed>, RpcError> {
                 }
                 Entry::Occupied(mut entry) => {
                     let known = entry.get_mut();
-                    if listed.body.generation > known.body.generation {
+                    let order =
+                        |body: &AutoDeployRule| (body.generation, body.ended, body.issued_at);
+                    if order(&listed.body) > order(&known.body) {
                         *known = listed;
                     } else if listed.signed == known.signed {
-                        known.holders.insert(machine.machine.id);
+                        known.holders.insert(machine);
                     }
                 }
             }
         }
     }
-    if !answered && silent {
-        return Err(RpcError::unavailable(
-            "No Server answered when asked for its automatic deploy rules.",
-        ));
-    }
-    Ok(rules.into_values().collect())
+    rules.into_values().collect()
 }
 
 /// The branch whose pushes `rule` deploys, if it deploys any.
-fn pushed_from(rule: &AutoDeployRule) -> Option<RuleBranch> {
+pub(super) fn pushed_from(rule: &AutoDeployRule) -> Option<RuleBranch> {
     let source = rule.source.github()?;
     (source.events.contains(&RuleEvent::Push)).then(|| RuleBranch {
         repository_id: source.repository_id,
@@ -282,6 +350,7 @@ pub(super) async fn push_rules(client: &mut Client) -> Result<Vec<PushRule>, Rpc
             Some(PushRule {
                 rule: body.rule,
                 source: pushed_from(&body)?,
+                repository: body.source.github()?.repository.clone(),
                 services: (body.services.iter())
                     .map(|service| service.name.clone())
                     .collect(),
@@ -310,30 +379,96 @@ pub(super) async fn push(
     cancellation: &CancellationToken,
 ) -> Result<Vec<DriveDeploy>, RpcError> {
     let mut runs = Vec::new();
-    for rule in listed(client).await? {
+    for mut rule in listed(client).await? {
         if !pushed_from(&rule.body).is_some_and(|source| {
             source.repository_id == push.repository_id && source.branch == push.branch
         }) {
             continue;
         }
-        let ended = built(client, &rule, push, cancellation).await;
-        runs.push(DriveDeploy {
-            namespace: rule.body.namespace.clone(),
-            rule: Some(rule.body.rule),
-            ended,
-        });
+        let mut attempt = 1;
+        let run = loop {
+            let left_out = left_out(client, &rule.body, push.staged.as_ref()).await;
+            let ended = built(client, (&rule, &left_out), push, cancellation).await;
+            let run = DriveDeploy {
+                namespace: rule.body.namespace.clone(),
+                rule: Some(rule.body.rule),
+                ended,
+                left_out,
+            };
+            if run.ended.landed() || attempt == PUSH_ATTEMPTS || cancellation.is_cancelled() {
+                break run;
+            }
+            match signed_since(client, &rule.body).await {
+                Some(newer) => rule = newer,
+                None => break run,
+            }
+            attempt += 1;
+        };
+        runs.push(run);
     }
     Ok(runs)
 }
 
+/// The generation of `rule` a person signed since it was read. The Servers refuse what was
+/// built under the one before, and nobody pushes the commit again.
+async fn signed_since(client: &mut Client, rule: &AutoDeployRule) -> Option<Listed> {
+    let held = listed(client).await.ok()?;
+    (held.into_iter())
+        .find(|now| now.body.rule == rule.rule && now.body.generation > rule.generation)
+}
+
+/// The Services of `rule` a push leaves as they are. `staged` names what is staged in each
+/// Environment, `None` when nobody can say. Whatever can't be told ships, as the rule says, and
+/// so does one that ran only on a Server that left.
+async fn left_out(
+    client: &mut Client,
+    rule: &AutoDeployRule,
+    staged: Option<&BTreeMap<Namespace, BTreeSet<ServiceName>>>,
+) -> BTreeMap<ServiceName, LeftOut> {
+    let Ok(live) = crate::patch::read_live(client).await else {
+        return BTreeMap::new();
+    };
+    let mut left_out = BTreeMap::new();
+    let mut nowhere = Vec::new();
+    for service in &rule.services {
+        match live.sighting(&rule.namespace, &service.name) {
+            Sighting::Stopped => {
+                left_out.insert(service.name.clone(), LeftOut::Stopped);
+            }
+            Sighting::Nowhere => nowhere.push(&service.name),
+            Sighting::Present | Sighting::Unknown => {}
+        }
+    }
+    let Some(staged) = staged.filter(|_| !nowhere.is_empty()) else {
+        return left_out;
+    };
+    let staged = staged.get(&rule.namespace);
+    let kept = crate::lost::Copies::read(client, &live).await;
+    for name in nowhere {
+        if !staged.is_some_and(|staged| staged.contains(name)) && !kept.ran(&rule.namespace, name) {
+            left_out.insert(name.clone(), LeftOut::Discarded);
+        }
+    }
+    left_out
+}
+
 /// Have one rule Server build each Service of `rule` that builds, then deploy every Service
-/// of the rule at that build, each carrying the proof the build Server issued.
+/// of the rule at that build, each carrying the proof the build Server issued. Those in
+/// `left_out` stay as they are.
 async fn built(
     client: &mut Client,
-    rule: &Listed,
+    (rule, left_out): (&Listed, &BTreeMap<ServiceName, LeftOut>),
     push: &Push,
     cancellation: &CancellationToken,
 ) -> Ended {
+    let ships: Vec<_> = (rule.body.services.iter())
+        .filter(|service| !left_out.contains_key(&service.name))
+        .collect();
+    if ships.is_empty() {
+        return Ended::Unchanged {
+            left_behind: BTreeSet::new(),
+        };
+    }
     let Some(builder) = builder(client, rule).await else {
         return Ended::refused(
             "None of this rule's Servers can build a push: none holds its newest version with a \
@@ -346,6 +481,10 @@ async fn built(
     let mut retained = Vec::new();
     for service in (rule.body.services.iter())
         .filter(|service| service.policy.is_some() && service.image_from.is_none())
+        .filter(|service| {
+            (ships.iter())
+                .any(|ship| *ship.image_from.as_ref().unwrap_or(&ship.name) == service.name)
+        })
     {
         let request = SourceBuild {
             namespace: rule.body.namespace.clone(),
@@ -395,7 +534,7 @@ async fn built(
         retained.push(built.retention);
     }
     proofs.share(&rule.body);
-    let specs = (rule.body.services.iter())
+    let specs = (ships.into_iter())
         .filter_map(|service| {
             let image = images.get(service.image_from.as_ref().unwrap_or(&service.name))?;
             let mut spec = rule.templates.get(&service.name)?.clone();
@@ -510,6 +649,7 @@ pub(super) async fn follow(
             namespace: rule.body.namespace.clone(),
             rule: Some(rule.body.rule),
             ended,
+            left_out: BTreeMap::new(),
         });
     }
     Ok(runs)
@@ -540,6 +680,10 @@ async fn running(client: &mut Client) -> Result<BTreeSet<(Namespace, ServiceName
         .map(|service| (service.identity.namespace, service.identity.name))
         .collect())
 }
+
+#[cfg(test)]
+#[path = "push_tests.rs"]
+mod push_tests;
 
 #[cfg(test)]
 mod tests {
@@ -704,6 +848,36 @@ mod tests {
         let soon = std::time::Duration::from_secs(15);
         let rules = tokio::time::timeout(soon, super::listed(&mut client)).await;
         assert_eq!(rules.expect("it gave up").unwrap().len(), 1);
+    }
+
+    /// A person is told of each Server that may hold a rule nobody read. One too old to hold
+    /// any isn't one, and a Cluster of old Servers holds none.
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_server_is_named_and_waited_on_once_and_an_old_one_holds_no_rule() {
+        let [known, mute, old, holds] = [('a', "s1"), ('b', "s2"), ('c', "s3"), ('d', "s4")]
+            .map(|(hex, name)| machine(hex, name));
+        let (off, hanging, holding) = (known.id, mute.id, holds.id);
+        let answer = move |target| async move {
+            assert_ne!(target, off, "another read just waited for it");
+            if target == hanging {
+                std::future::pending::<()>().await;
+            }
+            match target == holding {
+                true => RpcResponse::from(HeldRules {
+                    rules: vec![install(vec![target])],
+                }),
+                false => RpcResponse::from(RpcError::unsupported("it predates rules")),
+            }
+        };
+        let mut client = cluster(&[known, mute, old.clone(), holds], answer).await;
+        let held = super::held(&mut client, BTreeSet::from([off])).await;
+        let held = held.unwrap();
+        assert_eq!(held.rules.len(), 1);
+        assert_eq!(held.silent, BTreeSet::from([off, hanging]));
+
+        let mut client = cluster(&[old], answer).await;
+        let held = super::held(&mut client, BTreeSet::new()).await.unwrap();
+        assert!(held.rules.is_empty() && held.silent.is_empty(), "{held:?}");
     }
 
     #[tokio::test(start_paused = true)]

@@ -17,6 +17,7 @@
 //!   Follow ─▶ list rules ─▶ pin each tag ────┘
 //! ```
 
+pub mod branch_rules;
 pub(crate) mod rules;
 
 use std::{
@@ -39,7 +40,7 @@ use crate::connect::Client;
 use crate::deploy::lease::{Held, LeaseAsk, Leases};
 use crate::deploy::{Approvals, Approved, RuleProofs, cleanup::fresh_run, pipeline};
 use crate::patch::Unread;
-pub use rules::{PushRule, RuleBranch, RuleHandedOut, RuleMissed};
+pub use rules::{HeldRules, LeftOut, PushRule, RuleBranch, RuleHandedOut, RuleMissed};
 
 /// How long a Server keeps this run's lease without a renewal.
 const LEASE_TTL: Duration = Duration::from_secs(30);
@@ -80,6 +81,11 @@ pub enum Drive {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         reader: Option<GithubToken>,
+        /// The Services staged in each Environment. One of a rule that isn't staged and never
+        /// ran was discarded, so the push leaves it out. `None` leaves none out for that.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        staged: Option<BTreeMap<Namespace, BTreeSet<ServiceName>>>,
     },
     /// The digest each tag of a registry rule's running Services names now.
     Follow,
@@ -100,6 +106,10 @@ pub struct DriveDeploy {
     #[ts(optional)]
     pub rule: Option<RuleId>,
     pub ended: Ended,
+    /// The Services of the rule a push left as they were.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<BTreeMap<ServiceName, LeftOut>>")]
+    pub left_out: BTreeMap<ServiceName, LeftOut>,
 }
 
 #[derive(Debug, Serialize, TS)]
@@ -146,6 +156,15 @@ fn stopped_by(outcome: &DeployOutcome<ExecutionError>) -> Option<String> {
 }
 
 impl Ended {
+    /// Whether what it was asked to deploy runs.
+    fn landed(&self) -> bool {
+        match self {
+            Self::Unchanged { .. } => true,
+            Self::Deployed { stopped_by, .. } => stopped_by.is_none(),
+            Self::Refused { .. } => false,
+        }
+    }
+
     fn refused(message: impl Into<String>) -> Self {
         Self::Refused {
             message: message.into(),
@@ -194,6 +213,7 @@ pub async fn drive(
                 namespace,
                 rule: None,
                 ended,
+                left_out: BTreeMap::new(),
             }]
         }
         Drive::Push {
@@ -201,12 +221,14 @@ pub async fn drive(
             branch,
             commit,
             reader,
+            staged,
         } => {
             let push = rules::Push {
                 repository_id,
                 branch,
                 commit,
                 reader,
+                staged,
             };
             rules::push(client, &push, cancellation).await?
         }

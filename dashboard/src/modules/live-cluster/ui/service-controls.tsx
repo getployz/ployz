@@ -14,6 +14,7 @@ import { copiesState } from "../environment-model";
 import { controlServiceServerFn } from "../live-cluster.functions";
 import type { ServiceAction } from "../service-control.server";
 import { leftToSay, type ServiceRun, serviceRuns } from "../service-runs";
+import { PushedHint } from "./deploy-on-push";
 import { TONES } from "./environment-canvas";
 
 const LABEL = { restart: "Restart", stop: "Stop", start: "Start" } satisfies Record<ServiceAction, string>;
@@ -122,6 +123,7 @@ export function EnvironmentServices(place: Place) {
                   <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     {state === null ? null : <span className="flex items-center gap-1.5"><span className={cn("size-2 rounded-full", TONES[state.tone])} />{state.words}</span>}
                     {run.offline.length > 0 ? <span>{run.offline.join(", ")} offline</span> : null}
+                    <PushedHint {...place} service={run.name} />
                   </span>
                 )}
                 actions={<ServiceControls {...place} run={run} className="items-end text-right" />}

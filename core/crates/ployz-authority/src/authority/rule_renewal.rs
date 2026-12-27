@@ -12,7 +12,7 @@ use super::{
     Births, PlannedVolumes, RuleId,
     canonical::Timestamp,
     keys::{Signed, SignerKey},
-    rule::{AutoDeployRule, Builder, RuleService, SealedDigest, template},
+    rule::{AutoDeployRule, Builder, RuleService, RuleSource, SealedDigest, template},
     rule_draft::{
         RuleBasis, RuleDraftError, RuleSourceView, RuleSummary, RuleTerms, renewed_platform,
     },
@@ -48,6 +48,16 @@ pub struct ServiceSource {
     pub build: ServiceBuildConfig,
 }
 
+/// What GitHub calls a repository now.
+#[derive(Clone, Debug, PartialEq, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct RepositoryName {
+    #[ts(type = "number")]
+    pub repository_id: u64,
+    /// `owner/name`.
+    pub repository: String,
+}
+
 /// A Service added from GitHub that no build has shipped yet.
 #[derive(Clone, Debug, PartialEq, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -75,6 +85,16 @@ pub struct RulesAsked {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<AddedFromGithub>>")]
     pub added: Vec<AddedFromGithub>,
+    /// Every Service that a Server runs or last ran, or that is still staged. The rest of a
+    /// rule's Services were discarded before a build shipped them. `None` when that can't be
+    /// told.
+    #[serde(default)]
+    #[ts(optional, as = "Option<BTreeSet<ServiceName>>")]
+    pub present: Option<BTreeSet<ServiceName>>,
+    /// What GitHub calls the repositories of the held rules now, as far as anyone asked it.
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<RepositoryName>>")]
+    pub repositories: Vec<RepositoryName>,
     /// 128 random bits from the signer, which a new rule's ID comes from.
     pub seed: RuleId,
 }
@@ -99,7 +119,9 @@ impl RulesAsked {
     ///   added Services alone.
     ///
     /// A new image alone signs no rule, since a push replaces it anyway. An ended rule stays
-    /// ended. A Service the Deploy leaves alone keeps the settings it runs with.
+    /// ended. A Service the Deploy leaves alone keeps the settings it runs with. A rule signed
+    /// again takes its repository's present name and lets go of discarded Services; neither
+    /// alone signs one, since a CI key may deploy a new image and can't sign a rule.
     ///
     /// # Errors
     /// Returns a [`RuleDraftError`] naming what keeps a Service from its rule.
@@ -147,7 +169,8 @@ impl RulesAsked {
                     AutoDeployRule::draft(&mut basis, &names(adding), terms)?
                 }
                 _ => AutoDeployRule {
-                    generation: kept.generation + 1,
+                    generation: kept.next(issued_at),
+                    source: self.named_now(&kept.source),
                     machines: machines.clone(),
                     services: Vec::new(),
                     issued_at,
@@ -161,7 +184,9 @@ impl RulesAsked {
                 .sort_by(|left, right| left.name.cmp(&right.name));
             rule.ended = rule.services.is_empty();
             basis.target.extend(renewed.specs);
-            rules.push(RuleToSign::of(rule, basis));
+            let mut signing = RuleToSign::of(rule, basis);
+            signing.name_reset(&renewed.reset);
+            rules.push(signing);
         }
         for (adding, index) in added.into_values().zip(0_u8..) {
             let Some(first) = adding.first() else {
@@ -177,13 +202,28 @@ impl RulesAsked {
         Ok(rules)
     }
 
+    /// `source` with its repository's present name. A Server ties the name to the repository's
+    /// ID before it builds.
+    fn named_now(&self, source: &RuleSource) -> RuleSource {
+        let mut source = source.clone();
+        if let RuleSource::Github(github) = &mut source
+            && let Some(now) =
+                (self.repositories.iter()).find(|now| now.repository_id == github.repository_id)
+        {
+            github.repository.clone_from(&now.repository);
+        }
+        source
+    }
+
     /// The newest generation of each rule held for pushes to a branch in `namespace`, a live
-    /// one before an ended one of the same branch.
+    /// one before an ended one of the same branch. Of two that Servers disagree on, the end
+    /// counts, else the one signed last.
     fn newest(
         &self,
         cluster: SealingPublicKey,
         namespace: &Namespace,
     ) -> Vec<(&RuleInstall, AutoDeployRule)> {
+        let order = |rule: &AutoDeployRule| (rule.generation, rule.ended, rule.issued_at);
         let mut newest: BTreeMap<RuleId, (&RuleInstall, AutoDeployRule)> = BTreeMap::new();
         for install in &self.held {
             let Ok(rule) = install.rule.open() else {
@@ -193,8 +233,7 @@ impl RulesAsked {
                 && rule.namespace == *namespace
                 && rule.preview.is_none()
                 && rule.source.github().is_some()
-                && (newest.get(&rule.rule))
-                    .is_none_or(|(_, held)| held.generation < rule.generation)
+                && (newest.get(&rule.rule)).is_none_or(|(_, held)| order(held) < order(&rule))
             {
                 newest.insert(rule.rule, (install, rule));
             }
@@ -217,6 +256,10 @@ impl RulesAsked {
         let gone = |name: &ServiceName| {
             self.removed.contains(name) || self.added.iter().any(|added| added.spec.name == *name)
         };
+        let discarded = |name: &ServiceName| {
+            (self.present.as_ref()).is_some_and(|present| !present.contains(name))
+                && !landing.iter().any(|spec| spec.name == *name)
+        };
         let mut renewed = Renewed::default();
         for service in &kept.services {
             let name = &service.name;
@@ -224,14 +267,22 @@ impl RulesAsked {
                 renewed.changed = true;
                 continue;
             }
+            if discarded(name) || service.image_from.as_ref().is_some_and(discarded) {
+                continue;
+            }
             let lands = landing.iter().find(|spec| spec.name == *name);
             let spec = templated(match lands {
                 Some(spec) => spec.clone(),
-                None => self.runs((kept, service), templates.get(name))?,
+                None => self.runs(name, templates.get(name))?,
             });
             let approved = approved(service, &spec, &kept.namespace)?;
             if lands.is_some() {
-                renewed.changed |= approved != *service
+                let reset = !(templates.get(name)).is_some_and(|held| self.alike(held, &spec));
+                if reset {
+                    renewed.reset.insert(name.clone());
+                }
+                renewed.changed |= reset
+                    || approved != *service
                     || !(self.machines.iter()).all(|machine| kept.machines.contains(machine));
             }
             renewed.services.push(approved);
@@ -245,20 +296,34 @@ impl RulesAsked {
     /// or none runs.
     fn runs(
         &self,
-        (rule, service): (&AutoDeployRule, &RuleService),
+        name: &ServiceName,
         held: Option<&RequestedServiceSpec>,
     ) -> Result<RequestedServiceSpec, RuleDraftError> {
         let mut newest = None;
-        for spec in self.running.iter().filter(|spec| spec.name == service.name) {
+        for spec in self.running.iter().filter(|spec| spec.name == *name) {
             let spec = spec.to_requested();
-            if template(&spec, &rule.namespace)? == service.template {
+            if held.is_some_and(|held| self.alike(held, &spec)) {
                 newest = None;
                 break;
             }
             newest = newest.or(Some(spec));
         }
-        (newest.or_else(|| held.cloned()))
-            .ok_or_else(|| RuleDraftError::NotSaved(service.name.clone()))
+        (newest.or_else(|| held.cloned())).ok_or_else(|| RuleDraftError::NotSaved(name.clone()))
+    }
+
+    /// Whether a push deploys the same under `held` as under `spec`: every setting, also those
+    /// no signature covers, such as copies and limits. A spec that leaves its update order to
+    /// the Servers is alike one with the order they picked for a copy that runs.
+    fn alike(&self, held: &RequestedServiceSpec, spec: &RequestedServiceSpec) -> bool {
+        let mut held = templated(held.clone());
+        if held.update.order.is_none() {
+            held.update.order = (self.running.iter())
+                .filter(|running| running.name == held.name)
+                .map(|running| Some(running.update.order))
+                .find(|picked| *picked == spec.update.order)
+                .flatten();
+        }
+        held == templated(spec.clone())
     }
 }
 
@@ -268,6 +333,8 @@ struct Renewed {
     services: Vec<RuleService>,
     specs: Vec<RequestedServiceSpec>,
     changed: bool,
+    /// The Services whose settings change.
+    reset: BTreeSet<ServiceName>,
 }
 
 impl RuleToSign {
@@ -279,6 +346,17 @@ impl RuleToSign {
             templates: (basis.target.into_iter())
                 .map(|spec| (spec.name.clone(), spec))
                 .collect(),
+        }
+    }
+
+    /// Say that the settings of `reset` change, also those the rule's body names only by a
+    /// digest that leaves them out.
+    fn name_reset(&mut self, reset: &BTreeSet<ServiceName>) {
+        let settings = "settings".to_owned();
+        for service in &mut self.summary.services {
+            if reset.contains(&service.name) && !service.changes.contains(&settings) {
+                service.changes.insert(0, settings.clone());
+            }
         }
     }
 }

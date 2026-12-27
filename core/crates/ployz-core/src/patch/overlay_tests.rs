@@ -636,6 +636,11 @@ fn staging_drops_only_what_every_copy_already_runs() {
         let done = already_runs(&staging, &base(&runs_twice));
         super::super::drop_shipped(&mut staging, &done, &done);
         assert_eq!(!staging.is_empty(), stays, "{runs}");
+        let mut again = Patch::empty(namespace());
+        again.put_new(from_github.clone());
+        let landed = overlay(&again, &base(&runs_twice));
+        let settled = landed.targets.iter().any(|target| target.settled);
+        assert_eq!(settled, !stays, "{runs}: {:?}", landed.targets);
     }
 }
 

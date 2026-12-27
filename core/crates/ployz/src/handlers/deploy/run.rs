@@ -122,17 +122,18 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
         let held = authoring.staged().await?;
         let staged = takes(&asked, &held);
         let (mut patch, from_staging) = shipped(&authoring, &staged, &held, &asked).await?;
-        let added = on_push::added(&authoring, &mut patch).await?;
         let namespace = authoring.namespace.clone();
         let mut tidied = tidied(&authoring, &asked);
         let placed = placed(&mut authoring, &asked, &patch, &tidied).await;
         tidied.retain(|id, _| !placed.contains(id));
         name_held_back(&mut authoring, &asked, &patch).await;
-        let beside = Beside {
+        let mut beside = Beside {
             tidied: tidied.keys().copied().collect(),
             placed,
             returning: super::lost::agreed(&authoring, &asked, &patch)?,
+            ..Beside::default()
         };
+        let added = on_push::added(&authoring, &mut patch, &beside.returning).await?;
         if patch.is_empty()
             && added.is_empty()
             && tidied.is_empty()
@@ -158,13 +159,14 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
                     .done(&json!({ "namespace": namespace, "deployed": false }), said)?),
             };
         }
-        let landed = overlay(&patch, &authoring.base().returning(&beside.returning));
+        let base = authoring.base().returning(&beside.returning);
+        let landed = overlay(&patch, &base);
         authoring.refuse_unread(&landed)?;
         super::super::review::refuse_conflicts(&landed.conflicts)?;
-        let rules =
-            on_push::review(&mut authoring, &landed, &added).await?;
-        let on_push: Vec<String> = (rules.iter())
-            .flat_map(|rule| on_push::lines(rule, &added))
+        beside.push = on_push::review(&mut authoring, (&base, &landed), added, &held).await?;
+        let push = &beside.push;
+        let on_push: Vec<String> = (push.shown.iter().flatten())
+            .flat_map(|rule| on_push::lines(rule, &push.added))
             .collect();
         let removals = landed.removals;
         if asked.plan {
@@ -177,7 +179,7 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
             let changed: Vec<String> = (landed.targets.iter())
                 .filter(|target| !target.settled)
                 .map(|target| &target.spec.name)
-                .chain(added.iter().map(|added| &added.spec.name))
+                .chain(push.added.iter().map(|added| &added.spec.name))
                 .map(ToString::to_string)
                 .collect();
             return Ok(out.answer().reply(
@@ -186,7 +188,7 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
                     "services": changed,
                     "removals": landed.removals,
                     "steps": steps,
-                    "deploy_on_push": rules,
+                    "deploy_on_push": push.shown,
                     "lost": authoring.lost,
                     "unsure": authoring.unsure,
                 }),
@@ -243,10 +245,14 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
             kept
         };
         let (deployed, kept) = tokio::join!(deploying, telling);
-        let deployed = deployed?;
+        let deployed = deployed.map_err(|error| on_push::refused(error, root))?;
         let mut first_builds = Vec::new();
-        if !added.is_empty() && deployed.as_ref().is_none_or(finished_everywhere) {
-            first_builds = on_push::first_builds(&mut authoring, added, &signer).await;
+        if !push.added.is_empty() && deployed.as_ref().is_none_or(finished_everywhere) {
+            if deployed.is_none() {
+                (on_push::cover(&mut authoring, push, &signer).await)
+                    .map_err(|error| on_push::refused(error, root))?;
+            }
+            first_builds = on_push::first_builds(&mut authoring, push).await;
             on_push::tell(&first_builds);
         }
         let Some(deployed) = deployed else {

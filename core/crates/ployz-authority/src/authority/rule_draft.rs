@@ -17,7 +17,7 @@ use super::{
     keys::{Signed, SignerKey},
     rule::{
         AutoDeployRule, BuildPolicy, Builder, GithubSource, PolicyCache, PolicyMethod,
-        RegistrySource, RuleEvent, RuleService, RuleSource, Runner, SealedDigest, template,
+        RegistrySource, RuleEvent, RuleService, RuleSource, SealedDigest, template,
     },
     shown::Shown,
 };
@@ -232,8 +232,6 @@ pub struct RuleSummary {
     pub source: SourceSummary,
     #[ts(type = "number")]
     pub servers: usize,
-    #[ts(type = "number")]
-    pub generation: u64,
     pub ended: bool,
     pub services: Vec<RuleServiceSummary>,
     /// The Services the kept generation names that this one no longer does.
@@ -254,6 +252,10 @@ pub enum SourceSummary {
     /// Every push to `branch`, built by the pinned builder.
     Github {
         repository: String,
+        /// The name the kept rule was signed with, when the repository goes by another now.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        renamed_from: Option<String>,
         branch: String,
         workflow: String,
         /// The builder's `job_workflow_ref`, followed by `at <sha>` unless the ref ends in it.
@@ -388,6 +390,10 @@ impl RuleBasis {
     }
 }
 
+/// A generation's low bits are the time it was signed, in milliseconds, which fits until 2109.
+/// The bits above count the times the rule was ended. An older client only ever added one.
+const TIME_BITS: u32 = 42;
+
 pub(super) fn first_server(
     spec: &RequestedServiceSpec,
     machines: &[MachineId],
@@ -461,7 +467,7 @@ impl AutoDeployRule {
         machines.sort_unstable();
         machines.dedup();
         let (rule, generation) = match basis.kept_branch(repository_id, &branch) {
-            Some(kept) => (kept.rule, kept.generation + 1),
+            Some(kept) => (kept.rule, kept.next(terms.issued_at)),
             None => (terms.new_rule, 1),
         };
         Ok(Self {
@@ -480,7 +486,7 @@ impl AutoDeployRule {
                 // runs on a dispatch.
                 events: vec![RuleEvent::Push, RuleEvent::WorkflowDispatch],
                 builder: terms.builder,
-                runner: Runner::GithubHosted,
+                legacy_runner: None,
             }),
             services,
             issued_at: terms.issued_at,
@@ -489,6 +495,28 @@ impl AutoDeployRule {
             proposal: None,
             preview: None,
         })
+    }
+
+    /// The generation of what a person signs at `at` to replace this one. It carries the time,
+    /// so two people who each signed while the other's Servers were off never sign the same
+    /// one, and the later of the two holds once their Servers meet.
+    #[must_use]
+    pub fn next(&self, at: Timestamp) -> u64 {
+        self.after(self.generation >> TIME_BITS, at)
+    }
+
+    /// As [`Self::next`], for one that ends this rule: it also holds over anything signed
+    /// later by someone who hadn't seen the end.
+    fn next_end(&self, at: Timestamp) -> u64 {
+        self.after((self.generation >> TIME_BITS) + 1, at)
+    }
+
+    fn after(&self, ends: u64, at: Timestamp) -> u64 {
+        let time = at.as_millis().min((1 << TIME_BITS) - 1);
+        let timed = (ends << TIME_BITS) | time;
+        let last = canonical::MAX_SAFE_INTEGER;
+        let next = self.generation.saturating_add(1);
+        if timed > last { next } else { timed.max(next) }
     }
 
     /// The generation that switches the kept rule `rule` off.
@@ -506,7 +534,7 @@ impl AutoDeployRule {
             .filter(|kept| !kept.ended)
             .ok_or(RuleDraftError::NoRule)?;
         Ok(Self {
-            generation: kept.generation + 1,
+            generation: kept.next_end(issued_at),
             issued_at,
             ended: true,
             signer,
@@ -550,8 +578,13 @@ impl AutoDeployRule {
             RuleSource::Github(github) => {
                 let builder = &github.builder;
                 let sha = builder.sha.to_string();
+                let renamed_from = (kept.iter())
+                    .filter_map(|kept| kept.source.github())
+                    .map(|kept| &kept.repository)
+                    .find(|signed| **signed != github.repository);
                 SourceSummary::Github {
                     repository: Shown::text(&github.repository).into(),
+                    renamed_from: renamed_from.map(|signed| Shown::text(signed).into()),
                     branch: Shown::text(&github.branch).into(),
                     workflow: Shown::text(&github.workflow).into(),
                     builder: match builder.r#ref.ends_with(&sha) {
@@ -570,7 +603,6 @@ impl AutoDeployRule {
             namespace: self.namespace.to_string(),
             source,
             servers: self.machines.len(),
-            generation: self.generation,
             ended: self.ended,
             withdrawn,
             preview: None,

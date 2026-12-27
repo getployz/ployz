@@ -14,6 +14,7 @@ import { canvasServices, type CanvasService } from "../environment-model";
 import type { Fleet } from "../live-cluster";
 import { useLiveNamespace, useServerName } from "../live-cluster-provider";
 import { useStaging } from "../use-staging";
+import { EnvironmentDeployOnPush } from "./deploy-on-push";
 import { HistoryPending } from "./history-pending";
 import { deployHistoryQuery, type DeployRecord, type KeptVersion, serviceVersionsQuery } from "../live-cluster.queries";
 
@@ -42,9 +43,10 @@ export function HistoryPage({ namespace, place }: { namespace: string; place: Pl
   const serverName = useServerName();
   if (live.data === undefined) return <HistoryPending />;
   const services = canvasServices(live.data, patch, serverName).filter((service) => !service.isNew);
-  if (services.length === 0) return <p className="text-sm text-muted-foreground">Nothing runs here yet.</p>;
   return (
     <div className="flex flex-col gap-8">
+      <EnvironmentDeployOnPush namespace={namespace} />
+      {services.length === 0 ? <p className="text-sm text-muted-foreground">Nothing runs here yet.</p> : null}
       {services.map((service) => <ServiceHistory key={service.key} namespace={namespace} place={place} service={service} fleet={live.data.fleet} />)}
     </div>
   );
