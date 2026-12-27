@@ -3,6 +3,7 @@ import { environmentId, sealedDigest } from "@ployz/sdk/config";
 import { useQuery } from "@tanstack/react-query";
 import { Option, Schema } from "effect";
 import { useState } from "react";
+import { toast } from "sonner";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
@@ -11,6 +12,7 @@ import { Label } from "#/components/ui/label";
 import { Textarea } from "#/components/ui/textarea";
 import { toErrorMessage } from "#/lib/error-message";
 import { cn } from "#/lib/utils";
+import { editsOn, stagedOver } from "#/modules/drafts/staged-fields";
 import type { StagedSource } from "#/modules/drafts/staged-source";
 import { CanvasInspectorHeader } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorHeader";
 import { portsAction } from "../domain-login";
@@ -56,20 +58,31 @@ export function ServiceInspector({ params, namespace, service, takenHosts }: {
   const building = isBuilding(service.build);
   const locked = service.mixed || stage.isPending || building;
 
+  /** Stage what `sent` says. A refusal is a toast: this inspector starts over when what is staged here changes. */
+  const send = (sent: Parameters<typeof stage.mutateAsync>[0], onRefused?: () => void) =>
+    void stage.mutateAsync(sent).catch((error) => {
+      toast.error(toErrorMessage(error, "That change wasn't staged."));
+      onRefused?.();
+    });
+
   /** Stage `edit` on a running Service, or fold it into a new one's draft. */
   const edit = (change: PatchEdit, also: PatchEdit[] = []) => {
     const { id } = service;
     if (id !== null) {
-      return stage.mutate([...also, change].map((one): StageAction => ({ stage: { service_id: id, name: service.name, edit: one } })));
+      return send({ fromLatest: (latest) => [...also, change].map((one): StageAction => {
+        const over = stagedOver(one, service.edits, editsOn(latest, id));
+        if (over === null) throw new Error(`${service.name} changed elsewhere. Check it and set yours again.`);
+        return { stage: { service_id: id, name: service.name, edit: over } };
+      }) });
     }
     const draft = (patch.new ?? []).find((spec) => spec.name === service.name);
     if (draft === undefined) return;
-    stage.mutate([{ put_new: { spec: landEdits(draft, [...also, change]) } }]);
+    send([{ put_new: { spec: landEdits(draft, [...also, change]) } }]);
   };
 
   /** Change the Service's ports against the staging that stands when the change is sent. */
   const editPorts = (change: (ports: ReadonlyArray<PortPublication>) => PortPublication[], onRefused?: () => void) =>
-    stage.mutate({ fromLatest: (latest) => [portsAction(latest, service, change)] }, { onError: onRefused });
+    send({ fromLatest: (latest) => [portsAction(latest, service, change)] }, onRefused);
 
   return (
     <div className="flex h-full flex-col">
@@ -81,7 +94,6 @@ export function ServiceInspector({ params, namespace, service, takenHosts }: {
         </div>
       </CanvasInspectorHeader>
       <div className="flex flex-col gap-6 overflow-y-auto p-4">
-        {stage.isError ? <p role="alert" className="text-sm text-destructive">{toErrorMessage(stage.error, "That change wasn't staged.")}</p> : null}
         {service.mixed ? <p className="text-sm text-warning">Its copies run different specs. Deploy one version to all of them before editing it here.</p> : null}
         {service.isNew ? null : (
           <section className="flex flex-col gap-2">
@@ -117,7 +129,7 @@ export function ServiceInspector({ params, namespace, service, takenHosts }: {
             ? <p className="text-sm text-muted-foreground">Nothing staged on {service.name}.</p>
             : (
               <div className="flex gap-2">
-                <Button variant="outline" size="sm" disabled={stage.isPending} onClick={() => stage.mutate(service.id === null
+                <Button variant="outline" size="sm" disabled={stage.isPending} onClick={() => send(service.id === null
                   ? [{ drop_new: { name: service.name } }]
                   : [{ unstage: { service_id: service.id } }])}>
                   Discard changes to {service.name}
@@ -127,7 +139,7 @@ export function ServiceInspector({ params, namespace, service, takenHosts }: {
           {service.id !== null && !service.removing ? (
             <div>
               <Button variant="destructive" size="sm" disabled={stage.isPending}
-                onClick={() => service.id !== null && stage.mutate([{ remove: { service_id: service.id, name: service.name } }])}>
+                onClick={() => service.id !== null && send([{ remove: { service_id: service.id, name: service.name } }])}>
                 Remove {service.name}
               </Button>
             </div>

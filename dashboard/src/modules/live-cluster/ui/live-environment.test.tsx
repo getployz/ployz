@@ -33,7 +33,7 @@ const running = (name: string) => {
 const { service_id: _, ...api } = running("api").resolved_spec;
 const greeting = { namespace: NAMESPACE, services: { [serviceId("web")]: { edit: { name: "web", edits: [{ var: { key: "GREETING", from: null, to: "two" } }] } } } } as Patch;
 const staged = (...names: string[]) => ({
-  namespace: NAMESPACE, sources: {}, revision: names.length, updatedAt: null, author: null, problem: null,
+  namespace: NAMESPACE, sources: {}, revision: names.length, updatedAt: null, author: null, problem: null, handed: [],
   patch: { namespace: NAMESPACE, services: Object.fromEntries(names.map((name) =>
     [serviceId(name), { edit: { name, edits: [{ image: { from: image("1"), to: image("2") } }] } }])),
     new: [api] } as Patch,

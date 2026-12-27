@@ -48,7 +48,7 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
   const pending = useIsMutating({ mutationKey }) > 0;
   const count = stagedCount(patch);
 
-  const review = (of: Part | null = part) => live === undefined ? null : reviewOf(of ?? { signs: patch, staged: patch }, live, sealed, sources);
+  const review = (of: Part | null = part) => live === undefined ? null : reviewOf(of ?? { signs: patch, staged: patch }, live, sealed, sources, staging.data?.handed);
 
   /** What `specs`, landed beside the rest of `asked`, sign for deploy on push, by the rules the Servers hold now. */
   const checkPush = async ({ prepared }: Review, specs: ReadonlyArray<RequestedServiceSpec>): Promise<PushReview> => {

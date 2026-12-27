@@ -16,7 +16,7 @@ import { type ConnectedRuntimeClient, OrganizationRuntime } from "#/modules/runt
 import { refusalWords, rpcErrorCode } from "#/modules/runtime/ployz.server";
 import { Database } from "#/server/database.server";
 import { Unavailable, Validation } from "#/server/public-error";
-import { dropShippedStaging, forgetUnshipped, listDrafts, noteUnshipped, parsePatch } from "#/modules/drafts/drafts.server";
+import { dropShippedStaging, handOffStaging, listDrafts, noteUnshipped, parsePatch } from "#/modules/drafts/drafts.server";
 import { stagedServices } from "#/modules/drafts/staged-source";
 import { askForHead, type BranchDrive, driveEnded, driveSkipped, driveStarted, dropAsk, endsOf, expectHead, NEVER_STARTED, servicesOf, shipClock, shipsReplaced } from "./branch-ship.server";
 import { type BranchToShip, branchLane, branchToShip, type DriveAsk, driveRequested, headKey, planKey } from "./driver.events";
@@ -134,7 +134,7 @@ const pushDrive = Effect.fn("Driver.pushDrive")(function* (organizationId: strin
 function signedDrive(ask: SignedAsk | RulesAsk): Drive {
   const drive = ask.kind === "signed_rules" ? { kind: "rules", rules: ask.rules } : {
     kind: "signed", namespace: ask.namespace, specs: ask.specs, versions: ask.versions, removals: ask.removals ?? [],
-    first_copies: ask.firstCopies ?? {}, patch: ask.shipped,
+    first_copies: ask.firstCopies ?? {}, patch: ask.shipped, after: ask.after,
   };
   // SAFETY: `rules`, `specs` and `versions` stay `unknown` here; `client.drive` decodes the whole Drive and refuses one that doesn't parse.
   return drive as Drive;
@@ -378,6 +378,19 @@ export const HandOffInput = Schema.Struct({
   builds: Schema.optional(Schema.Array(Schema.Struct({ ...branchToShip.fields, services: Schema.Array(Schema.String) }))),
 });
 
+/** The newest of `patches` that together stay within `bytes`, as JSON. */
+function newestWithin(bytes: number, patches: readonly Patch[]) {
+  const kept: string[] = [];
+  let left = bytes;
+  for (const patch of [...patches].reverse()) {
+    const json = JSON.stringify(patch);
+    left -= Buffer.byteLength(json);
+    if (left < 0) break;
+    kept.unshift(json);
+  }
+  return kept.length === 0 ? undefined : kept;
+}
+
 /** Hand Cloud a plan a person signed, to run after the client that signed it is gone. */
 export const handOffSignedPlan = Effect.fn("Driver.handOff")(function* (caller: Actor, input: typeof HandOffInput.Type) {
   yield* requireAccessById(caller, input.organizationId, "changes:deploy");
@@ -394,15 +407,15 @@ export const handOffSignedPlan = Effect.fn("Driver.handOff")(function* (caller: 
       message: `This deploy changes deploy on push for ${rules.length} branches, and one deploy may change at most ${MAX_HAND_OFF_RULES}.`, userFacing: true,
     });
   }
-  const plan = {
-    namespace: input.namespace, specs: input.specs, versions: input.versions,
-    removals: input.removals, firstCopies: input.firstCopies, shipped: input.shipped,
-  };
-  if (input.shipped !== undefined) yield* forgetUnshipped(input.organizationId, input.namespace);
   const { organizationId, namespace } = input;
   const key = `signed:${input.key}`;
   const builds = input.builds?.map(({ repositoryId, branch }) => ({ repositoryId, branch }));
   yield* (yield* Database).transaction(Effect.gen(function* () {
+    const before = input.shipped === undefined ? [] : yield* handOffStaging(organizationId, namespace, input.shipped);
+    const plan = {
+      namespace, specs: input.specs, versions: input.versions,
+      removals: input.removals, firstCopies: input.firstCopies, shipped: input.shipped, after: newestWithin(MAX_HAND_OFF_BYTES, before),
+    };
     for (const { services, ...branch } of input.builds ?? []) {
       yield* expectHead({ organizationId, key: headKey(deploys ? planKey(key) : key, branch), ...branch }, services.map((service) => ({ namespace, service })));
     }

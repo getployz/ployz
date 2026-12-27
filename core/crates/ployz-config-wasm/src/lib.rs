@@ -663,12 +663,13 @@ pub fn overlay_patch(
     complete: bool,
     copies: &str,
     last_ran: &str,
+    handed: &str,
 ) -> Result<String, JsError> {
     let (patch, base) = observed(patch, installed, complete, copies)?;
     let last_ran: Option<LastRan> =
         serde_json::from_str(last_ran).map_err(|error| JsError::new(&error.to_string()))?;
-    serde_json::to_string(&overlay(&patch, &base.last_ran(last_ran)))
-        .map_err(|error| JsError::new(&error.to_string()))
+    let base = base.last_ran(last_ran).handed(patches(handed)?);
+    serde_json::to_string(&overlay(&patch, &base)).map_err(|error| JsError::new(&error.to_string()))
 }
 
 /// The part of the Patch in `patch` the Servers already run, as [`already_runs`] judges it.
@@ -686,6 +687,17 @@ pub fn already_runs(
 ) -> Result<String, JsError> {
     let (patch, base) = observed(patch, installed, complete, copies)?;
     Ok(ployz_core::patch::already_runs(&patch, &base).to_json())
+}
+
+/// The Patches in the JSON list `text`, each read as strictly as any other.
+fn patches(text: &str) -> Result<Vec<Patch>, JsError> {
+    let refused = |error: String| JsError::new(&error);
+    let raw: Vec<serde_json::Value> =
+        serde_json::from_str(text).map_err(|error| refused(error.to_string()))?;
+    (raw.iter())
+        .map(|patch| Patch::from_json(&patch.to_string()))
+        .collect::<Result<_, _>>()
+        .map_err(|error| refused(error.to_string()))
 }
 
 fn observed(
@@ -838,6 +850,7 @@ mod tests {
                     input.pointer("/complete").unwrap().as_bool().unwrap(),
                     "[]",
                     &input.get("last_ran").unwrap_or_default().to_string(),
+                    "[]",
                 ),
                 "last_ran" => super::last_ran(
                     &text("/changes"),
@@ -862,7 +875,8 @@ mod tests {
 /// `ployz deploy` words it: [`ployz_core::patch::confirm::signed_lines`]. `sealed_here` holds
 /// the digest of each Sealed value this browser sealed, and `stopped` the specs of copies that
 /// stopped while another copy of their Service runs, and `replaced` those of older copies
-/// that still run beside the newest version.
+/// that still run beside the newest version, and `handed` the Patches this staging already
+/// deployed.
 ///
 /// # Errors
 /// Rejects a Patch this release can't read in full, and specs that aren't specs.
@@ -874,6 +888,7 @@ pub fn signed_lines(
     sealed_here: &str,
     stopped: &str,
     replaced: &str,
+    handed: &str,
 ) -> Result<String, JsError> {
     let patch = Patch::from_json(patch).map_err(|error| JsError::new(&error.to_string()))?;
     let installed: Vec<ResolvedServiceSpec> =
@@ -888,7 +903,8 @@ pub fn signed_lines(
         &patch,
         &Base::of(&installed, complete)
             .beside(&stopped)
-            .running_beside(&replaced),
+            .running_beside(&replaced)
+            .handed(patches(handed)?),
         &sealed_here,
     );
     serde_json::to_string(&lines).map_err(|error| JsError::new(&error.to_string()))

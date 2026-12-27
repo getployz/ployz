@@ -16,6 +16,8 @@ const NO_BUILDS: FirstBuilds = {};
 
 export const stagingKey = (namespace: string) => ["stage", namespace] as const;
 
+const lessRan = (staged: Patch, ran: Patch | null) => ran === null ? staged : dropShipped(staged, ran, ran);
+
 /**
  * What is staged in Cloud's inbox and doesn't run yet, and a way to stage another edit. A staged change every Server
  * already runs, whoever deployed it, is left out here and dropped from the inbox. `toDeploy` also leaves out a Service
@@ -30,7 +32,7 @@ export function useStaging(namespace: string) {
   const { patch, ran } = useMemo(() => {
     const staged: Patch = staging.data?.patch ?? { namespace };
     const ran = live === undefined ? null : ranOf(staged, live);
-    return { patch: ran === null ? staged : dropShipped(staged, ran, ran), ran };
+    return { patch: lessRan(staged, ran), ran };
   }, [staging.data, live, namespace]);
   useQuery(ranStagingQueryOptions(organizationSlug, namespace, staging.data?.revision ?? 0, ran));
   const sources = staging.data?.sources;
@@ -42,7 +44,7 @@ export function useStaging(namespace: string) {
     mutationKey: stagingKey(namespace),
     /** Actions, or how to make them from the staging that stands when the edit is sent. */
     mutationFn: async (actions: ReadonlyArray<StageAction> | { fromLatest: (latest: Patch) => ReadonlyArray<StageAction> }) => {
-      const sent = "fromLatest" in actions ? actions.fromLatest((await queryClient.fetchQuery({ ...options, staleTime: 0 })).patch) : actions;
+      const sent = "fromLatest" in actions ? actions.fromLatest(lessRan((await queryClient.fetchQuery({ ...options, staleTime: 0 })).patch, ran)) : actions;
       const all = ran === null ? sent : [{ ran: { patch: ran } }, ...sent];
       return stageDraftEditServerFn({ data: { organizationSlug, namespace, actions: JSON.stringify(all) } });
     },

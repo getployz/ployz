@@ -83,7 +83,7 @@ it("an edited copy that ends where it started changes nothing", () => {
 
 describe("a domain edit", () => {
   const id = "a".repeat(32) as ServiceId;
-  const service = { id, name: "web", spec: { ports: [open] } };
+  const service = { id, name: "web", edits: [], spec: { ports: [open] } };
 
   it("lands on what is staged when it's sent, so a new domain takes a login staged elsewhere since", () => {
     const elsewhere = withLogin({ ...open }, { only: ["/admin"] });
