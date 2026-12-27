@@ -120,9 +120,8 @@ impl RuleEvent {
     }
 }
 
-/// The `runner_environment` an older rule names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-pub enum Runner {
+pub enum LegacyRunner {
     #[serde(rename = "github-hosted")]
     GithubHosted,
 }
@@ -238,11 +237,9 @@ pub struct GithubSource {
     #[serde(deserialize_with = "canonical::sorted_distinct")]
     pub events: Vec<RuleEvent>,
     pub builder: Builder,
-    /// No Server reads it: a build runs on any runner its repository picks. An older rule
-    /// names one, kept so its bytes still match their signature.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "runner", default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub runner: Option<Runner>,
+    pub legacy_runner: Option<LegacyRunner>,
 }
 
 /// How a build describes its image, with the settings that method reads.

@@ -564,7 +564,7 @@ impl AutoDeployRule {
                 // runs on a dispatch.
                 events: vec![RuleEvent::Push, RuleEvent::WorkflowDispatch],
                 builder: terms.builder,
-                runner: None,
+                legacy_runner: None,
             }),
             services,
             issued_at: terms.issued_at,

@@ -228,7 +228,7 @@ fn fixture_rule() -> AutoDeployRule {
                 r#ref: text("job_workflow_ref"),
                 sha: CommitSha::parse(&text("job_workflow_sha")).unwrap(),
             },
-            runner: None,
+            legacy_runner: None,
         }),
         services: Vec::new(),
         issued_at: Timestamp::from_millis(0).unwrap(),

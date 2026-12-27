@@ -58,7 +58,7 @@ fn rule() -> AutoDeployRule {
                 r#ref: BUILDER.to_owned(),
                 sha: CommitSha::parse(BUILDER_SHA).unwrap(),
             },
-            runner: None,
+            legacy_runner: None,
         }),
         services: vec![RuleService {
             name: web(),

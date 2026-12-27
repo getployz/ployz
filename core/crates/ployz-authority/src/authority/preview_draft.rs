@@ -208,7 +208,7 @@ impl AutoDeployRule {
                 workflow: WORKFLOW.to_owned(),
                 events: vec![RuleEvent::Push, RuleEvent::WorkflowDispatch],
                 builder: terms.builder,
-                runner: None,
+                legacy_runner: None,
             }),
             services,
             issued_at: terms.issued_at,
