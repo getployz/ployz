@@ -227,6 +227,19 @@ async fn fake_docker(
         )
             .into_response();
     }
+    if method == Method::POST
+        && uri.path().ends_with("/containers/create")
+        && let Some(image) = serde_json::from_slice::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|config| config.get("Image")?.as_str().map(str::to_owned))
+        && fake.image(&image).is_none()
+    {
+        return (
+            StatusCode::NOT_FOUND,
+            axum::Json(serde_json::json!({"message": format!("No such image: {image}")})),
+        )
+            .into_response();
+    }
     let hold = (method == Method::GET && is_inspect(uri.path()))
         .then(|| fake.answered_hold.lock().unwrap().take())
         .flatten()
@@ -820,6 +833,32 @@ async fn answer(fake: FakeDocker, method: Method, uri: Uri, body: Bytes) -> Resp
             StatusCode::OK,
             serde_json::json!({"status": format!("Digest: {id}")}),
         )
+    } else if method == Method::POST && path.contains("/images/") && path.ends_with("/tag") {
+        let image = path
+            .split("/images/")
+            .nth(1)
+            .unwrap_or_default()
+            .trim_end_matches("/tag");
+        let named = |wanted: &str| {
+            url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
+                .find(|(key, _)| key == wanted)
+                .map(|(_, value)| value.into_owned())
+                .unwrap_or_default()
+        };
+        match fake.image(image) {
+            Some(id) => {
+                let (repository, tag) = (named("repo"), named("tag"));
+                fake.images.lock().unwrap().extend([
+                    (format!("{repository}:{tag}"), Some(id.clone())),
+                    (format!("{repository}@{id}"), Some(id)),
+                ]);
+                (StatusCode::CREATED, serde_json::Value::Null)
+            }
+            None => (
+                StatusCode::NOT_FOUND,
+                serde_json::json!({"message": format!("No such image: {image}")}),
+            ),
+        }
     } else if method == Method::GET && path.contains("/distribution/") {
         let tag = path
             .split("/distribution/")
