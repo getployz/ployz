@@ -8,7 +8,7 @@ import {
   dropProposal, editStaging, offered, listDrafts, parseNamespace, parsePatch, propose, type StageAction, stageFromSource, takeProposal,
 } from "#/modules/drafts/drafts.server";
 import { rootDirOf } from "#/modules/drafts/staged-source";
-import { githubBranchExists, repositoryFolders, resolveReadableRepositoryById } from "#/modules/github/readable-repository.server";
+import { githubBranchExists, repositoryFolders, repositoryOwnerId, resolveReadableRepositoryById } from "#/modules/github/readable-repository.server";
 import type { Actor } from "#/modules/identity/actor";
 import { requireAccess } from "#/modules/organization/access.server";
 import { landsIn } from "#/modules/policy/decide";
@@ -76,7 +76,7 @@ export const stageGithubService = Effect.fn("Drafts.stageGithub")(function* (act
     return yield* new NotFound({ message: `${repository.fullName} has no folder ${rootDir} on ${branch}.`, userFacing: true });
   }
   return yield* stageFromSource(organization.id, namespace, input.name, {
-    repository: repository.fullName, repositoryId, installationId, branch, rootDir,
+    repository: repository.fullName, repositoryId, ownerId: yield* repositoryOwnerId(readable), installationId, branch, rootDir,
     build: { buildMethod: folder.dockerfile ? "dockerfile" : "railpack", dockerfilePath: null, command: null },
   }, { kind: "person", userId: actor.userId });
 });

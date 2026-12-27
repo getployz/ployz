@@ -1,4 +1,4 @@
-import { auto_deploy_rule_end_body, browser_key, seal_cluster_proof, management_capability, passkey_browser_step, patch_versions, bucket_record_body, commit_approval_body, copy_step, device_code, install_key, login_approval_body, mirror_stop_step, passkey_check_code, passkey_code, passkey_device_step, passkey_join_step, passkey_passkey_step, passkey_removal_steps, recover_body, preview_rule_body, private_access_approval_body, recovery_declaration_body, removal_approval_body, seal_login, seal_platform, seal_value, sealed_value_problem, registry_host, reopens as reopens_branch, source_need, trash_approval_body, trash_into_approval_body, version_steps } from '#wasm';
+import { auto_deploy_rule_end_body, browser_key, seal_cluster_proof, management_capability, passkey_browser_step, patch_versions, bucket_record_body, commit_approval_body, copy_step, device_code, install_key, login_approval_body, mirror_stop_step, passkey_check_code, passkey_code, passkey_device_step, passkey_join_step, passkey_passkey_step, passkey_removal_steps, recover_body, preview_rule_body, private_access_approval_body, recovery_declaration_body, removal_approval_body, seal_login, seal_platform, seal_value, sealed_value_problem, registry_host, trash_approval_body, trash_into_approval_body } from '#wasm';
 
 export function autoDeployRuleEndBody(view, terms) {
   return JSON.parse(auto_deploy_rule_end_body(JSON.stringify({ view, rule: terms.rule, issued_at: terms.issued_at, signer: terms.signer })));
@@ -72,18 +72,6 @@ export function passkeyPasskeyStep(asked) {
 
 export function passkeyRemovalSteps(asked) {
   return JSON.parse(passkey_removal_steps(JSON.stringify(asked)));
-}
-
-export function versionSteps(asked) {
-  return JSON.parse(version_steps(JSON.stringify(asked)));
-}
-
-export function sourceNeed(view) {
-  return JSON.parse(source_need(JSON.stringify(view)));
-}
-
-export function reopens(view, building) {
-  return JSON.parse(reopens_branch(JSON.stringify(view), JSON.stringify(building)));
 }
 
 export function installKey(passkey) {

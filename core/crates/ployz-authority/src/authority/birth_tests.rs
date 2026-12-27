@@ -75,6 +75,12 @@ fn at(millis: u64) -> Timestamp {
     Timestamp::from_millis(millis).unwrap()
 }
 
+fn names_of(basis: &RuleBasis) -> Vec<ServiceName> {
+    (basis.sources.iter())
+        .map(|source| source.service.clone())
+        .collect()
+}
+
 fn previews() -> VolumeBirth {
     VolumeBirth {
         namespace: namespace(),
@@ -367,7 +373,7 @@ fn a_rule_mints_only_for_the_services_it_covers() {
     });
     let mut basis: RuleBasis = serde_json::from_value(view).unwrap();
     let terms: RuleTerms = serde_json::from_value(terms_json()).unwrap();
-    let names = basis.branch_services();
+    let names = names_of(&basis);
     assert_eq!(names, [ServiceName::parse("web").unwrap()]);
     AutoDeployRule::draft(&mut basis, &names, terms).unwrap();
     assert_eq!(
@@ -391,7 +397,7 @@ fn a_rule_that_adds_a_mount_mints_it_and_prints_the_line() {
     view["volumes"] = json!({"vol-1": {"name": "previews", "unborn": true}});
     let mut basis: RuleBasis = serde_json::from_value(view).unwrap();
     let terms: RuleTerms = serde_json::from_value(terms_json()).unwrap();
-    let names = basis.branch_services();
+    let names = names_of(&basis);
     let rule = AutoDeployRule::draft(&mut basis, &names, terms).unwrap();
     let birth = basis
         .minted
@@ -444,7 +450,7 @@ fn a_rule_asks_about_each_mount_of_existing_data() {
     });
     let mut basis: RuleBasis = serde_json::from_value(view).unwrap();
     let terms: RuleTerms = serde_json::from_value(terms_json()).unwrap();
-    let names = basis.branch_services();
+    let names = names_of(&basis);
     let rule = AutoDeployRule::draft(&mut basis, &names, terms).unwrap();
     let web = &rule.drafted(&basis).unwrap().summary.services[0];
     let [asked] = web.confirm.as_slice() else {
@@ -474,7 +480,7 @@ fn a_rule_asks_about_each_mount_of_data_outside_ployz() {
     ]);
     let mut basis: RuleBasis = serde_json::from_value(view).unwrap();
     let terms: RuleTerms = serde_json::from_value(terms_json()).unwrap();
-    let names = basis.branch_services();
+    let names = names_of(&basis);
     let rule = AutoDeployRule::draft(&mut basis, &names, terms).unwrap();
     let web = &rule.drafted(&basis).unwrap().summary.services[0];
     let [external, bind] = web.confirm.as_slice() else {

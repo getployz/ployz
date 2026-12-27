@@ -232,8 +232,6 @@ pub struct RuleSummary {
     pub source: SourceSummary,
     #[ts(type = "number")]
     pub servers: usize,
-    #[ts(type = "number")]
-    pub generation: u64,
     pub ended: bool,
     pub services: Vec<RuleServiceSummary>,
     /// The Services the kept generation names that this one no longer does.
@@ -254,6 +252,10 @@ pub enum SourceSummary {
     /// Every push to `branch`, built by the pinned builder.
     Github {
         repository: String,
+        /// The name the kept rule was signed with, when the repository goes by another now.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        renamed_from: Option<String>,
         branch: String,
         workflow: String,
         /// The builder's `job_workflow_ref`, followed by `at <sha>` unless the ref ends in it.
@@ -315,76 +317,6 @@ impl RuleBasis {
                     github.repository_id == repository_id && github.branch == branch
                 })
         })
-    }
-
-    /// The kept rule for every image pushed to `source` in this Environment's Namespace,
-    /// ended or not.
-    #[must_use]
-    pub fn kept_registry(&self, source: &RegistrySource) -> Option<AutoDeployRule> {
-        self.kept()
-            .into_iter()
-            .find(|kept| kept.namespace == self.namespace && kept.source.registry() == Some(source))
-    }
-
-    /// The live rule that names `service`: at most one does.
-    #[must_use]
-    pub fn covering(&self, service: &ServiceName) -> Option<AutoDeployRule> {
-        (self.kept().into_iter()).find(|kept| !kept.ended && kept.service(service).is_some())
-    }
-
-    /// Each branch a Saved Service builds from, once, by repository ID and name.
-    #[must_use]
-    pub fn branches(&self) -> Vec<(u64, String)> {
-        let mut branches: Vec<(u64, String)> = (self.sources.iter())
-            .filter_map(|source| Some((source.repository_id, source.branch.clone()?)))
-            .collect();
-        branches.sort();
-        branches.dedup();
-        branches
-    }
-
-    /// The Services that build from `branch` of repository `repository_id`.
-    #[must_use]
-    pub fn on_branch(&self, repository_id: u64, branch: &str) -> Vec<ServiceName> {
-        (self.sources.iter())
-            .filter(|source| {
-                source.repository_id == repository_id && source.branch.as_deref() == Some(branch)
-            })
-            .map(|source| source.service.clone())
-            .collect()
-    }
-
-    /// The Services a rule approved in the dashboard deploys: every one that builds from
-    /// GitHub, whatever its Auto-deploy, when they all build from one branch. When they
-    /// build from several, those on the first live rule's branch, if any still do.
-    /// Otherwise every one, so drafting names the branches that keep them from one rule.
-    #[must_use]
-    pub fn branch_services(&self) -> Vec<ServiceName> {
-        let all = || self.sources.iter().map(|source| source.service.clone());
-        let mut branches =
-            (self.sources.iter()).map(|source| (source.repository_id, source.branch.as_deref()));
-        let first = branches.next();
-        if branches.all(|branch| Some(branch) == first) {
-            return all().collect();
-        }
-        let live = (self.kept().into_iter())
-            .filter(|kept| !kept.ended)
-            .find_map(|kept| kept.source.github().cloned());
-        let Some(kept) = live else {
-            return all().collect();
-        };
-        let on_kept: Vec<ServiceName> = (self.sources.iter())
-            .filter(|source| {
-                source.repository_id == kept.repository_id
-                    && source.branch.as_deref() == Some(kept.branch.as_str())
-            })
-            .map(|source| source.service.clone())
-            .collect();
-        if on_kept.is_empty() {
-            all().collect()
-        } else {
-            on_kept
-        }
     }
 
     fn source(&self, name: &ServiceName) -> Result<&RuleSourceView, RuleDraftError> {
@@ -456,21 +388,11 @@ impl RuleBasis {
             image_from: None,
         })
     }
-
-    /// The image Services whose Saved image is in `source`.
-    #[must_use]
-    pub fn image_services(&self, source: &RegistrySource) -> Vec<ServiceName> {
-        self.images
-            .iter()
-            .filter(|view| {
-                crate::registry_image(&view.image).is_ok_and(|named| {
-                    named.host == source.host && named.repository == source.repository
-                })
-            })
-            .map(|view| view.service.clone())
-            .collect()
-    }
 }
+
+/// A generation's low bits are the time it was signed, in milliseconds, which fits until 2109.
+/// The bits above count the times the rule was ended. An older client only ever added one.
+const TIME_BITS: u32 = 42;
 
 pub(super) fn first_server(
     spec: &RequestedServiceSpec,
@@ -545,7 +467,7 @@ impl AutoDeployRule {
         machines.sort_unstable();
         machines.dedup();
         let (rule, generation) = match basis.kept_branch(repository_id, &branch) {
-            Some(kept) => (kept.rule, kept.generation + 1),
+            Some(kept) => (kept.rule, kept.next(terms.issued_at)),
             None => (terms.new_rule, 1),
         };
         Ok(Self {
@@ -575,87 +497,26 @@ impl AutoDeployRule {
         })
     }
 
-    /// The rule that deploys every image pushed to `source` for `names`, with their Saved
-    /// settings in `basis`: the next generation of the rule kept for `source` in the same
-    /// Environment, else a new rule's first. Births are minted as
-    /// [`Self::draft`] mints them. The rule builds nothing, so `terms`' builder, platform
-    /// and owner are not read.
-    ///
-    /// # Errors
-    /// Returns a [`RuleDraftError`] naming a Service that doesn't run an image of
-    /// `source`, or [`RuleDraftError::NoImages`] for none.
-    pub fn draft_images(
-        basis: &mut RuleBasis,
-        source: &RegistrySource,
-        names: &[ServiceName],
-        terms: RuleTerms,
-    ) -> Result<Self, RuleDraftError> {
-        if names.is_empty() {
-            return Err(RuleDraftError::NoImages(source.name()));
-        }
-        let covered = basis.image_services(source);
-        if let Some(name) = names.iter().find(|name| !covered.contains(name)) {
-            let image = (basis.images.iter())
-                .find(|view| view.service == *name)
-                .map(|view| view.image.clone());
-            return Err(match image {
-                Some(image) => match crate::registry_image(&image) {
-                    Err(reason) => RuleDraftError::Unnamed {
-                        service: name.clone(),
-                        image,
-                        reason,
-                    },
-                    Ok(_) => RuleDraftError::NoImages(source.name()),
-                },
-                None => RuleDraftError::NotSaved(name.clone()),
-            });
-        }
-        basis.minted = birth::mint(
-            basis
-                .target
-                .iter_mut()
-                .filter(|spec| names.contains(&spec.name)),
-            (&basis.namespace, &basis.volumes, None),
-            terms.issued_at,
-            |name| birth::nonce(terms.new_rule.as_bytes(), name),
-            |spec, _| first_server(spec, &terms.machines),
-        )?;
-        let mut services = names
-            .iter()
-            .map(|name| {
-                Ok(RuleService {
-                    name: name.clone(),
-                    template: template(basis.spec(name)?, &basis.namespace)?,
-                    policy: None,
-                    secrets: None,
-                    seeded: None,
-                    image_from: None,
-                })
-            })
-            .collect::<Result<Vec<_>, RuleDraftError>>()?;
-        services.sort_by(|left, right| left.name.cmp(&right.name));
-        services.dedup_by(|left, right| left.name == right.name);
-        let mut machines = terms.machines;
-        machines.sort_unstable();
-        machines.dedup();
-        let (rule, generation) = match basis.kept_registry(source) {
-            Some(kept) => (kept.rule, kept.generation + 1),
-            None => (terms.new_rule, 1),
-        };
-        Ok(Self {
-            cluster: terms.cluster,
-            rule,
-            generation,
-            namespace: basis.namespace.clone(),
-            machines,
-            source: RuleSource::Registry(source.clone()),
-            services,
-            issued_at: terms.issued_at,
-            ended: false,
-            signer: terms.signer,
-            proposal: None,
-            preview: None,
-        })
+    /// The generation of what a person signs at `at` to replace this one. It carries the time,
+    /// so two people who each signed while the other's Servers were off never sign the same
+    /// one, and the later of the two holds once their Servers meet.
+    #[must_use]
+    pub fn next(&self, at: Timestamp) -> u64 {
+        self.after(self.generation >> TIME_BITS, at)
+    }
+
+    /// As [`Self::next`], for one that ends this rule: it also holds over anything signed
+    /// later by someone who hadn't seen the end.
+    fn next_end(&self, at: Timestamp) -> u64 {
+        self.after((self.generation >> TIME_BITS) + 1, at)
+    }
+
+    fn after(&self, ends: u64, at: Timestamp) -> u64 {
+        let time = at.as_millis().min((1 << TIME_BITS) - 1);
+        let timed = (ends << TIME_BITS) | time;
+        let last = canonical::MAX_SAFE_INTEGER;
+        let next = self.generation.saturating_add(1);
+        if timed > last { next } else { timed.max(next) }
     }
 
     /// The generation that switches the kept rule `rule` off.
@@ -673,46 +534,13 @@ impl AutoDeployRule {
             .filter(|kept| !kept.ended)
             .ok_or(RuleDraftError::NoRule)?;
         Ok(Self {
-            generation: kept.generation + 1,
+            generation: kept.next_end(issued_at),
             issued_at,
             ended: true,
             signer,
             proposal: None,
             ..kept
         })
-    }
-
-    /// The next generation of each other live rule in `basis` that names a Service this
-    /// rule names, without those Services, so no Service stands under two rules: moving
-    /// one to this rule withdraws it from the other, signed. A rule left naming nothing
-    /// ends. A Service that runs a withdrawn one's build goes with it.
-    #[must_use]
-    pub fn withdrawals(&self, basis: &RuleBasis) -> Vec<Self> {
-        (basis.kept().into_iter())
-            .filter(|kept| kept.rule != self.rule && !kept.ended && kept.preview.is_none())
-            .filter(|kept| {
-                (kept.services.iter()).any(|service| self.service(&service.name).is_some())
-            })
-            .map(|kept| {
-                let taken = |name: &ServiceName| self.service(name).is_some();
-                let services: Vec<RuleService> = (kept.services.iter())
-                    .filter(|service| {
-                        !taken(&service.name)
-                            && service.image_from.as_ref().is_none_or(|from| !taken(from))
-                    })
-                    .cloned()
-                    .collect();
-                Self {
-                    generation: kept.generation + 1,
-                    ended: services.is_empty(),
-                    services,
-                    issued_at: self.issued_at,
-                    signer: self.signer,
-                    proposal: None,
-                    ..kept
-                }
-            })
-            .collect()
     }
 
     /// This rule's canonical body and what it shows the person, compared with the rule
@@ -750,8 +578,13 @@ impl AutoDeployRule {
             RuleSource::Github(github) => {
                 let builder = &github.builder;
                 let sha = builder.sha.to_string();
+                let renamed_from = (kept.iter())
+                    .filter_map(|kept| kept.source.github())
+                    .map(|kept| &kept.repository)
+                    .find(|signed| **signed != github.repository);
                 SourceSummary::Github {
                     repository: Shown::text(&github.repository).into(),
+                    renamed_from: renamed_from.map(|signed| Shown::text(signed).into()),
                     branch: Shown::text(&github.branch).into(),
                     workflow: Shown::text(&github.workflow).into(),
                     builder: match builder.r#ref.ends_with(&sha) {
@@ -770,7 +603,6 @@ impl AutoDeployRule {
             namespace: self.namespace.to_string(),
             source,
             servers: self.machines.len(),
-            generation: self.generation,
             ended: self.ended,
             withdrawn,
             preview: None,

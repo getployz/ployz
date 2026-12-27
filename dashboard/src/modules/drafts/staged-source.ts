@@ -1,4 +1,5 @@
 import type { Patch, ServiceBuildConfig } from "@ployz/sdk";
+import type { GithubServiceSource } from "@ployz/sdk/authority";
 
 /**
  * The GitHub branch and folder a staged new Service builds from. It is kept beside the Patch, never in it: a CLI
@@ -8,6 +9,8 @@ export type StagedSource = {
   /** `owner/name`, as GitHub named it when it was picked. */
   readonly repository: string;
   readonly repositoryId: number;
+  /** GitHub's ID of the repository's owner, which a rule names. A Service staged before it was kept is added again. */
+  readonly ownerId?: number;
   readonly installationId: number;
   readonly branch: string;
   /** From the top of the repository, which is `/`. */
@@ -34,6 +37,11 @@ export const sourcesIn = (patch: Patch, sources: StagedSources): StagedSources =
 
 /** A folder as {@link StagedSource} keeps it, from what a person typed. */
 export const rootDirOf = (typed: string) => `/${typed.trim().replace(/^\/+|\/+$/gu, "")}`;
+
+/** Each source of `sources` a rule can name, as the Engine reads it. */
+export const engineSources = (sources: StagedSources): Record<string, GithubServiceSource> =>
+  Object.fromEntries(Object.entries(sources).flatMap(([name, { repository, repositoryId, ownerId, branch, rootDir, build }]) =>
+    ownerId === undefined ? [] : [[name, { repository, repository_id: repositoryId, owner_id: ownerId, branch, root_dir: rootDir, build }]]));
 
 /** A source on one line. */
 export const sourceLine = ({ repository, branch, rootDir }: StagedSource) =>

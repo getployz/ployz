@@ -20,59 +20,63 @@ const ruleSpec = (name, plain) => ({
   },
   pre_deploy: { command: ["migrate"] },
 });
-const ruleSource = (service) => ({
-  service,
+const ruleSource = {
   repository: "Ployz-test/lab-service",
   repository_id: 1450985696,
+  owner_id: 278111222,
   branch: "main",
-  root_dir: ".",
+  root_dir: "/",
   build: { buildMethod: "dockerfile", dockerfilePath: "Dockerfile" },
-});
-const ruleView = {
-  environment: { id: "33333333-3333-3333-3333-333333333333", project: "shop", name: "production", revision: 1 },
-  namespace: "app",
-  sources: [ruleSource("web")],
-  target: [ruleSpec("web", "one"), ruleSpec("cache", "two")],
-  changed: [],
 };
-// A Save's tap: no version, only the Source step drafted from `view`.
-const saving = (view) => ({
+// A tap that signs no version, only the rule Services added from GitHub ship under.
+const adding = (names) => ({
   cluster: "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=",
-  namespace: view.namespace,
-  services: [],
+  namespace: "app",
+  specs: [],
   operation: "44".repeat(16),
   issued_at: 1000,
   expires_at: 601000,
-  seed: Array.from({ length: 16 }, () => 3),
-  against: { trusted: {}, containers: [] },
-  source: { rules: [], sources: view.sources, target: view.target, machines: ["2".repeat(32), "1".repeat(32)], owner_id: 278111222 },
+  rules: {
+    held: [],
+    machines: ["2".repeat(32), "1".repeat(32)],
+    added: names.map((name) => ({ spec: ruleSpec(name, name), source: ruleSource })),
+    seed: "03".repeat(16),
+  },
 });
 
-test("a rule covers each Service that builds from GitHub, naming no particular passkey", async () => {
-  const { versionSteps } = await authority;
-  const { body, summary } = versionSteps(saving(ruleView)).source;
-  assert.equal(JSON.parse(body).signer, "passkey");
-  assert.deepEqual(summary.services.map((service) => service.name), ["web"]);
+test("one passkey answer signs the rule beside the versions, naming no particular passkey", async () => {
+  const { patchVersions } = await authority;
+  const { bundle, rules: [step] } = patchVersions(adding(["web"]));
+  assert.equal(JSON.parse(step.body).signer, "passkey");
+  assert.deepEqual(step.summary.services.map((service) => service.name), ["web"]);
+  assert.deepEqual(Object.keys(step.templates), ["web"]);
+  const { createHash } = require("node:crypto");
+  assert.deepEqual(JSON.parse(bundle).steps, [{ index: 0, kind: "source", digest: createHash("sha256").update(step.body).digest("hex") }]);
 });
 
 test("turning a rule off signs its next generation, and refuses with no rule on", async () => {
-  const { autoDeployRuleEndBody, versionSteps } = await authority;
-  const body = versionSteps(saving(ruleView)).source.body;
-  const kept = { ...ruleView, rules: [{ body, signatures: [] }] };
+  const { autoDeployRuleEndBody, patchVersions } = await authority;
+  const { body } = patchVersions(adding(["web"])).rules[0];
+  const view = {
+    environment: { id: "33333333-3333-3333-3333-333333333333", project: "shop", name: "production", revision: 1 },
+    namespace: "app",
+    sources: [],
+    target: [],
+    changed: [],
+  };
   const rule = JSON.parse(body).rule;
-  const off = JSON.parse(autoDeployRuleEndBody(kept, { rule, issued_at: 2000, signer: "passkey" }).body);
-  assert.deepEqual([off.generation, off.ended, off.issued_at], [2, true, 2000]);
-  assert.throws(() => autoDeployRuleEndBody(ruleView, { rule, issued_at: 2000, signer: "passkey" }), /no automatic deploy rule/);
+  const off = JSON.parse(autoDeployRuleEndBody({ ...view, rules: [{ body, signatures: [] }] }, { rule, issued_at: 2000, signer: "passkey" }).body);
+  assert.deepEqual([off.generation > JSON.parse(body).generation, off.ended, off.issued_at], [true, true, 2000]);
+  assert.throws(() => autoDeployRuleEndBody(view, { rule, issued_at: 2000, signer: "passkey" }), /no automatic deploy rule/);
 });
 
 test("a rule over 20 Services drafts in under 20 ms", async () => {
-  const { versionSteps } = await authority;
-  const names = Array.from({ length: 20 }, (_, index) => `web${index}`);
-  const view = { ...ruleView, sources: names.map(ruleSource), target: names.map((name) => ruleSpec(name, name)) };
-  versionSteps(saving(view));
+  const { patchVersions } = await authority;
+  const asked = adding(Array.from({ length: 20 }, (_, index) => `web${index}`));
+  patchVersions(asked);
   const times = Array.from({ length: 21 }, () => {
     const started = process.hrtime.bigint();
-    versionSteps(saving(view));
+    patchVersions(asked);
     return Number(process.hrtime.bigint() - started) / 1e6;
   }).sort((a, b) => a - b);
   const median = times[10];

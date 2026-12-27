@@ -838,7 +838,20 @@ async fn servers_that_each_held_one_rule_agree_and_hold_it_again() {
     hold(&a.local, &newer).await.unwrap();
     assert_eq!(a.local.record().rule_heads(newer.rule), vec![newer.clone()]);
 
-    // Two different rules of one generation: nothing settles them but a newer one.
+    // Each Server took another person's: both read the newer, with nothing signed again.
+    let sooner = held_rule(&a.local, 0x35, 2, 0);
+    let later = held_rule(&a.local, 0x35, 3, 0);
+    assert!(hold(&a.local, &sooner).await.unwrap());
+    assert!(hold(&c.local, &later).await.unwrap());
+    assert!(pull(&a, &c, None).await.unwrap());
+    assert!(pull(&c, &a, None).await.unwrap());
+    for site in [&a, &c] {
+        let record = site.local.record();
+        assert_eq!(record.held_rule(later.rule), Ok(Some(later.clone())));
+    }
+
+    // Two different rules of one generation: the one signed last holds, until a newer one
+    // settles them.
     let first = held_rule(&a.local, 0x33, 2, 0);
     let second = held_rule(&a.local, 0x33, 2, 60_000);
     assert!(hold(&a.local, &first).await.unwrap());
@@ -852,6 +865,8 @@ async fn servers_that_each_held_one_rule_agree_and_hold_it_again() {
         );
         assert!(hold(&a.local, brought).await.is_err());
     }
+    let record = a.local.record();
+    assert_eq!(record.held_rule(first.rule), Ok(Some(first.clone())));
     check_hold(&a.local, &held_rule(&a.local, 0x33, 3, 0)).unwrap();
     for site in [a, b, c] {
         site.router.shutdown().await.unwrap();

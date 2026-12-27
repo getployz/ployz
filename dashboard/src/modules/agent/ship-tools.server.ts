@@ -9,7 +9,7 @@ import { parseNamespace } from "#/modules/drafts/drafts.server";
 import { askForHead, readServiceShip, type ServiceShip, servicesOf } from "#/modules/driver/branch-ship.server";
 import type { ServiceRef } from "#/modules/driver/tables";
 import { findGithubRepositoryByIdForOrganization } from "#/modules/github/github.repository";
-import type { AgentCaller } from "#/modules/identity/actor";
+import type { AgentCaller, Caller } from "#/modules/identity/actor";
 import { requireAccessById } from "#/modules/organization/access.server";
 import { landsIn } from "#/modules/policy/decide";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
@@ -64,9 +64,8 @@ const openPushRules = Effect.fn("ShipTools.rules")(function* (organizationId: st
   return yield* opened.connected.pushRules().pipe(Effect.catch(() => Effect.succeed(refuse("unavailable", SERVERS_UNANSWERED_MESSAGE))));
 }, Effect.scoped);
 
-const runShip = Effect.fn("ShipTools.ship")(function* (caller: AgentCaller, raw: JsonObject) {
-  const input = yield* decodeInput(ShipInput, raw);
-  const asked = { namespace: yield* parseNamespace(input.namespace), service: input.service };
+/** Ask for the newest commit of the branch that ships `asked`, or say why nothing was asked for. */
+export const shipNewest = Effect.fn("ShipTools.ask")(function* (caller: Caller, asked: ServiceRef) {
   const organizationId = caller.organization.id;
   yield* requireAccessById(caller, organizationId, "changes:deploy", landsIn(asked.namespace));
   const rules = yield* openPushRules(organizationId);
@@ -84,7 +83,13 @@ const runShip = Effect.fn("ShipTools.ship")(function* (caller: AgentCaller, raw:
     yield* requireAccessById(caller, organizationId, "changes:deploy", landsIn(namespace));
   }
   yield* askForHead(organizationId, { repositoryId: source.repository_id, branch: source.branch }, servicesOf(shipping));
-  return yield* shipAnswer(organizationId, asked);
+  return null;
+});
+
+const runShip = Effect.fn("ShipTools.ship")(function* (caller: AgentCaller, raw: JsonObject) {
+  const input = yield* decodeInput(ShipInput, raw);
+  const asked = { namespace: yield* parseNamespace(input.namespace), service: input.service };
+  return (yield* shipNewest(caller, asked)) ?? (yield* shipAnswer(caller.organization.id, asked));
 });
 
 const runStatus = Effect.fn("ShipTools.status")(function* (caller: AgentCaller, raw: JsonObject) {

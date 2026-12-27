@@ -257,6 +257,42 @@ fn saved(patch: &Patch, revision: u64) -> serde_json::Value {
     serde_json::json!({ "namespace": patch.namespace(), "patch": patch, "revision": revision })
 }
 
+/// Ployz Cloud writes both answers, as `dashboard/src/modules/drafts/staged-source.ts` and
+/// `modules/agent/ships.cli.server.ts` shape them.
+#[tokio::test]
+async fn cloud_says_where_a_new_service_builds_from_and_how_its_first_build_goes() {
+    let shop = namespace("shop--production");
+    let (_, name) = web();
+    let (staging, log) = inbox(false, move |route, _| match route {
+        "GET /api/cli/drafts/shop--production" => {
+            let mut saved = saved(&Patch::empty(namespace("shop--production")), 3);
+            saved["sources"] = serde_json::json!({ "web": {
+                "repository": "acme/shop", "repository_id": 7, "owner_id": 70, "branch": "main",
+                "root_dir": "/apps/web",
+                "build": { "buildMethod": "railpack", "dockerfilePath": null, "command": null },
+            } });
+            (200, saved)
+        }
+        "POST /api/cli/ships/shop--production?service=web" => (
+            200,
+            serde_json::json!({ "state": "waiting", "commit": null, "reason": null }),
+        ),
+        "GET /api/cli/ships/shop--production?service=web" => (
+            200,
+            serde_json::json!({ "state": "failed", "commit": "b".repeat(40), "reason": "no Dockerfile" }),
+        ),
+        other => panic!("unexpected {other}"),
+    });
+    let sources = staging.sources(&shop).await.unwrap();
+    assert_eq!(sources[&name].owner_id, 70);
+    let asked = staging.ship(&shop, &name, true).await.unwrap().unwrap();
+    assert_eq!(asked.state, ShipState::Waiting);
+    let ended = staging.ship(&shop, &name, false).await.unwrap().unwrap();
+    assert_eq!(ended.state, ShipState::Failed);
+    assert_eq!(ended.reason.as_deref(), Some("no Dockerfile"));
+    assert_eq!(log.lock().unwrap().len(), 3);
+}
+
 #[tokio::test]
 async fn a_cloud_save_names_the_revision_it_read_and_lands_again_on_one_saved_meanwhile() {
     let shop = namespace("shop--production");

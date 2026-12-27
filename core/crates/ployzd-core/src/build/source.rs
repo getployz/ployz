@@ -186,8 +186,8 @@ async fn captured(
                 }
             }
             github
-                .owned_by(
-                    source.repository_id,
+                .is_signed(
+                    (source.repository_id, &source.repository),
                     source.owner_id,
                     pinned,
                     reader.as_ref(),

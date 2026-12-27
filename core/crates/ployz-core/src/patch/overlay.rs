@@ -9,10 +9,11 @@ use ts_rs::TS;
 use super::{Edit, Field, Patch, ServiceChange};
 use crate::authority::deploy::{content_addressed, pins_tag};
 use crate::{
-    ContainerKind, ContainerObservation, CopyRotation, DeployIntent, DockerVolumeName, IngressHost,
-    MachineId, Namespace, PlanOptions, PruneScope, RequestedServiceSpec, ResolvedServiceSpec,
-    RuntimeView, ServiceAttempt, ServiceId, ServiceMode, ServiceName, ServiceRemovals,
-    ServiceVolumeGraph, ServiceVolumeReference, SpecChange, compare_specs, explicit_ingress_hosts,
+    BUILD_REPOSITORY_PREFIX, ContainerKind, ContainerObservation, CopyRotation, DeployIntent,
+    DockerVolumeName, IngressHost, MachineId, Namespace, PlanOptions, PruneScope,
+    RequestedServiceSpec, ResolvedServiceSpec, RuntimeView, ServiceAttempt, ServiceId, ServiceMode,
+    ServiceName, ServiceRemovals, ServiceVolumeGraph, ServiceVolumeReference, SpecChange,
+    compare_specs, explicit_ingress_hosts, pending_image,
 };
 
 /// What the Servers that answered run in one Namespace: each Service's distinct specs.
@@ -84,6 +85,12 @@ impl LastRan {
             self.names.insert(spec.name.clone());
         }
         (self.hostnames).extend(explicit_ingress_hosts(&spec.ports).cloned());
+    }
+
+    /// Whether Service `name` of the Namespace ran.
+    #[must_use]
+    pub fn ran_service(&self, name: &ServiceName) -> bool {
+        self.names.contains(name)
     }
 
     fn holds(&self, draft: &RequestedServiceSpec) -> bool {
@@ -210,6 +217,24 @@ impl Base {
             last_ran: None,
             returning: BTreeMap::new(),
         }
+    }
+
+    /// Every Service of the Namespace a Server runs, or last ran when it didn't answer. `None`
+    /// when no one can tell what such a Server ran.
+    #[must_use]
+    pub fn names(&self) -> Option<BTreeSet<ServiceName>> {
+        let last_ran = match (&self.last_ran, self.complete) {
+            (Some(last), _) => last.names.clone(),
+            (None, true) => BTreeSet::new(),
+            (None, false) => return None,
+        };
+        let running = self.services.values().map(|installed| &installed.name);
+        let returning = self.returning.values().map(|spec| &spec.name);
+        Some(
+            (running.chain(returning).cloned())
+                .chain(last_ran)
+                .collect(),
+        )
     }
 
     /// `self`, with Services no Server that answered runs, to start again under their own IDs.
@@ -570,9 +595,15 @@ pub fn overlay(patch: &Patch, base: &Base) -> Overlay {
                 spec: draft.clone(),
                 settled: false,
             }),
-            // An earlier Deploy of this Patch started it, its tag pinned.
+            // An earlier Deploy of this Patch started it, its tag pinned or its build made.
             [(id, installed)] if installed.specs.iter().all(|spec| same_draft(draft, spec)) => {
-                let landed = installed.specs.iter().map(|_| draft.clone()).collect();
+                let mut started = draft.clone();
+                if let Some(newest) = installed.specs.first()
+                    && started.container.image == pending_image(&draft.name)
+                {
+                    (started.container.image).clone_from(&newest.container.image);
+                }
+                let landed = vec![started; installed.specs.len()];
                 let pins: Vec<&String> = (installed.specs.iter())
                     .map(|spec| &spec.container.image)
                     .collect();
@@ -866,10 +897,14 @@ impl Overlay {
 }
 
 /// Whether `running` is `draft` as a Deploy started it: the same spec, its image the
-/// draft's tag pinned to a digest.
+/// draft's tag pinned to a digest, or the build a draft added from GitHub waited for.
 pub(super) fn same_draft(draft: &RequestedServiceSpec, running: &ResolvedServiceSpec) -> bool {
     let mut pinned = draft.clone();
-    if pins_tag(&draft.container.image, &running.container.image) {
+    let (waits, runs) = (&draft.container.image, &running.container.image);
+    let built = *waits == pending_image(&draft.name)
+        && content_addressed(runs)
+        && runs.starts_with(&format!("{BUILD_REPOSITORY_PREFIX}{}@", draft.name));
+    if built || pins_tag(waits, runs) {
         pinned.container.image.clone_from(&running.container.image);
     }
     running.mode == pinned.mode && compare_specs(running, &pinned) == SpecChange::UpToDate

@@ -113,6 +113,7 @@ describe("an offered Patch", () => {
 const SITE = { name: "site", repositoryId: 4243, installationId: 7, branch: "main", folder: "apps/site/" };
 const files = ["README.md", "apps/site/Dockerfile", "apps/api/src/main.ts"];
 const github = () => fakeGithubApi({
+  "/repositories/4243": { owner: { id: 70 } },
   "/repos/acme/web/git/ref/heads%2Fmain": { ref: "refs/heads/main", object: { type: "commit", sha: "a".repeat(40) } },
   "/repos/acme/web/commits/main": { commit: { tree: { sha: "b".repeat(40) } } },
   [`/repos/acme/web/git/trees/${"b".repeat(40)}?recursive=1`]: {
@@ -144,7 +145,7 @@ describe("a new Service from GitHub", () => {
       const { services, stage } = yield* connected();
       yield* Effect.gen(function* () {
         const source = {
-          repository: "acme/web", repositoryId: 4243, installationId: 7, branch: "main", rootDir: "/apps/site",
+          repository: "acme/web", repositoryId: 4243, ownerId: 70, installationId: 7, branch: "main", rootDir: "/apps/site",
           build: { buildMethod: "dockerfile", dockerfilePath: null, command: null },
         };
         const staged = yield* stage();

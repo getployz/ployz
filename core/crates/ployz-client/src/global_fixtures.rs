@@ -185,6 +185,54 @@ fn container_on(
     .unwrap()
 }
 
+/// A rule in force on Servers `1` and `2` that deploys `api` in `namespace` on each push to
+/// `main` of repository 7.
+#[must_use]
+pub fn covering(namespace: &str) -> ployz_core::RuleInstall {
+    use ployz_core::authority::{
+        AddedFromGithub, RulesAsked, ServiceSource, Signed, Signer, SignerKey, Timestamp,
+    };
+    let signer = Signer::from_seed(&[7; 32]);
+    let build = serde_json::json!({
+        "buildMethod": "railpack", "dockerfilePath": null, "command": null
+    });
+    let asked = RulesAsked {
+        held: Vec::new(),
+        machines: vec![machine('1', "s1").id, machine('2', "s2").id],
+        running: Vec::new(),
+        removed: Default::default(),
+        added: vec![AddedFromGithub {
+            spec: requested(ServiceMode::Global),
+            source: ServiceSource {
+                repository: "acme/api".into(),
+                repository_id: 7,
+                owner_id: 8,
+                branch: "main".into(),
+                root_dir: ".".into(),
+                build: serde_json::from_value(build).unwrap(),
+            },
+        }],
+        present: None,
+        repositories: Vec::new(),
+        seed: ployz_core::RuleId::from_bytes([5; 16]),
+    };
+    let mut rules = asked
+        .draft(
+            (
+                ployz_core::SealingPublicKey::from_bytes([1; 32]),
+                &Namespace::parse(namespace).unwrap(),
+            ),
+            &[],
+            (Timestamp::now(), SignerKey::from(signer.public())),
+        )
+        .unwrap();
+    let rule = rules.remove(0);
+    ployz_core::RuleInstall {
+        rule: Signed::sign(&rule.rule, &signer).unwrap(),
+        templates: rule.templates,
+    }
+}
+
 /// `api` asked for `replicas` copies, and the spec each of them runs.
 #[must_use]
 pub fn replicated_copy(replicas: u32) -> (RequestedServiceSpec, ResolvedServiceSpec) {

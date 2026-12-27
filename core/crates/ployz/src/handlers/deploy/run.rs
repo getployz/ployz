@@ -18,6 +18,7 @@ use serde_json::json;
 use super::super::authoring::{Authoring, Typed};
 use super::super::setting::Setting;
 use super::super::{Error, config_path, leaf_matches, runtime};
+use super::on_push::{self, FirstBuild};
 use crate::ui::{self, Done, Follow};
 
 /// What `ployz deploy` was asked for beside what is staged.
@@ -120,18 +121,21 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
         }
         let held = authoring.staged().await?;
         let staged = takes(&asked, &held);
-        let (patch, from_staging) = shipped(&authoring, &staged, &held, &asked).await?;
+        let (mut patch, from_staging) = shipped(&authoring, &staged, &held, &asked).await?;
         let namespace = authoring.namespace.clone();
         let mut tidied = tidied(&authoring, &asked);
         let placed = placed(&mut authoring, &asked, &patch, &tidied).await;
         tidied.retain(|id, _| !placed.contains(id));
         name_held_back(&mut authoring, &asked, &patch).await;
-        let beside = Beside {
+        let mut beside = Beside {
             tidied: tidied.keys().copied().collect(),
             placed,
             returning: super::lost::agreed(&authoring, &asked, &patch)?,
+            ..Beside::default()
         };
+        let added = on_push::added(&authoring, &mut patch, &beside.returning).await?;
         if patch.is_empty()
+            && added.is_empty()
             && tidied.is_empty()
             && beside.placed.is_empty()
             && beside.returning.is_empty()
@@ -155,9 +159,15 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
                     .done(&json!({ "namespace": namespace, "deployed": false }), said)?),
             };
         }
-        let landed = overlay(&patch, &authoring.base().returning(&beside.returning));
+        let base = authoring.base().returning(&beside.returning);
+        let landed = overlay(&patch, &base);
         authoring.refuse_unread(&landed)?;
         super::super::review::refuse_conflicts(&landed.conflicts)?;
+        beside.push = on_push::review(&mut authoring, (&base, &landed), added, &held).await?;
+        let push = &beside.push;
+        let on_push: Vec<String> = (push.shown.iter().flatten())
+            .flat_map(|rule| on_push::lines(rule, &push.added))
+            .collect();
         let removals = landed.removals;
         if asked.plan {
             let (landed, preview) =
@@ -168,7 +178,9 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
                 .collect();
             let changed: Vec<String> = (landed.targets.iter())
                 .filter(|target| !target.settled)
-                .map(|target| target.spec.name.to_string())
+                .map(|target| &target.spec.name)
+                .chain(push.added.iter().map(|added| &added.spec.name))
+                .map(ToString::to_string)
                 .collect();
             return Ok(out.answer().reply(
                 &json!({
@@ -176,6 +188,7 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
                     "services": changed,
                     "removals": landed.removals,
                     "steps": steps,
+                    "deploy_on_push": push.shown,
                     "lost": authoring.lost,
                     "unsure": authoring.unsure,
                 }),
@@ -184,9 +197,11 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
                     for line in &steps {
                         ui::stream(format!("  {line}"));
                     }
+                    on_push.iter().for_each(ui::stream);
                 },
             )?);
         }
+        on_push.iter().for_each(ui::note);
         let cleared = person_confirms(&from_staging, &authoring, asked.yes)?;
         if !cleared.asked() && !removals.is_empty() && !asked.yes {
             let named = super::super::joined(&removals);
@@ -230,7 +245,20 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
             kept
         };
         let (deployed, kept) = tokio::join!(deploying, telling);
-        let Some(deployed) = deployed? else {
+        let deployed = deployed.map_err(|error| on_push::refused(error, root))?;
+        let mut first_builds = Vec::new();
+        if !push.added.is_empty() && deployed.as_ref().is_none_or(finished_everywhere) {
+            if deployed.is_none() {
+                (on_push::cover(&mut authoring, push, &signer).await)
+                    .map_err(|error| on_push::refused(error, root))?;
+            }
+            first_builds = on_push::first_builds(&mut authoring, push).await;
+            on_push::tell(&first_builds);
+        }
+        let Some(deployed) = deployed else {
+            if !first_builds.is_empty() {
+                return on_push::finish(root, &authoring, &first_builds, out);
+            }
             let unread = authoring.live.unread();
             if let Some(left) =
                 left_behind(&authoring, unread, |id, name| asked.names(id, name)).await
@@ -257,6 +285,7 @@ fn run(root: &ArgMatches, asked: Asked, out: Follow) -> Result<Done, Error> {
             (&staged, &patch),
             (deployed, tidied, kept),
             &beside.returning,
+            &first_builds,
             out,
         )
         .await
@@ -769,15 +798,19 @@ async fn finish(
     (staged, shipped): (&Patch, &Patch),
     (deployed, tidied, kept): (Deployed, Vec<ServiceName>, Vec<DeployWarning>),
     returned: &[ResolvedServiceSpec],
+    first_builds: &[FirstBuild],
     out: Follow,
 ) -> Result<Done, Error> {
     let namespace = &authoring.namespace;
+    on_push::warn_missed(&deployed.rules);
+    let on_push = on_push::answer(&deployed);
     let Deployed {
         overlay,
         outcome,
         held,
         unreached,
         unread,
+        rules: _,
     } = deployed;
     let partial: Vec<&MachineId> = (held.iter())
         .filter(|(_, held)| **held == Held::Partial)
@@ -825,6 +858,8 @@ async fn finish(
         "held": held.iter().map(|(machine, held)| (machine.to_string(), matches!(held, Held::Throughout))).collect::<BTreeMap<_, _>>(),
         "unreached": unreached,
         "left_behind": left,
+        "deploy_on_push": on_push,
+        "first_builds": first_builds,
     });
     let answer_out = out.answer();
     for warning in &kept {
@@ -834,11 +869,13 @@ async fn finish(
         (DeployOutcome::Success { .. }, true) => {
             let said = described(namespace, &services, &overlay.removals, (&tidied, &kept));
             let Some(left) = &left else {
-                if kept.is_empty() {
+                if kept.is_empty() && first_builds.iter().all(FirstBuild::live) {
                     return Ok(answer_out.done(&answer, said)?);
                 }
                 ui::stream(said);
-                ui::stream(still_kept(&kept));
+                if !kept.is_empty() {
+                    ui::stream(still_kept(&kept));
+                }
                 return Err(answer_out.failed_after(answer, Error::partial()));
             };
             ui::stream(format!(

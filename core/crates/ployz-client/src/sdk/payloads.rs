@@ -156,8 +156,6 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_core::authority::AutoDeployRule>();
     declarations.add::<ployz_core::authority::RuleTerms>();
     declarations.add::<ployz_core::authority::RuleDraft>();
-    declarations.add::<ployz_core::authority::version_draft::VersionsDraft>();
-    declarations.add::<ployz_core::authority::version_draft::SourceNeed>();
     declarations.add::<ployz_core::authority::HeldContainer>();
     declarations.add::<ployz_core::MachineUpdate>();
     declarations.add::<ployz_core::MachineUpdated>();
@@ -178,6 +176,7 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_core::patch::confirm::SignedLine>();
     declarations.add::<ployz_core::patch::confirm::StagedFile>();
     declarations.add::<ployz_core::authority::patch_versions::PasskeyVersions>();
+    declarations.add::<ployz_core::authority::RulesAsked>();
     declarations.add::<RegisterRequest>();
     declarations.add::<Registered>();
     declarations.add::<ployz_core::EnrollStage>();

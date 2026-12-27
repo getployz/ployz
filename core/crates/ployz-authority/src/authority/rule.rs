@@ -317,27 +317,34 @@ impl BuildPolicy {
                 command: settings.command.clone(),
             },
         };
-        let mut args = BTreeMap::new();
-        let mut secrets = BTreeSet::new();
-        for (name, value) in &service.container.environment {
-            match value.text() {
-                Some(text) => {
-                    args.insert(name.clone(), text.to_owned());
-                }
-                None => {
-                    secrets.insert(name.clone());
-                }
-            }
-        }
         Self {
             method,
             context: root_dir.to_owned(),
             target: None,
-            args,
-            secrets,
+            args: BTreeMap::new(),
+            secrets: BTreeSet::new(),
             platforms,
             cache,
         }
+        .reading(service)
+    }
+
+    /// This policy with `service`'s plain and Sealed variables as its build args and secrets.
+    #[must_use]
+    pub(super) fn reading(mut self, service: &RequestedServiceSpec) -> Self {
+        self.args.clear();
+        self.secrets.clear();
+        for (name, value) in &service.container.environment {
+            match value.text() {
+                Some(text) => {
+                    self.args.insert(name.clone(), text.to_owned());
+                }
+                None => {
+                    self.secrets.insert(name.clone());
+                }
+            }
+        }
+        self
     }
 
     /// Like [`Self::derive`], for a preview rule in `namespace`: replaces `namespace`

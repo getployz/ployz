@@ -44,7 +44,6 @@ export type {
   Signed,
   SignerKey,
   SkippedHolder,
-  SourceNeed,
   SourceSummary,
   StepDigest,
   StepKind,
@@ -56,10 +55,13 @@ export type {
   MirrorStopDraft,
   MirrorStopStep,
   MirrorStopTerms,
-  VersionsDraft,
-  VersionStep,
+  PasskeyRuleStep,
   PasskeyVersions,
   PasskeyVersionStep,
+  AddedFromGithub,
+  GithubServiceSource,
+  RuleInstall,
+  RulesAsked,
 } from "./generated/payloads";
 
 import type {
@@ -68,11 +70,8 @@ import type {
   CommitApproval,
   CopyDraft,
   CopyTerms,
-  HeldContainer,
   JoinApproval,
   LoginTerms,
-  MachineDetails,
-  Parent,
   Passkey,
   KeyMember,
   PasskeyDeviceDraft,
@@ -82,29 +81,23 @@ import type {
   PasskeyJoinDraft,
   PasskeyPublicKey,
   PlatformPurpose,
-  PlanView,
   PreviewRuleView,
   PrivateAccessTerms,
   Recover,
   RecoveryDeclaration,
   RequestedServiceSpec,
   RegistryAuth,
-  RegistrySource,
   RemovalTerms,
   RuleDraft,
-  RuleImageView,
-  RuleSourceView,
+  RulesAsked,
   RuleTerms,
   RuleView,
   SealedIdentity,
   SealedLogin,
-  Signed,
-  SourceNeed,
   TrashIntoTerms,
   TrashTerms,
   MirrorStopDraft,
   MirrorStopTerms,
-  VersionsDraft,
 } from "./generated/payloads";
 
 /** The generation that turns `view`'s kept rule off, signed as `terms.signer` at `terms.issued_at`. Throws when no rule is on. */
@@ -236,98 +229,6 @@ export function passkeyRemovalSteps(asked: {
 }): PasskeyRemovalDraft;
 
 /**
- * One version of each of `asked.services` a person's passkey signs in one prompt: the bundle to answer, each step body
- * with the births and image the Store records beside it, and the lines the person reads, each by the ployz-core code the
- * Servers run. With `source`, the bundle's last step is the Environment's automatic deploy rule for `source.target`,
- * unless the kept rule already approves it or was ended; null when that leaves nothing to sign. `pins` maps each tag image to the `tag@sha256:…` it runs as, which `pinImages` looks up. `seed` is 16
- * random bytes from this browser. `against` is what each mount is compared with, with `parents` as the Store's parent
- * query returns them. `confirm` lists the mounts the person's answer says yes to. Throws an
- * Error, before any bundle, for a tag with no pin, a pin that isn't the tag itself by digest, a Git Service with no
- * commit, a Volume from another environment, or data from before births that nothing vouches for.
- */
-export function versionSteps(asked: {
-  cluster: string;
-  namespace: string;
-  volumes?: PlanView["volumes"];
-  /** First Server for fresh exclusive Provisioned volumes outside the rule's own births. */
-  first_on?: string;
-  services: readonly RequestedServiceSpec[];
-  pins?: Readonly<Record<string, string>>;
-  operation: string;
-  issued_at: number;
-  expires_at: number;
-  seed: readonly number[];
-  against: Against;
-  source?: SourceAsked;
-  /**
-   * Where each Git Service of `services` builds from, with the latest commit of its branch, which the review shows. One
-   * the Source step's rule covers builds under it; any other is signed as that commit.
-   */
-  commits?: readonly CommitAsked[];
-  /**
-   * The commits a person picks, one per Service that builds them, each signed after the rule's step under the rule
-   * `source` drafts, else the live rule `source.rule` keeps. Throws an Error when no live rule builds one.
-   */
-  selected?: readonly { commit: string; builder_service: string; run_services: readonly string[] }[];
-}): VersionsDraft | null;
-
-/** A Git Service's source as the Store relays it, and the latest commit of its branch as Cloud last saw it. */
-export type CommitAsked = { source: RuleSourceView; commit: string };
-
-/**
- * What a Save of the Store's staged rule `view` needs for its Source step, read from the view alone before any Server or
- * passkey is reached: `"none"` when the rule was ended, no pushed Service builds from one branch, or the kept rule
- * approves what a push deploys wherever it may place it; `"servers"` when the kept rule approves the settings and only
- * the Servers it names may be out of date; `"rule"` otherwise. Throws an Error for a malformed view.
- */
-export function sourceNeed(view: RuleView): SourceNeed;
-
-/**
- * The branch a Deploy that builds `building` signs the rule for when none is kept or the person ended it: the kept
- * rule's branch when one of them builds from it, else the first one's. Null while a live rule is kept. Throws an Error
- * for a malformed view.
- */
-export function reopens(view: RuleView, building: readonly string[]): PushBranch | null;
-
-/**
- * What a Source step drafts the rule from, as the Store's rule view gives it: the kept rules, where each Service builds
- * from, the settings a push deploys, every Server of the Cluster by ID, and the repository owner's GitHub ID. The builder
- * is the kept rule's when absent, else Ployz's own release.
- */
-export type SourceAsked = {
-  rules: readonly Signed[];
-  sources: readonly RuleSourceView[];
-  /** The Saved Services that run a registry's image, which a registry rule deploys. */
-  images?: readonly RuleImageView[];
-  target: readonly RequestedServiceSpec[];
-  machines: readonly string[];
-  owner_id: number;
-  builder?: { ref: string; sha: string };
-  /**
-   * The branch, or registry repository, the person turns automatic deploys on for: its rule's next generation, and one
-   * they ended starts again.
-   */
-  on?: PushBranch | PushImages;
-};
-
-/** A branch a rule follows: the repository's GitHub ID and the branch's name. */
-export type PushBranch = { repository_id: number; branch: string };
-
-/** A registry repository whose every pushed image a rule deploys. */
-export type PushImages = { registry: RegistrySource };
-
-/**
- * What each mount is compared with: each Service's last approved version, the keys one enforcing Server trusts, the
- * mounts of the Namespace's Containers as the Servers that answered list them, and each Server that didn't answer, by name.
- */
-export type Against = {
-  parents?: Readonly<Record<string, Parent>>;
-  trusted: Pick<MachineDetails, "devices" | "passkeys" | "grants">;
-  containers: readonly HeldContainer[];
-  unanswered?: readonly string[];
-};
-
-/**
  * The key an install line carries for `passkey` (`pk1_…`), as the installer and `ployz key add` read it: a fresh Server
  * trusts it to found or join its Cluster. Throws an Error for a malformed passkey.
  */
@@ -366,8 +267,10 @@ export function passkeyCheckCode(key: PasskeyPublicKey): string;
 /**
  * One version of each of `asked.specs` a person's passkey signs in one prompt, for a Patch's Deploy: the bundle the
  * passkey answers and each step body a Server is handed with it. Each spec is one the browser landed on what it read from
- * the Servers itself, with every image by digest. Throws an Error, before any bundle, for no spec, a Service listed twice
- * or an image by tag.
+ * the Servers itself, with every image by digest. With `rules`, the bundle's last steps are the automatic deploy rules
+ * the Deploy signs again or a Service added from GitHub ships under, each to hand to the Servers with its `templates` once
+ * the person saw its `summary`; one that changes no rule may leave nothing to sign. Throws an Error, before any bundle,
+ * for no spec and no `rules`, a Service listed twice or an image by tag.
  */
 export function patchVersions(asked: {
   cluster: string;
@@ -376,6 +279,7 @@ export function patchVersions(asked: {
   operation: string;
   issued_at: number;
   expires_at: number;
+  rules?: RulesAsked;
 }): PasskeyVersions;
 
 /** The key a browser connects with this visit, from its 32 random bytes, which never leave the page. */
