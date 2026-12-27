@@ -195,7 +195,7 @@ function ImageField({ service, disabled, onStage }: FieldProps) {
       <Label htmlFor="live-image" className="flex items-center gap-2">Image {staged !== undefined ? <Badge variant="changed">Staged</Badge> : null}</Label>
       <Input id="live-image" className="font-mono" value={text} disabled={disabled} onChange={(event) => setText(event.target.value)}
         onBlur={commit} onKeyDown={(event) => { if (event.key === "Enter") commit(); }} />
-      {staged !== undefined ? <p className="text-xs text-muted-foreground">Runs <span className="font-mono">{staged.from}</span> now.</p> : null}
+      {staged !== undefined ? <p className="text-xs text-muted-foreground">Runs <span className="font-mono">{running}</span> now.</p> : null}
     </section>
   );
 }
