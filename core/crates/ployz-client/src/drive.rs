@@ -26,11 +26,11 @@ use std::{
 };
 
 use ployz_core::{
-    DeployIntent, DeployOutcome, DockerVolumeName, EnvironmentValues, ExecutionError,
-    FailedOperation, GithubToken, MachineId, MachineObservation, Namespace, PlanOptions,
-    PruneScope, RequestedServiceSpec, RpcError, RuleId, RuleInstall, ServiceAttempt, ServiceName,
-    ServiceRemovals,
+    DeployIntent, DeployOutcome, DockerVolumeName, ExecutionError, FailedOperation, GithubToken,
+    MachineId, Namespace, PlanOptions, PruneScope, RequestedServiceSpec, RpcError, RuleId,
+    RuleInstall, ServiceAttempt, ServiceName, ServiceRemovals,
     authority::{CommitSha, ServiceVersion, Signed},
+    patch::{Base, ConflictKind, Patch, overlay},
 };
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
@@ -39,7 +39,7 @@ use ts_rs::TS;
 use crate::connect::Client;
 use crate::deploy::lease::{Held, LeaseAsk, Leases};
 use crate::deploy::{Approvals, Approved, RuleProofs, cleanup::fresh_run, pipeline};
-use crate::patch::Unread;
+use crate::patch::{Unread, read_live_on};
 pub use rules::{HeldRules, LeftOut, PushRule, RuleBranch, RuleHandedOut, RuleMissed};
 
 /// How long a Server keeps this run's lease without a renewal.
@@ -199,18 +199,21 @@ pub async fn drive(
             versions,
             removals,
             first_copies,
-            patch: _,
+            patch,
         } => {
             if specs.is_empty() && removals.is_empty() {
                 return Err(RpcError::invalid_argument(
                     "This plan has nothing to deploy or remove.",
                 ));
             }
+            let patch = (patch.map(|patch| Patch::from_json(&patch)).transpose())
+                .map_err(|error| RpcError::invalid_argument(error.to_string()))?;
             let approvals = Approvals::signed(versions, RuleProofs::default());
             let ended = deploy(
                 client,
                 &namespace,
                 (specs, removals, first_copies),
+                patch.as_ref(),
                 approvals,
                 cancellation,
             )
@@ -256,7 +259,8 @@ pub async fn push_rules(client: &mut Client) -> Result<Vec<PushRule>, RpcError> 
 
 /// Deploy `specs` in `namespace` and remove `removals`, nothing else, carrying `approvals`,
 /// under a Deploy lease on every Server the plan touches. Leases are taken in `MachineId`
-/// order; when the Servers the plan touches grow while they are taken, it plans again.
+/// order; when the Servers the plan touches grow while they are taken, it plans again. With
+/// `patch`, nothing changes unless it still makes `specs` of what runs under those leases.
 async fn deploy(
     client: &mut Client,
     namespace: &Namespace,
@@ -265,6 +269,7 @@ async fn deploy(
         Vec<ServiceName>,
         BTreeMap<DockerVolumeName, MachineId>,
     ),
+    patch: Option<&Patch>,
     approvals: Approvals,
     cancellation: &CancellationToken,
 ) -> Ended {
@@ -295,15 +300,26 @@ async fn deploy(
     for _ in 0..PLAN_ATTEMPTS {
         let mut every = BTreeSet::new();
         let mut unread = Unread::default();
+        let mut base = None;
         let planned = match client.machines().await {
             Ok(machines) => {
                 every = machines.iter().map(|machine| machine.machine.id).collect();
                 let asking = client.clone();
-                let (missing, planned) = tokio::join!(
-                    silent(&asking, &machines),
+                let budget = crate::connect::target_read_timeout();
+                let (live, planned) = tokio::join!(
+                    read_live_on(&asking, machines.clone(), budget),
                     pipeline::plan_namespace(client, &intent, machines.clone()),
                 );
-                unread = missing;
+                unread = match live {
+                    Ok(live) => {
+                        base = Some(live.base(namespace));
+                        live.unread()
+                    }
+                    Err(_) => Unread {
+                        omitted: every.iter().copied().collect(),
+                        ..Unread::default()
+                    },
+                };
                 let returning = unread.returning(client, namespace, &changed).await;
                 let planned = if returning == intent.options.returning {
                     planned
@@ -358,6 +374,12 @@ async fn deploy(
             leases.release(client).await;
             return refused;
         }
+        if let Some(patch) = patch
+            && let Err(refused) = still_lands(patch, base.as_ref(), &intent.target)
+        {
+            leases.release(client).await;
+            return refused;
+        }
         let held: BTreeMap<_, _> = (leased.iter())
             .filter_map(|machine| Some((*machine, leases.lease(machine)?)))
             .collect();
@@ -390,20 +412,35 @@ async fn deploy(
     Ended::refused("The Servers this deploy touches kept changing while it took their leases.")
 }
 
-/// The Servers of `machines` that don't list what they run. A plan may ask only those it touches.
-async fn silent(client: &Client, machines: &[MachineObservation]) -> Unread {
-    match (client.live_services_from(machines, EnvironmentValues::Redacted)).await {
-        Ok(live) => Unread {
-            short: crate::patch::short(&live),
-            failures: live.containers.failures,
-            omitted: live.containers.omissions,
-        },
-        Err(_) => Unread {
-            short: BTreeSet::new(),
-            failures: Vec::new(),
-            omitted: machines.iter().map(|machine| machine.machine.id).collect(),
-        },
-    }
+/// Refuse `specs` unless `patch`, which a person signed them for, still makes them of what
+/// runs. A signed spec is whole and names no version it changes, so nothing else tells that
+/// rolling it out would take back a setting deployed since.
+fn still_lands(
+    patch: &Patch,
+    base: Option<&Base>,
+    specs: &[RequestedServiceSpec],
+) -> Result<(), Ended> {
+    let Some(base) = base else {
+        return Err(Ended::refused(
+            "Your servers didn't say what they run, so nothing was deployed. Deploy again.",
+        ));
+    };
+    let now = overlay(patch, base);
+    let Some(changed) = specs.iter().find(|spec| !now.deploys(spec)) else {
+        return Ok(());
+    };
+    let name = &changed.name;
+    let unread = (now.conflicts.iter())
+        .any(|conflict| conflict.service == *name && conflict.kind == ConflictKind::Unread);
+    Err(Ended::refused(if unread {
+        format!(
+            "The server that runs {name} didn't answer, so nothing was deployed. Deploy again once it's back."
+        )
+    } else {
+        format!(
+            "Another deploy changed {name} after you signed this one, so nothing was deployed. Deploy again to keep both changes."
+        )
+    }))
 }
 
 /// The Servers of `unread` that may still run a copy of a Service in `changed`, as

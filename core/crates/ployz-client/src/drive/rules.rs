@@ -547,6 +547,7 @@ async fn built(
         client,
         &rule.body.namespace,
         (specs, Vec::new(), std::collections::BTreeMap::new()),
+        None,
         approvals,
         cancellation,
     )
@@ -639,6 +640,7 @@ pub(super) async fn follow(
                     client,
                     &rule.body.namespace,
                     (specs, Vec::new(), std::collections::BTreeMap::new()),
+                    None,
                     approvals,
                     cancellation,
                 )

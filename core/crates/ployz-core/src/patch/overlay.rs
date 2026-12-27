@@ -722,6 +722,24 @@ impl Overlay {
         }
     }
 
+    /// Whether this deploys exactly `signed`, every field of it, a tag at whichever digest it
+    /// was signed at.
+    #[must_use]
+    pub fn deploys(&self, signed: &RequestedServiceSpec) -> bool {
+        let mut signed = signed.clone();
+        signed.mount_graph.unscope();
+        (self.targets.iter())
+            .filter(|target| target.spec.name == signed.name)
+            .any(|target| {
+                let mut spec = target.spec.clone();
+                spec.mount_graph.unscope();
+                if pins_tag(&spec.container.image, &signed.container.image) {
+                    spec.container.image.clone_from(&signed.container.image);
+                }
+                spec == signed
+            })
+    }
+
     /// Refuse each target that adds a copy beside the one writer its size-limited Volume takes.
     /// One that already has that many, as copies on Servers that each hold the Volume, still
     /// deploys.

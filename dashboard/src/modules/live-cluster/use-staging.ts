@@ -38,7 +38,11 @@ export function useStaging(namespace: string) {
       const all = ran === null ? sent : [{ ran: { patch: ran } }, ...sent];
       return stageDraftEditServerFn({ data: { organizationSlug, namespace, actions: JSON.stringify(all) } });
     },
-    onSuccess: (saved) => queryClient.setQueryData(queryKey, saved),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(queryKey, saved);
+      // The next Deploy signs whole specs from this read, and an earlier one may have landed since it was made.
+      void queryClient.invalidateQueries({ queryKey: ["live-namespace", namespace] });
+    },
   });
   const stageFromGithub = useMutation({
     mutationFn: (pick: GithubPick) => stageGithubServiceServerFn({ data: { organizationSlug, namespace, ...pick } }),

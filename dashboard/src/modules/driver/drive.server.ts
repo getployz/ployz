@@ -125,7 +125,7 @@ const pushDrive = Effect.fn("Driver.pushDrive")(function* (organizationId: strin
 function signedDrive(ask: SignedAsk | RulesAsk): Drive {
   const drive = ask.kind === "signed_rules" ? { kind: "rules", rules: ask.rules } : {
     kind: "signed", namespace: ask.namespace, specs: ask.specs, versions: ask.versions, removals: ask.removals ?? [],
-    first_copies: ask.firstCopies ?? {},
+    first_copies: ask.firstCopies ?? {}, patch: ask.shipped,
   };
   // SAFETY: `rules`, `specs` and `versions` stay `unknown` here; `client.drive` decodes the whole Drive and refuses one that doesn't parse.
   return drive as Drive;

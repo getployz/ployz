@@ -11,11 +11,11 @@ use ployz_core::{
     ContainerWant, DeployLeaseAcquired, DeployLeaseId, DeploymentLogId, HeldRules,
     LocalMachinePhase, Machine, MachineDetails, MachineList, MachineObservation,
     MembershipObservation, Namespace, OpaquePayload, RequestedServiceSpec, RestartPolicy, Row,
-    RowOp, RpcError, RpcRequestBody, RpcResponse, RuleInstall, RunTarget, RuntimeChange, ServiceId, ServiceMode, ServiceName,
-    TelemetryObservation,
+    RowOp, RpcError, RpcRequestBody, RpcResponse, RuleInstall, RunTarget, RuntimeChange, ServiceId,
+    ServiceMode, ServiceName, TelemetryObservation,
     authority::{AutoDeployRule, CommitSha, Signed, Signer},
     op,
-    patch::{Change, Edit, Patch},
+    patch::{Base, Change, Edit, Patch, overlay},
 };
 use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status, Streaming};
@@ -262,8 +262,7 @@ async fn a_signed_change_never_takes_back_a_setting_deployed_since() {
             replicas: std::num::NonZeroU32::MIN,
         })
     };
-    let slower: fn(&mut RequestedServiceSpec) =
-        |spec| spec.container.stop_timeout_secs = Some(30);
+    let slower: fn(&mut RequestedServiceSpec) = |spec| spec.container.stop_timeout_secs = Some(30);
     let twice: fn(&mut RequestedServiceSpec) = |spec| {
         spec.mode = ServiceMode::Replicated {
             replicas: std::num::NonZeroU32::new(2).unwrap(),
@@ -285,7 +284,12 @@ async fn a_signed_change_never_takes_back_a_setting_deployed_since() {
         ("nothing deployed since", as_read, as_read, true),
         ("the change before it landed first", slower, slower, true),
         ("a limit deployed since", as_read, slower, false),
-        ("a scale deployed since, which no version covers", as_read, twice, false),
+        (
+            "a scale deployed since, which no version covers",
+            as_read,
+            twice,
+            false,
+        ),
         ("another change taken back since", another, as_read, false),
     ] {
         let mut running = read();
@@ -303,11 +307,18 @@ async fn a_signed_change_never_takes_back_a_setting_deployed_since() {
         });
         let mut signed = read();
         signed_on(&mut signed);
-        signed.container.restart = RestartPolicy::Always;
+        let signed = (signed.to_resolved(service_id('a'), Default::default())).unwrap();
+        let signed = overlay(&patch, &Base::of([&signed], true))
+            .targets
+            .remove(0);
+        // As a browser hands it over, its tag pinned.
+        let mut signed = serde_json::to_value(&signed).unwrap()["spec"].take();
+        signed["container"]["image"] =
+            format!("ghcr.io/getployz/api:1@sha256:{}", "2".repeat(64)).into();
         let deploys = shop
             .drive(Drive::Signed {
                 namespace: app(),
-                specs: vec![signed],
+                specs: vec![serde_json::from_value(signed).unwrap()],
                 versions: Vec::new(),
                 removals: Vec::new(),
                 first_copies: BTreeMap::new(),
