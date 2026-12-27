@@ -18,7 +18,7 @@ import { CanvasInspectorHeader } from "#/routes/_protected/cloud/$organizationSl
 import { portsAction } from "../domain-login";
 import { buildProblem, type CanvasService, copiesState, isBuilding, landEdits, stagedValue, stagedVars } from "../environment-model";
 import { useFleet, useLiveCluster, useLiveNamespace } from "../live-cluster-provider";
-import { useStaging } from "../use-staging";
+import { useSigning, useStaging } from "../use-staging";
 import { serviceVersionsQuery } from "../live-cluster.queries";
 import { versionAt, versionName } from "../service-versions";
 import type { StageAction } from "#/modules/drafts/drafts.server";
@@ -57,7 +57,8 @@ export function ServiceInspector({ params, namespace, service, takenHosts }: {
   const regions = [...new Set((fleet?.servers ?? []).flatMap((server) => server.region ?? []))];
   const state = copiesState(service);
   const building = isBuilding(service.build);
-  const locked = service.mixed || stage.isPending || building;
+  const signing = useSigning(namespace);
+  const locked = service.mixed || stage.isPending || building || signing;
 
   /** Stage what `sent` says. A refusal is a toast: this inspector starts over when what is staged here changes. */
   const send = (sent: Parameters<typeof stage.mutateAsync>[0], onRefused?: () => void) =>
@@ -196,7 +197,7 @@ function ImageField({ service, disabled, onStage }: FieldProps) {
       <Label htmlFor="live-image" className="flex items-center gap-2">Image {staged !== undefined ? <Badge variant="changed">Staged</Badge> : null}</Label>
       <Input id="live-image" className="font-mono" value={text} disabled={disabled} onChange={(event) => setText(event.target.value)}
         onBlur={commit} onKeyDown={(event) => { if (event.key === "Enter") commit(); }} />
-      {staged !== undefined ? <p className="text-xs text-muted-foreground">Runs <span className="font-mono">{staged.from}</span> now.</p> : null}
+      {staged !== undefined ? <p className="text-xs text-muted-foreground">Runs <span className="font-mono">{running}</span> now.</p> : null}
     </section>
   );
 }

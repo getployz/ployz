@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "032e6c9e-6936-4607-8020-8dc3fe3430fb",
+  "prevIds": [
+    "8da4add3-38a8-43b3-8f32-ba51dcf3a7d7"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "draft_patch",
+        "landing"
+      ],
+      "writes": [
+        "s|col|public.draft_patch.landing",
+        "n|col|public.draft_patch.landing",
+        "e|col|public.draft_patch.landing"
+      ],
+      "reads": [
+        "n|tbl|public.draft_patch",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "draft_patch",
+        "name": "landing",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'[]'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

@@ -1,16 +1,17 @@
 import { it } from "@effect/vitest";
-import type { MachineDetails } from "@ployz/sdk";
+import type { MachineDetails, Patch } from "@ployz/sdk";
 import { Effect } from "effect";
 import { expect } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
+import { editStaging, handOffStaging } from "#/modules/drafts/drafts.server";
 import { organizationMachine, organizationSealingKey } from "#/modules/machines/tables";
-import { OrganizationRuntime, type OrganizationRuntimeService } from "#/modules/runtime/organization-runtime.server";
+import { type ConnectedRuntimeClient, OrganizationRuntime, type OrganizationRuntimeService } from "#/modules/runtime/organization-runtime.server";
 import { Ployz, type PloyzService, type PloyzSession } from "#/modules/runtime/ployz.server";
 import { machineFixture, machineRowFixture, runtimeViewFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import { Database } from "#/server/database.server";
 import { machineId } from "#/test/ids";
 import { enrollStoreServer, seedStoreOrganization, sendsNowhere, storeTestCloud } from "#/test/store-cloud";
-import { browserTerms, handOffDeploy } from "./live-cluster.server";
+import { browserTerms, dropRanStaging, handOffDeploy } from "./live-cluster.server";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000c750";
 const SECRET = "ppair_fixture_terms";
@@ -66,4 +67,23 @@ it.live("hands the rules a person signed on to the Servers, and the first build 
     expect(inngest.send).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ ask: expect.objectContaining({
       kind: "signed_rules", rules: [rule], builds: [{ repositoryId: 42, branch: "main", services: [{ namespace: "shop--prod", service: "web" }] }], plan: expect.objectContaining({ specs: [{ name: "db" }] }),
     }) }) }));
+  }), 30_000);
+
+it.live("keeps a value staged that runs only until a Deploy on its way lands", () =>
+  Effect.gen(function* () {
+    const services = yield* storeTestCloud();
+    const provided = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(services)) as Effect.Effect<A, E, never>;
+    const userId = yield* provided(seedStoreOrganization(ORGANIZATION));
+    const web = "1".repeat(32);
+    const grace = (to: number) => ({ stop_timeout: { from: 30, to } });
+    const patch = (to: number): Patch => ({ namespace: "shop", services: { [web]: { edit: { name: "web", edits: [grace(to)] } } } });
+    yield* provided(editStaging(ORGANIZATION, "shop", [{ stage: { service_id: web, name: "web", edit: grace(41) } }], { kind: "person", userId }));
+    // 41 runs, 62 is on its way, and 41 waits behind it.
+    for (const to of [62, 41]) yield* provided(handOffStaging(ORGANIZATION, "shop", JSON.stringify(patch(to)), "lane"));
+    const left = yield* provided(dropRanStaging({ userId }, { organizationSlug: "shop", namespace: "shop" }).pipe(
+      Effect.provideService(OrganizationRuntime, asTestDouble<OrganizationRuntimeService>()({
+        open: () => Effect.succeed({ status: "connected" as const, connected: asTestDouble<ConnectedRuntimeClient>()({ alreadyRuns: (asked: Patch) => Effect.succeed(asked) }) }),
+      })),
+    ));
+    expect(left.patch).toEqual(patch(41));
   }), 30_000);

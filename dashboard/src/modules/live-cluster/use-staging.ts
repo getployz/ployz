@@ -1,6 +1,6 @@
 import type { Patch } from "@ployz/sdk";
 import { dropShipped } from "@ployz/sdk/config";
-import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { stageDraftEditServerFn, stageGithubServiceServerFn } from "#/modules/drafts/drafts.functions";
 import type { StageAction, Staging } from "#/modules/drafts/drafts.server";
@@ -15,6 +15,10 @@ export type GithubPick = Omit<Parameters<typeof stageGithubServiceServerFn>[0]["
 const NO_BUILDS: FirstBuilds = {};
 
 export const stagingKey = (namespace: string) => ["stage", namespace] as const;
+export const deployKey = (namespace: string) => ["deploy", namespace] as const;
+
+/** Whether a Deploy is being signed that Cloud doesn't hold yet: a value set back now would leave staging and still go live. */
+export const useSigning = (namespace: string) => useIsMutating({ mutationKey: deployKey(namespace) }) > 0;
 
 /** Show the staging an edit `saved`, and read the Servers again, so the next Deploy is signed over what the last one landed. */
 export function showSaved(client: QueryClient, organizationSlug: string, saved: Staging) {
@@ -37,7 +41,7 @@ export function useStaging(namespace: string) {
   const staging = useQuery(options);
   const { patch, ran } = useMemo(() => {
     const staged: Patch = staging.data?.patch ?? { namespace };
-    const ran = live === undefined ? null : ranOf(staged, live);
+    const ran = live === undefined ? null : ranOf(staged, live, staging.data?.landing);
     return { patch: lessRan(staged, ran), ran };
   }, [staging.data, live, namespace]);
   useQuery(ranStagingQueryOptions(organizationSlug, namespace, staging.data?.revision ?? 0, ran));

@@ -159,6 +159,24 @@ describe("ranOf", () => {
     expect(ranOf(toImage("web:3"), live)).toBeNull();
     expect(ranOf(staged, live)).toEqual(staged);
   });
+
+  it("keeps a value set back while an earlier Deploy still replaces it, to deploy as well, and lets it go once that Deploy ended", async () => {
+    const live = await reads("web:1");
+    const sent = toImage("web:2");
+    const back: Patch = { namespace: "shop--prod", services: { [WEB]: { edit: { name: "web", edits: [{ image: { from: "web:2", to: "web:1" } }] } } } };
+    const landing = [sent];
+    expect(ranOf(back, live, landing)).toBeNull();
+    expect(prepare(back, live, [], {}, { handed: landing, landing })).toMatchObject({
+      kind: "ready", specs: [{ container: { image: "web:1" } }], lines: [{ field: "image", from: "web:2", to: "web:1" }],
+    });
+    expect(ranOf(back, live, [])).toEqual(back);
+    expect(prepare(back, live, [], {}, { handed: landing, landing: [] }).kind).toBe("nothing");
+
+    const draft = (image: string): Patch => ({ namespace: "shop--prod", new: [spec(image)] });
+    expect(ranOf(draft("web:1"), live, [draft("web:1"), draft("web:2")])).toBeNull();
+    expect(prepare(draft("web:1"), live, [], {}, { handed: [], landing: [draft("web:2")] })).toMatchObject({ kind: "ready", specs: [{ container: { image: "web:1" } }] });
+    expect(ranOf(draft("web:1"), live, [draft("web:1")])).toMatchObject(draft("web:1"));
+  });
 });
 
 describe("bringsBackSettings", () => {
