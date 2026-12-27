@@ -31,8 +31,6 @@ async function send(body: string, query = "") {
 
 const clickhouseTime = (seconds: number) => new Date(seconds * 1000).toISOString();
 
-const clickhouseMillis = (at: number) => new Date(at).toISOString().replace("T", " ").slice(0, 23);
-
 const insert = (table: string, rows: ReadonlyArray<object>) =>
   send(rows.map((row) => JSON.stringify(row)).join("\n"), `?query=${encodeURIComponent(`INSERT INTO otel.${table} SETTINGS date_time_input_format = 'best_effort' FORMAT JSONEachRow`)}`);
 
@@ -218,7 +216,7 @@ async function seed() {
     },
   })));
   const placed = (event: string, at: number, reasons: { readonly log?: string; readonly resource?: string }) => ({
-    Timestamp: clickhouseMillis(at), Body: "container exited",
+    Timestamp: new Date(at).toISOString(), Body: "container exited",
     ResourceAttributes: {
       "ployz.org": "org-a", "ployz.machine": MACHINE, "ployz.namespace": NAMESPACE, "ployz.service.name": PLACED_SERVICE, "ployz.event.id": event, "container.id": event,
       ...(reasons.resource !== undefined && { "ployz.exit.reason": reasons.resource }),
