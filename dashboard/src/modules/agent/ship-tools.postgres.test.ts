@@ -8,7 +8,7 @@ import { SHIP_TOOLS } from "#/modules/agent/ship-tools.server";
 import { shipsCliRoutes } from "#/modules/agent/ships.cli.server";
 import type { CliCall } from "#/modules/commands/cli-call.server";
 import { closeLostDrive } from "#/modules/driver/branch-ship.server";
-import { runDrive } from "#/modules/driver/drive.server";
+import { handOffSignedPlan, runDrive } from "#/modules/driver/drive.server";
 import type { driveRequested } from "#/modules/driver/driver.events";
 import { GithubAuthority } from "#/modules/github/github-authority.server";
 import { GithubApi } from "#/modules/github/github-observation.api";
@@ -163,6 +163,17 @@ it("keeps a Service a person rolled back on what they picked until a push sent a
   expect(await run({ kind: "head", repositoryId: REPOSITORY, branch: "main" })).toEqual(workerAlone);
   expect(await push(clock + 1)).toBeUndefined();
   expect(await call("service_ship_status")).toMatchObject({ state: "live" });
+
+  const rollBack = () => signed({ image: { from: "web:2", to: "web:1" } }, Date.now());
+  const turnedOn = () => run({ kind: "head", repositoryId: REPOSITORY, branch: "main", services: [{ namespace: "shop--production", service: "web" }] });
+  await rollBack();
+  await harness.runEffect(handOffSignedPlan({ userId: ada }, {
+    organizationId: shop, key: "k".repeat(16), namespace: "shop--production", specs: [], versions: [], rules: [{}],
+    builds: [{ repositoryId: REPOSITORY, branch: "main", services: ["web"] }],
+  }).pipe(Effect.provideService(InngestClient, inngest)));
+  expect(await turnedOn()).toEqual({ "shop--production": ["web"] });
+  await rollBack();
+  expect(await turnedOn()).toEqual({});
 });
 
 it("ships only the Services it was asked for, and leaves their neighbours' code alone", async () => {
