@@ -49,7 +49,6 @@ export const runtimeRecords = Effect.gen(function* () {
     write: (organizationId, generation, rows) => Effect.sync(() => recordMachineAddresses(organizationId, generation, rows)).pipe(Effect.as("settled" as const)),
   };
   const serverOffline: RuntimeRecord = {
-    kinds: ["machine"],
     write: (organizationId, generation, rows) => syncServerOfflineNotifications(organizationId, rows, { generation }).pipe(
       Effect.as("settled" as const),
       Effect.provideService(Database, database),

@@ -1,9 +1,11 @@
 use std::{
+    collections::BTreeMap,
     io,
     path::Path,
     time::{Duration, SystemTime},
 };
 
+use futures_util::{StreamExt as _, stream};
 use ployz_core::{
     BackupBucket, BackupBucketSet, BackupNowDone, BackupNowRequest, BucketBackups,
     BucketKeyCopyRead, BucketRecordRead, BucketVolume, DockerVolumeName, KeepKeyCopyRequest,
@@ -31,6 +33,8 @@ use crate::volume_copy::{
 };
 
 const HELD_FILE: &str = "backup-bucket.json";
+/// The catalogs or manifests one listing reads from the bucket at once.
+const READS_AT_ONCE: usize = 8;
 
 static BACKING_UP: tokio::sync::Mutex<Absent> = tokio::sync::Mutex::const_new(Absent {
     datasets: Vec::new(),
@@ -354,6 +358,103 @@ fn open_stored(bytes: &[u8], key: &SealingKey) -> Result<BucketApproval, BackupE
     Ok(approval)
 }
 
+/// Every Volume in `bucket` whose catalog opens, in the bucket's order, with each listed
+/// backup whose manifest opens, newest first. Each read carries the place its answer goes,
+/// so the order the bucket answers in changes nothing.
+async fn listed_volumes(
+    bucket: &Bucket,
+    keys: &BackupKeys,
+) -> Result<Vec<BucketVolume>, BucketError> {
+    let volumes = bucket.volumes().await?;
+    let mut catalogs = stream::iter(volumes.into_iter().enumerate())
+        .map(|(place, volume)| async move {
+            let backups = VolumeBackups {
+                bucket,
+                keys,
+                volume,
+            };
+            (place, volume, backups.listed().await)
+        })
+        .buffered(READS_AT_ONCE)
+        .boxed();
+    let mut found = BTreeMap::new();
+    let mut entries = Vec::new();
+    while let Some((place, volume, listed)) = catalogs.next().await {
+        let listed = match listed {
+            Ok(listed) => listed,
+            Err(error) => {
+                tracing::warn!(%volume, error = %ployz_core::error_chain::inline(&error), "passed over a Volume whose catalog doesn't open");
+                continue;
+            }
+        };
+        let kept_until = decide::kept_until(
+            &schedule(),
+            &listed
+                .iter()
+                .map(|entry| decide::Listed {
+                    backup: entry.upload,
+                    tier: entry.tier,
+                    snapped: SystemTime::UNIX_EPOCH + Duration::from_secs(entry.snapped),
+                    base: entry.base,
+                })
+                .collect::<Vec<_>>(),
+        );
+        found.insert(place, (volume, Vec::new()));
+        entries.extend(
+            listed
+                .into_iter()
+                .zip(kept_until)
+                .enumerate()
+                .map(|(nth, (entry, kept_until))| (place, volume, nth, entry, kept_until)),
+        );
+    }
+    let mut manifests = stream::iter(entries)
+        .map(|(place, volume, nth, entry, kept_until)| async move {
+            let backups = VolumeBackups {
+                bucket,
+                keys,
+                volume,
+            };
+            let listed = opened_manifest(&backups, &entry)
+                .await
+                .map(|manifest| ListedBackup {
+                    upload: entry.upload,
+                    tier: entry.tier,
+                    snapped: entry.snapped,
+                    guid: ployz_core::SnapshotGuid::new(entry.guid),
+                    manifest: entry.manifest,
+                    bound: manifest.bound,
+                    kept_until: kept_until
+                        .duration_since(SystemTime::UNIX_EPOCH)
+                        .map_or(0, |since| since.as_secs()),
+                });
+            (place, nth, entry.upload, listed)
+        })
+        .buffered(READS_AT_ONCE)
+        .boxed();
+    while let Some((place, nth, upload, listed)) = manifests.next().await {
+        let Some((volume, backups)) = found.get_mut(&place) else {
+            continue;
+        };
+        match listed {
+            Ok(backup) => backups.push((nth, backup)),
+            Err(error) => {
+                tracing::warn!(%volume, upload, error = %ployz_core::error_chain::inline(&error), "passed over a backup whose manifest doesn't open");
+            }
+        }
+    }
+    Ok(found
+        .into_values()
+        .map(|(volume, mut backups)| {
+            backups.sort_by_key(|(nth, backup)| (std::cmp::Reverse(backup.snapped), *nth));
+            BucketVolume {
+                volume,
+                backups: backups.into_iter().map(|(_, backup)| backup).collect(),
+            }
+        })
+        .collect())
+}
+
 fn read_held(data_dir: &Path) -> Result<Option<HeldBucket>, BackupError> {
     match std::fs::read(data_dir.join(HELD_FILE)) {
         Ok(bytes) => serde_json::from_slice(&bytes)
@@ -480,58 +581,9 @@ impl LocalMachine {
         ListBucketBackupsRequest {}: ListBucketBackupsRequest,
     ) -> Result<BucketBackups, Error> {
         let (opened, key) = self.raise_held_bucket().await?;
-        let keys = key.backup_keys();
-        let mut volumes = Vec::new();
-        for volume in opened.bucket.volumes().await.map_err(BackupError::from)? {
-            let backups = VolumeBackups {
-                bucket: &opened.bucket,
-                keys: &keys,
-                volume,
-            };
-            let listed = match backups.listed().await {
-                Ok(listed) => listed,
-                Err(error) => {
-                    tracing::warn!(%volume, error = %ployz_core::error_chain::inline(&error), "passed over a Volume whose catalog doesn't open");
-                    continue;
-                }
-            };
-            let kept_until = decide::kept_until(
-                &schedule(),
-                &listed
-                    .iter()
-                    .map(|entry| decide::Listed {
-                        backup: entry.upload,
-                        tier: entry.tier,
-                        snapped: SystemTime::UNIX_EPOCH + Duration::from_secs(entry.snapped),
-                        base: entry.base,
-                    })
-                    .collect::<Vec<_>>(),
-            );
-            let mut found = Vec::new();
-            for (entry, kept_until) in listed.iter().zip(kept_until) {
-                match opened_manifest(&backups, entry).await {
-                    Ok(manifest) => found.push(ListedBackup {
-                        upload: entry.upload,
-                        tier: entry.tier,
-                        snapped: entry.snapped,
-                        guid: ployz_core::SnapshotGuid::new(entry.guid),
-                        manifest: entry.manifest,
-                        bound: manifest.bound,
-                        kept_until: kept_until
-                            .duration_since(SystemTime::UNIX_EPOCH)
-                            .map_or(0, |since| since.as_secs()),
-                    }),
-                    Err(error) => {
-                        tracing::warn!(%volume, upload = entry.upload, error = %ployz_core::error_chain::inline(&error), "passed over a backup whose manifest doesn't open");
-                    }
-                }
-            }
-            found.sort_by_key(|backup| std::cmp::Reverse(backup.snapped));
-            volumes.push(BucketVolume {
-                volume,
-                backups: found,
-            });
-        }
+        let volumes = listed_volumes(&opened.bucket, &key.backup_keys())
+            .await
+            .map_err(BackupError::from)?;
         let record = bucket::installed(&opened.held.approval, key.public_key())
             .map_err(|_| BackupError::NotThisCluster)?
             .record;

@@ -1825,7 +1825,7 @@ fn write_record(path: &Path, record: &LocalMachineRecord) -> Result<(), StoreErr
         .custom_flags(nix::libc::O_NOFOLLOW)
         .open(path)?;
     file.set_permissions(fs::Permissions::from_mode(0o600))?;
-    serde_json::to_writer_pretty(&mut file, record)?;
+    file.write_all(&serde_json::to_vec_pretty(record)?)?;
     file.write_all(b"\n")?;
     file.sync_all()?;
     Ok(())

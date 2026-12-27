@@ -1,6 +1,9 @@
 //! Pending operation rows and a progress sink for one Deploy.
 
-use std::{collections::BTreeMap, sync::Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 
 use ployz_core::deploy_steps::{StepName, now_ms};
 use ployz_core::{
@@ -71,7 +74,7 @@ fn container_labels(
 }
 
 pub(super) struct Progress {
-    rows: Mutex<Vec<OperationRow>>,
+    rows: Mutex<Vec<Arc<OperationRow>>>,
     tx: Option<UnboundedSender<DeployEvent>>,
     steps: Mutex<BTreeMap<StepKey, Running>>,
 }
@@ -111,7 +114,7 @@ impl Drop for StepGuard<'_> {
 impl Progress {
     pub(super) fn new(rows: Vec<OperationRow>, tx: Option<UnboundedSender<DeployEvent>>) -> Self {
         Self {
-            rows: Mutex::new(rows),
+            rows: Mutex::new(rows.into_iter().map(Arc::new).collect()),
             tx,
             steps: Mutex::default(),
         }
@@ -197,7 +200,7 @@ impl Progress {
         }
     }
 
-    fn rows(&self) -> std::sync::MutexGuard<'_, Vec<OperationRow>> {
+    fn rows(&self) -> std::sync::MutexGuard<'_, Vec<Arc<OperationRow>>> {
         self.rows
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -226,7 +229,7 @@ impl Progress {
     }
 
     pub(super) fn set_running(&self, index: usize, phase: OperationPhase) {
-        if let Some(row) = self.rows().get_mut(index) {
+        if let Some(row) = self.rows().get_mut(index).map(Arc::make_mut) {
             row.status = OperationStatus::Running { phase, work: None };
         }
         self.emit();
@@ -283,7 +286,7 @@ impl Progress {
                     }
                 ) =>
             {
-                row.status = OperationStatus::Pending;
+                Arc::make_mut(row).status = OperationStatus::Pending;
                 true
             }
             _ => false,
@@ -295,11 +298,13 @@ impl Progress {
 
     pub(super) fn set_work(&self, index: usize, reported: ployz_core::ServerWork) {
         let changed = match self.rows().get_mut(index) {
-            Some(OperationRow {
-                status: OperationStatus::Running { work, .. },
-                ..
-            }) if work.as_ref() != Some(&reported) => {
-                *work = Some(reported);
+            Some(row)
+                if matches!(&row.status, OperationStatus::Running { work, .. }
+                    if work.as_ref() != Some(&reported)) =>
+            {
+                if let OperationStatus::Running { work, .. } = &mut Arc::make_mut(row).status {
+                    *work = Some(reported);
+                }
                 true
             }
             _ => false,
@@ -311,9 +316,9 @@ impl Progress {
 
     fn set_pull_work(&self, index: usize, reported: ployz_core::ServerWork) {
         let changed = match self.rows().get_mut(index) {
-            Some(OperationRow { status, .. }) => {
+            Some(row) => {
                 let pulling = matches!(
-                    status,
+                    row.status,
                     OperationStatus::Running {
                         phase: OperationPhase::PullingImage,
                         ..
@@ -334,8 +339,10 @@ impl Progress {
                 } else {
                     OperationStatus::Pending
                 };
-                let changed = *status != now;
-                *status = now;
+                let changed = row.status != now;
+                if changed {
+                    Arc::make_mut(row).status = now;
+                }
                 changed
             }
             None => false,
@@ -346,20 +353,20 @@ impl Progress {
     }
 
     pub(super) fn set_display_name(&self, index: usize, display_name: String) {
-        if let Some(row) = self.rows().get_mut(index) {
+        if let Some(row) = self.rows().get_mut(index).map(Arc::make_mut) {
             row.display_name = Some(display_name);
         }
     }
 
     pub(super) fn set_completed(&self, index: usize) {
-        if let Some(row) = self.rows().get_mut(index) {
+        if let Some(row) = self.rows().get_mut(index).map(Arc::make_mut) {
             row.status = OperationStatus::Completed;
         }
         self.emit();
     }
 
     pub(super) fn fail(&self, index: usize, error: ExecutionError) {
-        if let Some(row) = self.rows().get_mut(index) {
+        if let Some(row) = self.rows().get_mut(index).map(Arc::make_mut) {
             row.status = OperationStatus::Failed { error };
         }
         self.emit();
@@ -373,7 +380,7 @@ impl Progress {
                 row.status,
                 OperationStatus::Pending | OperationStatus::Running { .. }
             ) {
-                row.status = OperationStatus::Unexecuted;
+                Arc::make_mut(row).status = OperationStatus::Unexecuted;
             }
         }
         self.emit();

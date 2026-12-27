@@ -122,7 +122,7 @@ async fn an_update_row_is_updating_from_its_first_frame() {
     let mut live = Vec::new();
     while let Ok(event) = rx.try_recv() {
         if let DeployEvent::Progress { rows, live_at, .. } = event {
-            statuses.extend(rows.into_iter().map(|row| row.status));
+            statuses.extend(rows.iter().map(|row| row.status.clone()));
             if let Some(at) = live_at {
                 assert_eq!(statuses.last(), Some(&OperationStatus::Completed));
                 live.push(at);

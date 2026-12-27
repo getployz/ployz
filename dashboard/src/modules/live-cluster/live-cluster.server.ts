@@ -21,7 +21,7 @@ type Org = { readonly organizationSlug: string };
 
 /**
  * What this browser needs to ask the Servers to trust its key for one visit: the Cluster, each Member a Key step names,
- * and each Server's Management Identity to dial. None of it is what the browser later signs: it reads every spec from
+ * and each Server's Management Identity to dial, those that just answered Cloud first. None of it is what the browser later signs: it reads every spec from
  * the Servers itself.
  */
 export const browserTerms = Effect.fn("LiveCluster.terms")(function* (actor: Actor, input: Org) {
@@ -33,9 +33,11 @@ export const browserTerms = Effect.fn("LiveCluster.terms")(function* (actor: Act
   const servers = rows.flatMap((row) => row.identity === null ? [] : [{ id: row.id, name: row.name ?? row.id, identity: row.identity }]);
   if (servers.length === 0) return { kind: "no_servers" } as const;
   const cluster = (yield* readOrganizationSealingKey(organization.id))?.publicKey ?? null;
-  const members = ((yield* trustedPasskeys(organization.id)) ?? []).flatMap(({ member }) => member ?? []);
+  const members = ((yield* trustedPasskeys(organization.id, { skipOffline: true })) ?? []).flatMap(({ member }) => member ?? []);
   if (cluster === null || members.length === 0) return { kind: "unreachable" } as const;
-  return { kind: "ready", cluster, members, servers } as const;
+  const answered = new Set<string>(members.map((member) => member.id));
+  const named = [...servers.filter((server) => answered.has(server.id)), ...servers.filter((server) => !answered.has(server.id))];
+  return { kind: "ready", cluster, members, servers: named } as const;
 });
 
 /** A Key step that trusts a browser's key and nothing else: Cloud relays only that through here. */

@@ -196,20 +196,12 @@ export type PairingChanges = {
 
 export type MachineRows = Pick<RuntimeView, "machines" | "incomplete">;
 
-export type ObservedRuntimeRows = MachineRows & {
-  readonly volumes?: RuntimeView["volumes"];
-};
-
-export type RuntimeRecordKind = "machine" | "volume";
-
 /**
  * One thing Cloud keeps from the runtime rows its Organization's folds hold. `generation` is the pairing the fold
  * read them under. `write` settles them, or asks a job to finish what it can't observe, as an Inngest send does.
- * `kinds` names which row kinds trigger this record (defaults to `["machine"]`).
  */
 export type RuntimeRecord = {
-  readonly kinds?: readonly RuntimeRecordKind[];
-  readonly write: (organizationId: string, generation: string, rows: ObservedRuntimeRows) => Effect.Effect<"settled" | "asked", Error>;
+  readonly write: (organizationId: string, generation: string, rows: MachineRows) => Effect.Effect<"settled" | "asked", Error>;
 };
 
 /** How long a record that asked waits before it is written again, doubling each time it asks again, up to the ceiling. */
@@ -217,13 +209,6 @@ export const RECORD_REASK_MS = 60_000;
 export const RECORD_REASK_CEILING_MS = 3_600_000;
 
 export const touchesMachines = (ops: readonly RowOp[]) => ops.some((op) => op.kind === "machine");
-
-const touchedRecordKinds = (ops: readonly RowOp[]): readonly RuntimeRecordKind[] => {
-  const kinds: RuntimeRecordKind[] = [];
-  if (ops.some((op) => op.kind === "machine")) kinds.push("machine");
-  if (ops.some((op) => op.kind === "volume")) kinds.push("volume");
-  return kinds;
-};
 
 /**
  * Hands the Machine rows of every fold in the process, the hubs' and the pinned reads', to every record, off the read
@@ -241,7 +226,7 @@ export const makeRuntimeRecorder = Effect.fnUntraced(function* (records: readonl
   const clock = yield* Clock.Clock;
   type Asked = { readonly until: number; readonly wait: number };
   type Organization = {
-    generation: string; rows?: ObservedRuntimeRows; hub?: { rows: ObservedRuntimeRows; live: () => boolean };
+    generation: string; rows?: MachineRows; hub?: { rows: MachineRows; live: () => boolean };
     due: Set<RuntimeRecord>; asked: Map<RuntimeRecord, Asked>; writing: boolean;
   };
   const organizations = new Map<string, Organization>();
@@ -289,9 +274,8 @@ export const makeRuntimeRecorder = Effect.fnUntraced(function* (records: readonl
   return (
     organizationId: string,
     generation: string,
-    rows: ObservedRuntimeRows,
+    rows: MachineRows,
     live?: () => boolean,
-    touched: readonly RuntimeRecordKind[] = ["machine"],
   ) => {
     let organization = organizations.get(organizationId);
     if (organization === undefined || organization.generation !== generation) {
@@ -303,8 +287,6 @@ export const makeRuntimeRecorder = Effect.fnUntraced(function* (records: readonl
     if (live !== undefined) organization.hub = { rows, live };
     const now = clock.currentTimeMillisUnsafe();
     for (const record of records) {
-      const wants = record.kinds ?? ["machine"];
-      if (!wants.some((kind) => touched.includes(kind))) continue;
       const asked = organization.asked.get(record);
       if (asked === undefined || asked.until <= now) organization.due.add(record);
     }
@@ -314,15 +296,12 @@ export const makeRuntimeRecorder = Effect.fnUntraced(function* (records: readonl
 
 export type RuntimeRecorder = Effect.Success<ReturnType<typeof makeRuntimeRecorder>>;
 
-function recordingRows(session: PloyzSession, record: (rows: ObservedRuntimeRows, touched: readonly RuntimeRecordKind[]) => void): PloyzSession {
+function recordingRows(session: PloyzSession, record: (rows: MachineRows) => void): PloyzSession {
   return {
     ...session,
-    runtimeRows: (timeoutMs, settle, observe) => session.runtimeRows(timeoutMs, settle, (ops, fold) => {
-      observe?.(ops, fold);
-      const touched = touchedRecordKinds(ops);
-      if (touched.length === 0) return;
-      const { machines, volumes, incomplete } = fold.view();
-      record({ machines, volumes, incomplete }, touched);
+    runtimeRows: (timeoutMs, settle, observe) => session.runtimeRows(timeoutMs, settle, (ops, machines) => {
+      observe?.(ops, machines);
+      if (touchesMachines(ops)) record(machines());
     }),
   };
 }
@@ -474,12 +453,9 @@ export function makeOrganizationRuntimeLayer(
               Effect.map((connected): HubSession => session.closed ? noConnection : ({
                 status: "connected",
                 generation: access.generation,
-                session: recordingRows(connected, (rows, touched) => record(organizationId, access.generation, rows, undefined, touched)),
-                observe: (ops, fold, live) => {
-                  const touched = touchedRecordKinds(ops);
-                  if (touched.length === 0) return;
-                  const { machines, volumes, incomplete } = fold.view();
-                  record(organizationId, access.generation, { machines, volumes, incomplete }, live, touched);
+                session: recordingRows(connected, (rows) => record(organizationId, access.generation, rows)),
+                observe: (ops, machines, live) => {
+                  if (touchesMachines(ops)) record(organizationId, access.generation, machines(), live);
                 },
               })),
               // Out of Cluster time fails the open, so its plan refuses instead of reading on as if unpaired.

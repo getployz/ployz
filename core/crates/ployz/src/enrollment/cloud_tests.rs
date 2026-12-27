@@ -841,6 +841,54 @@ fn a_rerun_resumes_a_join_already_under_way_for_the_assigned_machine() {
     );
 }
 
+/// An approval given in the first two minutes is noticed within 2 s, a later one within 10 s,
+/// and a join left waiting slows down.
+#[tokio::test(start_paused = true)]
+async fn a_waiting_join_notices_its_approval_soon_and_slows_down() {
+    for (approved_after, noticed_within, most_asks) in
+        [(1, 2, 1), (60, 2, 30), (119, 2, 60), (600, 10, 110)]
+    {
+        let started = tokio::time::Instant::now();
+        let approved_at = started + Duration::from_secs(approved_after);
+        let asks = std::cell::Cell::new(0);
+        until_approved(|| {
+            asks.set(asks.get() + 1);
+            async {
+                if tokio::time::Instant::now() < approved_at {
+                    return Err(cloud::enroll::Error::CodedConflict {
+                        body: serde_json::json!({
+                            "error": "This Server needs a person to approve its join.",
+                            "details": { "capability": ployz_core::JOIN_APPROVAL_CAPABILITY },
+                        })
+                        .to_string(),
+                        reason: Some("approval_required".into()),
+                    });
+                }
+                Ok(Outcome::Initialize(Initialize {
+                    mode: InitializeMode::New,
+                    pairing: CloudPairing {
+                        secret: cloud::enroll::PairingCredential::parse("pairing").unwrap(),
+                    },
+                    storage: ployz_core::StoragePreparation::default(),
+                    recovery: None,
+                }))
+            }
+        })
+        .await
+        .unwrap();
+        let noticed = approved_at.elapsed();
+        assert!(
+            noticed <= Duration::from_secs(noticed_within),
+            "approved after {approved_after} s, noticed {noticed:?} later"
+        );
+        assert!(
+            asks.get() <= most_asks,
+            "approved after {approved_after} s, asked {} times",
+            asks.get()
+        );
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_approval_past_its_window_stops_and_names_the_person_command() {
     let name = MachineName::parse("s011").unwrap();
