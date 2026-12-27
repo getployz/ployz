@@ -1,6 +1,7 @@
-/** @data-source runtime: read by this browser straight from each Server over the relay once the visit connects, never from Cloud; an open canvas reads its Namespace again every 5 seconds and the Projects page every 15, a Service's kept versions and deploy history are read when its inspector or the History page opens, and what a silent Server last held when a Deploy's review opens */
+/** @data-source runtime: read by this browser straight from each Server over the relay once the visit connects, never from Cloud; an open canvas reads its Namespace again every 5 seconds and the Projects page every 15, which branches deploy on push every 15, a Service's kept versions and deploy history are read when its inspector or the History page opens, and what a silent Server last held when a Deploy's review opens */
 import { queryOptions, skipToken } from "@tanstack/react-query";
 import type { ResolvedServiceSpec, RowOp, RuntimeChange, Signed } from "@ployz/sdk";
+import { type BranchRules, readBranchRules } from "./deploy-on-push";
 import { ANSWER_MS, ask, type Fleet, type LiveNamespace, readNamespace, readNamespaces, within } from "./live-cluster";
 
 const READ_EVERY_MS = 5_000;
@@ -21,6 +22,15 @@ export const liveNamespacesQuery = (fleet: Fleet | null) => queryOptions({
   queryKey: ["live-namespaces", fleet] as const,
   queryFn: fleet === null ? skipToken : () => readNamespaces(fleet),
   placeholderData: shownUntilRead(fleet),
+  staleTime: READ_EVERY_MS * 3,
+  refetchInterval: READ_EVERY_MS * 3,
+  structuralSharing: false,
+});
+
+export const branchRulesQuery = (fleet: Fleet | null, namespace: string) => queryOptions({
+  queryKey: ["live-branch-rules", namespace, fleet] as const,
+  queryFn: fleet === null ? skipToken : () => readBranchRules(fleet, namespace),
+  placeholderData: (read: BranchRules | undefined) => read?.namespace === namespace ? shownUntilRead(fleet)(read) : undefined,
   staleTime: READ_EVERY_MS * 3,
   refetchInterval: READ_EVERY_MS * 3,
   structuralSharing: false,
