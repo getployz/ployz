@@ -64,18 +64,8 @@ Ployz versions before `PLOYZ_BUILD_OWNER` didn't set it. Ployz counts a containe
 Those are also the images Ployz runs today under each name, the worker from the
 `@sha256:` reference.
 
-When Ployz starts on the server, it always visits build slot 0, plus the slots it finds in two
-places: the slot records it keeps on disk, and the workers Docker lists that count as Ployz's. It
-removes the workers that count as Ployz's in each slot it visits. If a slot's record shows a Build
-was interrupted, Ployz also removes that slot's helpers that count as Ployz's, then or when a
-later Build takes the slot. Any later Build that uses a helper's name also removes a helper that
-counts as Ployz's under that name before it creates its own. Otherwise a helper in a slot Ployz
-has no record of stays until you remove it.
-
-Ployz reports itself started before this cleanup finishes, since stopping a worker can take up
-to 20 seconds. A build that arrives meanwhile shows as queued, then starts once the cleanup
-ends. A slot the cleanup couldn't clean stays out of use until a later build cleans it. A build
-that finds a slot being cleaned up also shows as queued, then starts once that slot is free.
+When Ployz starts, it removes build containers an earlier run left. A build that arrives
+meanwhile shows as queued, then starts once that's done.
 
 Ployz can't tell such a container from one you made the same way, so don't run those images
 under those names yourself.
