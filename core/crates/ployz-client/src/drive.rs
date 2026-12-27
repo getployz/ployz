@@ -17,6 +17,7 @@
 //!   Follow ─▶ list rules ─▶ pin each tag ────┘
 //! ```
 
+pub mod branch_rules;
 pub(crate) mod rules;
 
 use std::{

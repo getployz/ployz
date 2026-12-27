@@ -70,19 +70,19 @@ See [deploy/github.md](../../deploy/github.md).
 
 ## ployz github rule
 
-Deploy every push of a branch on servers that enforce device approval
+See and turn off deploy on push
 
 ```sh
 ployz github rule [OPTIONS] [COMMAND]
 ```
 
 ```text
-A deploy that builds from GitHub approves it. Revoke it with ployz github rule end.
+Anyone who can push to a branch that deploys on push can change what runs.
 ```
 
 ## ployz github rule end
 
-Sign the last generation of an automatic deploy rule with this device's key: a branch's, or an image repository's. Your servers refuse every build and deploy under the rule from then on.
+Turn off deploy on push for a branch, signed with this computer's Device key. It stops for every Service the branch deploys in the Environment. They keep running.
 
 ```sh
 ployz github rule end [OPTIONS]
@@ -92,12 +92,17 @@ ployz github rule end [OPTIONS]
 | --- | --- |
 | `--project <project>` | Project [default: the only Project that runs or is staged]. Reads `PLOYZ_PROJECT`. |
 | `--env <env>` | Environment [default: production, else the Project's only one]. Reads `PLOYZ_ENV`. |
-| `--branch <BRANCH>` | The branch whose pushes stop deploying, when several have a rule, as main or acme/web:main. |
-| `--image <REPOSITORY>` | The image repository whose pushed images stop deploying, as ghcr.io/acme/web. |
+| `--branch <BRANCH>` | The branch to turn off, as main or acme/web:main [default: the only one that is on]. |
+
+```text
+Examples:
+  ployz github rule end
+  ployz github rule end --branch acme/web:main
+```
 
 ## ployz github rule ls
 
-List each automatic deploy rule: the branch or image repository it deploys from, its services, and whether it is on, waits for your next deploy after a service it covers changed, or revoked.
+List each branch that deploys an Environment's Services on push, as the Servers hold it, and each one turned off. A branch is off once every Server it deploys on said so.
 
 ```sh
 ployz github rule ls [OPTIONS]
