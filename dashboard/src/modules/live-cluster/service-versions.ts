@@ -1,6 +1,5 @@
 /** What the Servers keep of what a Service ran: the versions a person signed, and what the last pushes ran. */
 import type { ResolvedServiceSpec, Signed } from "@ployz/sdk";
-import { editsTo } from "@ployz/sdk/config";
 import { Option, Schema } from "effect";
 import { shortSha } from "#/lib/short-sha";
 import { ANSWER_MS, ask, type Fleet, within } from "./live-cluster";
@@ -59,12 +58,3 @@ const SignedAt = Schema.fromJsonString(Schema.Struct({ signed_at: Schema.Number 
 /** When a person signed `version`, or when a push last ran it. */
 export const versionAt = ({ signed, kept_at }: KeptVersion) =>
   Option.match(Schema.decodeUnknownOption(SignedAt)(signed[0]?.body), { onNone: () => kept_at, onSome: (body) => body.signed_at });
-
-/** Whether `running` is what `version` runs, so a rollback to it would change nothing. */
-export function isRunning(running: ResolvedServiceSpec, version: KeptVersion) {
-  try {
-    return editsTo(running, version.spec).length === 0;
-  } catch {
-    return false;
-  }
-}

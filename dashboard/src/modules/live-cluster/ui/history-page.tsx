@@ -16,13 +16,22 @@ import { useStaging } from "../use-staging";
 import { EnvironmentDeployOnPush } from "./deploy-on-push";
 import { HistoryPending } from "./history-pending";
 import { deployHistoryQuery, serviceVersionsQuery } from "../live-cluster.queries";
-import { isRunning, versionAt, versionName } from "../service-versions";
+import { type KeptVersion, versionAt, versionName } from "../service-versions";
 
 type Place = { readonly organizationSlug: string; readonly projectSlug: string; readonly environmentSlug: string };
 
 const OUTCOMES = { started: "Started", unhealthy: "Unhealthy", refused: "Refused", failed: "Failed" } as const;
 
 const when = (millis: number) => new Date(millis).toLocaleString();
+
+/** Whether `running` is what `version` runs, so a rollback to it would change nothing. */
+function isRunning(running: ResolvedServiceSpec, version: KeptVersion) {
+  try {
+    return editsTo(running, version.spec).length === 0;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Each Service's history as its Servers keep it: the versions they kept, newest first, and every copy they made and how it
