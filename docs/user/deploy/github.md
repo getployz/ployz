@@ -98,9 +98,9 @@ rest.
 
 ## Good to know
 
-- **Auto-merge needs a check of your own.** Never make the Ployz check the only one a branch requires
-  before GitHub merges by itself: someone who broke into Ployz Cloud could pass it, and the merge
-  would ship.
+- **Auto-merge needs a check of your own.** Never make a check from the Ployz app the only one a
+  branch requires before GitHub merges by itself: someone who broke into Ployz Cloud could pass it,
+  and the merge would ship.
 - **Renaming a repository is fine.** Pushes keep deploying. Moving it to another GitHub owner stops
   them.
 - **Losing access stops pushes.** If the person who connected GitHub can no longer read the
