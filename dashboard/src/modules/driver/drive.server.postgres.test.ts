@@ -16,7 +16,8 @@ import { fakeGithubApiBy, fakeGithubAuthority } from "#/test/fake-github";
 import { machineId } from "#/test/ids";
 import { startPostgresTestHarness } from "#/test/postgres";
 import { executeDriveDeploy } from "./drive-deploy.inngest";
-import { closeLostPlan, handOffSignedPlan, HandOffInput, runDrive } from "./drive.server";
+import { driveStarted, readServiceShip } from "./branch-ship.server";
+import { closeLostPlan, type DriveResult, handOffSignedPlan, HandOffInput, runDrive } from "./drive.server";
 import type { driveRequested } from "./driver.events";
 
 const REPOSITORY = 42;
@@ -221,7 +222,7 @@ it("keeps why a signed Deploy left its changes staged until one is tried again, 
     expect(await problem()).toContain("didn't answer");
     await drive(deployed("success", { partial: [machineId("a".repeat(32))] }));
     expect(await problem()).toContain("Another deploy ran at the same time");
-    await harness.runEffect(closeLostPlan(shop, ask));
+    await harness.runEffect(closeLostPlan(shop, "k", ask));
     expect(await problem()).toContain("may or may not be live");
 
     // The run ended without failing, so nothing calls it lost over the real reason.
@@ -260,5 +261,62 @@ it("keeps why a signed Deploy left its changes staged until one is tried again, 
     expect(await problem()).toBeNull();
     await drive(deployed("success"));
     expect(await harness.runEffect(readStaging(shop, "shop"))).toMatchObject({ patch: { namespace: "shop" }, problem: null });
+  } finally { await harness.stop(); }
+});
+
+it("shows a first build waiting from the moment it is signed, and why one that never started didn't run", async () => {
+  const harness = await startPostgresTestHarness();
+  try {
+    const [shop, ada] = [randomUUID(), randomUUID()];
+    await harness.pool.query("insert into organization(id,name,slug) values($1,'Shop','shop')", [shop]);
+    await harness.pool.query("insert into \"user\"(id,name,email) values($1,'Ada','ada@example.com')", [ada]);
+    await harness.pool.query("insert into member(user_id,organization_id,role) values($1,$2,'owner')", [ada, shop]);
+    const inngest = new Inngest({ id: "driver-test" });
+    const send = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
+    type Requested = ReturnType<typeof driveRequested.create>;
+    const taps = { count: 0 };
+    const tap = async (services: string[], specs: unknown[] = []): Promise<Requested> => {
+      taps.count += 1;
+      await harness.runEffect(handOffSignedPlan({ userId: ada }, {
+        organizationId: shop, key: String(taps.count).repeat(16), namespace: "shop", specs, versions: [], rules: [{}],
+        builds: [{ repositoryId: REPOSITORY, branch: "main", services }],
+      }).pipe(Effect.provideService(InngestClient, inngest)));
+      return send.mock.lastCall?.[0] as Requested;
+    };
+    const ship = (service: string) => harness.runEffect(readServiceShip(shop, { namespace: "shop", service }));
+    const run = async (event: Requested, result: DriveResult) => {
+      const queued: Requested[] = [];
+      await executeDriveDeploy({ event, step: asTestDouble<Parameters<typeof executeDriveDeploy>[0]["step"]>()({
+        run: async <T,>(id: string, work: () => T) => id === "drive" || id === "hand-out-rules" ? result : work(),
+        sendEvent: async (_id: string, events: Requested | Requested[]) => { queued.push(...[events].flat()); },
+      }) }, (effect) => harness.runEffect(effect as Effect.Effect<never>));
+      return queued;
+    };
+    const m1 = machineId("a".repeat(32));
+    const rules = (held: boolean): DriveResult => ({ report: { deploys: [], rules: [{
+      rule: "r1", generation: 1, branch: { repository_id: REPOSITORY, branch: "main" }, held: held ? [m1] : [], missed: held ? [] : [{ machine: m1, message: "web-1 is full." }],
+    }] } });
+
+    await run(await tap(["web"]), rules(false));
+    expect(await ship("web")).toMatchObject({ state: "failed", reason: expect.stringContaining("web-1 is full.") });
+
+    // A second try waits again, and the drive it queues is the one that answers it.
+    const [head] = await run(await tap(["web"]), rules(true));
+    expect(await ship("web")).toMatchObject({ state: "waiting" });
+    await harness.runEffect(driveStarted({ organizationId: shop, key: head?.data.key ?? "", repositoryId: REPOSITORY, branch: "main" }, HEAD, [{ namespace: "shop", service: "web" }]));
+    expect(await ship("web")).toMatchObject({ state: "building", commit: HEAD });
+
+    // Another Service of the branch waits for the plan signed beside it, which stops.
+    const [plan] = await run(await tap(["api"], [{ name: "db" }]), rules(true));
+    expect([(await ship("api"))?.state, (await ship("web"))?.state]).toEqual(["waiting", "waiting"]);
+    await run(plan as Requested, { report: { rules: [], deploys: [{ namespace: "shop", ended: { status: "refused", message: "no" } }] } });
+    expect(await ship("api")).toMatchObject({ state: "failed", reason: expect.stringContaining("stopped first") });
+
+    for (const specs of [[], [{ name: "db" }]]) {
+      const lost = await tap(["web"], specs);
+      if (lost.data.ask.kind !== "signed_rules") throw new Error(lost.data.ask.kind);
+      await harness.runEffect(closeLostPlan(shop, lost.data.key, lost.data.ask));
+      expect(await ship("web")).toMatchObject({ state: "failed", reason: expect.stringContaining("Nothing shipped") });
+    }
   } finally { await harness.stop(); }
 });

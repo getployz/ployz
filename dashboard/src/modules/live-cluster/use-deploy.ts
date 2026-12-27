@@ -1,4 +1,4 @@
-import type { Patch } from "@ployz/sdk";
+import type { Patch, RequestedServiceSpec } from "@ployz/sdk";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useMatch, useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
@@ -8,17 +8,22 @@ import { toErrorMessage } from "#/lib/error-message";
 import { approve } from "#/modules/passkeys/passkey-approval";
 import { problemOf } from "#/modules/passkeys/passkey-statement";
 import { inspectorExit } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorHeader";
-import { type Checked, checkedOf, firstCopiesOf, needsLook, type Pinned, pinSpecs, type Review, reviewOf, signVersions } from "./deploy-plan";
+import { type Checked, checkedOf, firstBuildsOf, firstCopiesOf, needsLook, type Pinned, pinSpecs, type Review, reviewOf, shippedNow, signDeploy } from "./deploy-plan";
 import { stagedCount } from "./environment-model";
 import type { LiveNamespace } from "./live-cluster";
 import { handOffDeployServerFn } from "./live-cluster.functions";
-import { lastKnownQuery } from "./live-cluster.queries";
+import { heldRulesQuery, lastKnownQuery } from "./live-cluster.queries";
 import { useLiveCluster } from "./live-cluster-provider";
-import { stagingQueryOptions, tagPinsQueryOptions } from "./staging.queries";
+import { type PushReview, reviewPush } from "./push-rules";
+import { firstBuildsQueryOptions, stagingQueryOptions, tagPinsQueryOptions } from "./staging.queries";
 import { stagingKey, useStaging } from "./use-staging";
 
 /** Whether a passkey prompt may open now: Safari allows one only soon after a click. */
 const clickStillCounts = () => navigator.userActivation?.isActive !== false;
+
+/** Whether two reviews sign the same rules, so none changed on the Servers since the person read them. */
+const sameRules = (left: Readable, right: Readable) => JSON.stringify(left.summaries) === JSON.stringify(right.summaries);
+type Readable = Extract<PushReview, { ok: true }>;
 
 /** A part of staging to sign alone, and staging's own copy of it. */
 export type Part = { readonly signs: Patch; readonly staged: Patch };
@@ -31,7 +36,7 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
   const live = read?.fleet.settled === true ? read : undefined;
   const { organizationSlug, sealed } = useLiveCluster();
   const fleet = live?.fleet ?? null;
-  const { staging, patch } = useStaging(namespace);
+  const { staging, toDeploy: patch, sources } = useStaging(namespace);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
@@ -47,11 +52,21 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
   const pending = useIsMutating({ mutationKey }) > 0;
   const count = stagedCount(patch);
 
-  const review = (of: Part | null = part) => live === undefined ? null : reviewOf(of ?? { signs: patch, staged: patch }, live, sealed);
+  const review = (of: Part | null = part) => live === undefined ? null : reviewOf(of ?? { signs: patch, staged: patch }, live, sealed, sources);
+
+  /** What `specs`, landed beside the rest of `asked`, sign for deploy on push, by the rules the Servers hold now. */
+  const checkPush = async ({ prepared }: Review, specs: ReadonlyArray<RequestedServiceSpec>): Promise<PushReview> => {
+    if (prepared.kind !== "ready" || live === undefined) return { ok: true, summaries: [], tooOld: [] };
+    try {
+      return await reviewPush(live, { ...prepared, namespace, specs }, await queryClient.fetchQuery(heldRulesQuery(fleet)));
+    } catch (error) {
+      return { ok: false, why: toErrorMessage(error, "Couldn't read which branches deploy on push.") };
+    }
+  };
 
   const check = async (asked: Review): Promise<Checked> => {
     const { prepared, silent } = asked;
-    if (prepared.kind !== "ready") return checkedOf(asked, { ok: true, specs: [], pins: [] }, []);
+    if (prepared.kind !== "ready") return checkedOf(asked, { ok: true, specs: [], pins: [] }, [], { ok: true, summaries: [], tooOld: [] });
     const [pinned, known] = await Promise.all([
       queryClient.fetchQuery(tagPinsQueryOptions(organizationSlug, prepared.tags)).then(
         (pins) => pinSpecs(prepared.specs, pins),
@@ -59,7 +74,7 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
       ),
       silent.length === 0 ? [] : queryClient.fetchQuery(lastKnownQuery(fleet, silent)),
     ]);
-    return checkedOf(asked, pinned, known);
+    return checkedOf(asked, pinned, known, await checkPush(asked, pinned.ok ? pinned.specs : []));
   };
 
   const deploy = useMutation({
@@ -70,16 +85,19 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
       const { prepared } = asked;
       if (prepared.kind !== "ready" || !checked.pinned.ok || (seen === undefined && needsLook(asked, checked))) return "look";
       const { specs } = checked.pinned;
+      const push = seen === undefined ? checked.push : await checkPush(asked, specs);
+      if (!push.ok || !checked.push.ok || !sameRules(push, checked.push)) return "look";
       const cluster = fleet?.cluster;
       if (cluster === null || cluster === undefined) throw new Error("The server this browser entered by holds no Sealing Key, which a version signs for.");
-      const versions = specs.length === 0 ? [] : await signVersions({ cluster, namespace, specs }, (bundle) => approve({
+      const signed = await signDeploy({ cluster, namespace, specs, rules: push.asked }, (bundle) => approve({
         purpose: "workflow",
         card: clickStillCounts() ? "skipped" : "shown",
         answer: (sign) => sign(bundle),
       }));
       await handOffDeployServerFn({ data: {
-        organizationSlug, namespace, key: crypto.randomUUID().replaceAll("-", ""), plan: JSON.stringify({ specs, versions }),
-        removals: [...prepared.removals], firstCopies: firstCopiesOf(namespace, prepared.specs, asked.running), shipped: JSON.stringify(asked.staged),
+        organizationSlug, namespace, key: crypto.randomUUID().replaceAll("-", ""), plan: JSON.stringify({ specs, ...signed }),
+        removals: [...prepared.removals], firstCopies: firstCopiesOf(namespace, prepared.specs, asked.running),
+        shipped: JSON.stringify(shippedNow(asked.staged, prepared.added)), builds: firstBuildsOf(prepared.added),
       } });
       return "handed";
     },
@@ -91,6 +109,7 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
       toast.success("Deploying. It finishes even if you close this tab.");
       void queryClient.invalidateQueries({ queryKey: ["live-namespace", namespace] });
       void queryClient.invalidateQueries({ queryKey: stagingQueryOptions(organizationSlug, namespace).queryKey });
+      void queryClient.invalidateQueries({ queryKey: firstBuildsQueryOptions(organizationSlug, namespace, true).queryKey });
       if (seen !== undefined) void navigate(inspectorExit(params));
     },
   });
@@ -123,6 +142,7 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
     warm: () => {
       void import("@ployz/sdk/authority");
       const prepared = review(null)?.prepared;
+      void queryClient.prefetchQuery(heldRulesQuery(fleet));
       if (prepared?.kind === "ready") void queryClient.prefetchQuery(tagPinsQueryOptions(organizationSlug, prepared.tags));
     },
     start: (of: Part | null = null) => {

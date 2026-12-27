@@ -17,8 +17,8 @@ import { refusalWords, rpcErrorCode } from "#/modules/runtime/ployz.server";
 import { Database } from "#/server/database.server";
 import { Unavailable, Validation } from "#/server/public-error";
 import { dropShippedStaging, forgetUnshipped, noteUnshipped } from "#/modules/drafts/drafts.server";
-import { type BranchDrive, driveEnded, driveSkipped, driveStarted, endsOf, servicesOf } from "./branch-ship.server";
-import { type BranchToShip, branchLane, type DriveAsk, driveRequested } from "./driver.events";
+import { type BranchDrive, driveEnded, driveSkipped, driveStarted, dropAsk, endsOf, expectHead, NEVER_STARTED, servicesOf } from "./branch-ship.server";
+import { type BranchToShip, branchLane, branchToShip, type DriveAsk, driveRequested, headKey, planKey } from "./driver.events";
 import type { ServiceEnd } from "./tables";
 
 type Unbuilt = "actions" | "no_rule" | "unlinked" | "no_branch";
@@ -37,7 +37,7 @@ type RulesAsk = Extract<DriveAsk, { kind: "signed_rules" }>;
 
 /** What a Service's result says when a drive of its branch built nothing. */
 const UNBUILT = {
-  no_rule: { state: "failed", reason: "The automatic deploy rule for this branch was turned off or changed. A person has to approve deploys from it again." },
+  no_rule: { state: "failed", reason: "Deploy on push was turned off or changed for this branch. A person has to deploy the Service again." },
   unlinked: { state: "failed", reason: "Ployz Cloud can't read this repository: the GitHub account that connected it lost access, or the repository was removed. A person has to connect GitHub again." },
   no_branch: { state: "failed", reason: "The branch is gone from GitHub." },
   actions: { state: "unknown", reason: "GitHub Actions builds this branch and deploys it, so its workflow run on GitHub says how it went. To ship again, run the workflow again there." },
@@ -166,11 +166,21 @@ function unshipped(report: DriveReport) {
   return ended.partial.length > 0 ? "Another deploy ran at the same time as the last one, so these changes may not be live." : SILENT;
 }
 
-/** Say a hand-off whose run failed for good or was cancelled left its changes staged. */
-export const closeLostPlan = Effect.fn("Driver.closePlan")(function* (organizationId: string, { namespace, shipped }: SignedAsk) {
-  if (shipped === undefined) return 0;
-  yield* noteUnshipped(organizationId, namespace, shipped, LOST);
-  return 1;
+/** End the first builds that waited for the drive `after`, which `reason` kept from starting. */
+export const dropBuilds = Effect.fn("Driver.dropBuilds")(function* (
+  organizationId: string, after: string, branches: readonly BranchToShip[], reason: string,
+) {
+  const dropped: number[] = yield* Effect.forEach(branches, (branch) => dropAsk({ organizationId, key: headKey(after, branch), ...branch }, reason));
+  return dropped.reduce((sum, one) => sum + one, 0);
+});
+
+/** Say a hand-off whose run failed for good or was cancelled left its changes staged, and started none of its first builds. */
+export const closeLostPlan = Effect.fn("Driver.closePlan")(function* (organizationId: string, key: string, ask: SignedAsk | RulesAsk) {
+  if (ask.kind === "signed_rules") return yield* dropBuilds(organizationId, ask.plan === undefined ? key : planKey(key), ask.builds ?? [], NEVER_STARTED);
+  const dropped = yield* dropBuilds(organizationId, key, ask.ships ?? [], NEVER_STARTED);
+  if (ask.shipped === undefined) return dropped;
+  yield* noteUnshipped(organizationId, ask.namespace, ask.shipped, LOST);
+  return dropped + 1;
 });
 
 const landed = (run: DriveReport["deploys"][number]) => run.ended.status === "unchanged"
@@ -313,6 +323,8 @@ export const HandOffInput = Schema.Struct({
   firstCopies: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   shipped: Schema.optional(Schema.String),
   rules: Schema.optional(Schema.Array(Schema.Unknown)),
+  /** The branches the Services added from GitHub first build from. Only a rule in `rules` that Servers hold ships one. */
+  builds: Schema.optional(Schema.Array(Schema.Struct({ ...branchToShip.fields, services: Schema.Array(Schema.String) }))),
 });
 
 /** Hand Cloud a plan a person signed, to run after the client that signed it is gone. */
@@ -328,7 +340,7 @@ export const handOffSignedPlan = Effect.fn("Driver.handOff")(function* (caller: 
   }
   if (rules.length > MAX_HAND_OFF_RULES) {
     return yield* new Validation({
-      message: `This plan brings ${rules.length} automatic deploy rules, and one plan may bring at most ${MAX_HAND_OFF_RULES}.`, userFacing: true,
+      message: `This deploy changes deploy on push for ${rules.length} branches, and one deploy may change at most ${MAX_HAND_OFF_RULES}.`, userFacing: true,
     });
   }
   const plan = {
@@ -336,11 +348,17 @@ export const handOffSignedPlan = Effect.fn("Driver.handOff")(function* (caller: 
     removals: input.removals, firstCopies: input.firstCopies, shipped: input.shipped,
   };
   if (input.shipped !== undefined) yield* forgetUnshipped(input.organizationId, input.namespace);
-  yield* sendInngestEvent(driveRequested.create({
-    organizationId: input.organizationId,
-    key: `signed:${input.key}`,
-    lane: `${input.organizationId}:signed:${input.key}`,
-    ask: rules.length === 0 ? { kind: "signed", ...plan } : { kind: "signed_rules", rules, plan: deploys ? plan : undefined },
+  const { organizationId, namespace } = input;
+  const key = `signed:${input.key}`;
+  const builds = input.builds?.map(({ repositoryId, branch }) => ({ repositoryId, branch }));
+  yield* (yield* Database).transaction(Effect.gen(function* () {
+    for (const { services, ...branch } of input.builds ?? []) {
+      yield* expectHead({ organizationId, key: headKey(deploys ? planKey(key) : key, branch), ...branch }, services.map((service) => ({ namespace, service })));
+    }
+    yield* sendInngestEvent(driveRequested.create({
+      organizationId, key, lane: `${organizationId}:${key}`,
+      ask: rules.length === 0 ? { kind: "signed", ...plan } : { kind: "signed_rules", rules, plan: deploys ? plan : undefined, builds },
+    }));
   }));
   return { handedOff: true } as const;
 });

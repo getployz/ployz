@@ -9,7 +9,7 @@ import { ENVIRONMENT_RESOURCE_ROUTE_TO, ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERV
 import { useStructurallyShared } from "#/lib/structural-sharing";
 import { cn } from "#/lib/utils";
 import { sourceLine } from "#/modules/drafts/staged-source";
-import { type CanvasService, copiesState, volumeName } from "../environment-model";
+import { type CanvasService, copiesState, isBuilding, volumeName } from "../environment-model";
 
 type ServiceNode = Node<{ service: CanvasService }, "liveService">;
 type VolumeNode = Node<{ volume: DockerVolume; server: string }, "liveVolume">;
@@ -23,7 +23,7 @@ export const TONES = { success: "bg-success", warning: "bg-warning", destructive
 function LiveServiceNode({ data: { service } }: NodeProps<ServiceNode>) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   const state = copiesState(service);
-  const staged = service.edits.length > 0 || service.isNew || service.removing;
+  const staged = service.edits.length > 0 || (service.isNew && !isBuilding(service.build)) || service.removing;
   return (
     <Link to={ENVIRONMENT_SERVICE_ROUTE_TO} params={{ ...params, serviceId: service.key }} data-canvas-node={service.key}
       data-changed={staged}

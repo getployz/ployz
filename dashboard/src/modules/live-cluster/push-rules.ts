@@ -1,0 +1,74 @@
+/**
+ * The rules a Deploy signs beside its versions, so a push keeps deploying what the person signed last. They are drafted
+ * here from the rules each Server says it holds and the branches the person is shown, never from what Cloud says is held.
+ */
+import type { RequestedServiceSpec, RuleInstall } from "@ployz/sdk";
+import type { AddedFromGithub, RulesAsked, RuleSummary } from "@ployz/sdk/authority";
+import { Schema } from "effect";
+import { toErrorMessage } from "#/lib/error-message";
+import { ANSWER_MS, ask, type Fleet, type LiveNamespace, within } from "./live-cluster";
+
+export type HeldRules = {
+  /** Every rule a Server that answered holds, ended ones too. */
+  readonly held: ReadonlyArray<RuleInstall>;
+  /** The Servers too old to hold a rule, by name. */
+  readonly tooOld: ReadonlyArray<string>;
+  readonly able: boolean;
+};
+
+const refusesAsUnknown = Schema.is(Schema.Struct({ code: Schema.Literal("unsupported") }));
+
+/** The rules every Server holds. Throws when none that could hold one answers. */
+export async function readHeldRules(fleet: Fleet): Promise<HeldRules> {
+  const answers = await Promise.all(fleet.reached.map(async ({ name, machine }) => {
+    try {
+      return { name, rules: (await within(ask<{ rules: RuleInstall[] }>(machine, "list_rules", {}), ANSWER_MS)).rules };
+    } catch (error) {
+      return { name, rules: refusesAsUnknown(error) ? "too_old" as const : null };
+    }
+  }));
+  const read = answers.flatMap(({ rules }) => rules === null || rules === "too_old" ? [] : [rules]);
+  const tooOld = answers.filter(({ rules }) => rules === "too_old").map(({ name }) => name);
+  if (read.length === 0 && tooOld.length < answers.length) throw new Error("No server said which branches deploy on push. Try again.");
+  return { held: read.flat(), tooOld, able: read.length > 0 };
+}
+
+/** What a Deploy signs for deploy on push, or why it can't. */
+export type PushReview =
+  | { readonly ok: true; readonly asked?: RulesAsked; readonly summaries: ReadonlyArray<RuleSummary>; readonly tooOld: ReadonlyArray<string> }
+  | { readonly ok: false; readonly why: string };
+
+/** How long a Deploy's passkey answer stays open on the Servers. */
+const WINDOW_MS = 10 * 60_000;
+
+/** The terms of a bundle a person answers from now on. */
+export const signingNow = () => {
+  const now = Date.now();
+  return { operation: crypto.randomUUID().replaceAll("-", ""), issued_at: now, expires_at: now + WINDOW_MS };
+};
+
+type Landing = {
+  readonly namespace: string;
+  readonly specs: ReadonlyArray<RequestedServiceSpec>;
+  readonly removals: ReadonlyArray<string>;
+  readonly added: ReadonlyArray<AddedFromGithub>;
+};
+
+/** The rules `landing` signs, as the person reads them before the passkey prompt. */
+export async function reviewPush(live: LiveNamespace, landing: Landing, { held, tooOld, able }: HeldRules): Promise<PushReview> {
+  const { namespace, specs, removals, added } = landing;
+  const { cluster, servers } = live.fleet;
+  if (cluster === null || (held.length === 0 && added.length === 0)) return { ok: true, summaries: [], tooOld: [] };
+  if (!able) return { ok: false, why: "Your servers can't deploy on push yet. Upgrade them." };
+  const seed = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  // SAFETY: the Servers' own IDs and rules, and the Services they run; the draft parses each of them again.
+  const asked = { held, machines: servers.map(({ id }) => id), running: live.installed, removed: removals, added, seed } as RulesAsked;
+  try {
+    const { patchVersions } = await import("@ployz/sdk/authority");
+    const { rules = [] } = patchVersions({ cluster, namespace, specs, ...signingNow(), rules: asked });
+    const summaries = rules.map(({ summary }) => summary);
+    return summaries.length === 0 ? { ok: true, summaries, tooOld: [] } : { ok: true, asked, summaries, tooOld };
+  } catch (error) {
+    return { ok: false, why: toErrorMessage(error, "Deploy on push couldn't be read.") };
+  }
+}

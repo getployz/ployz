@@ -4,6 +4,7 @@
  */
 import type { ContainerResources, Patch, PatchEdit, PatchReplicas, PortPublication, RequestedServiceSpec, RowKind, RowOp, ServiceContainerSpec, SignedLine } from "@ployz/sdk";
 import { FIELD_NAMES, holdsSecret, type Piece, plain } from "#/modules/drafts/patch-summary";
+import { pendingImage } from "#/modules/drafts/staged-source";
 
 type Words = ReadonlyArray<Piece>;
 export type ServiceSummary = {
@@ -114,6 +115,8 @@ type Signed = { readonly setting: string; readonly part: string; readonly line: 
 /** What the Patch says of one Service, to word its signed lines better than their text alone does. */
 type Staged = {
   readonly isNew: boolean;
+  /** Whether its first build makes its image. */
+  readonly builds?: boolean;
   readonly image?: { readonly from: string | null; readonly to: string };
   readonly replicas?: PatchReplicas;
   readonly ports?: { readonly from: ReadonlyArray<PortPublication>; readonly to: ReadonlyArray<PortPublication> };
@@ -152,6 +155,7 @@ function ofEdits(edits: ReadonlyArray<PatchEdit>): Staged {
 const ofNew = (spec: RequestedServiceSpec): Staged => ({
   ...NOTHING_NAMED,
   isNew: true,
+  builds: spec.container.image === pendingImage(spec.name),
   image: { from: null, to: spec.container.image },
   replicas: spec,
   ports: { from: [], to: spec.ports },
@@ -211,7 +215,7 @@ type Phrases = (lines: ReadonlyArray<Signed>, staged: Staged, settings: Readonly
 
 /** What each setting says in its Service's line. A setting missing here says its own name. */
 const SETTINGS = {
-  image: (_lines, { image }) => [image === undefined ? [said("image")] : image.from === null ? [value(imageName(image.to))] : imageChange(image.from, image.to)],
+  image: (_lines, { image, builds }) => [builds === true ? [said("built from GitHub")] : image === undefined ? [said("image")] : image.from === null ? [value(imageName(image.to))] : imageChange(image.from, image.to)],
   mode: replicaChanges,
   regions: replicaChanges,
   rows: replicaChanges,

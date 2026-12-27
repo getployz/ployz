@@ -10,7 +10,7 @@ import { containerFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import { Fleet, readNamespace } from "../live-cluster";
 import { LiveClusterContext } from "../live-cluster-provider";
 import { liveNamespaceQuery, serviceVersionsQuery } from "../live-cluster.queries";
-import { stagingQueryOptions } from "../staging.queries";
+import { firstBuildsQueryOptions, stagingQueryOptions } from "../staging.queries";
 import { HistoryPage } from "./history-page";
 import { LiveEnvironment } from "./live-environment";
 import { ServicePage } from "./service-page";
@@ -79,7 +79,14 @@ async function openPage(settled: boolean, path = "?details=true") {
     }
     rerender(page(settledFleet));
   };
-  return { settle, restage: (...names: string[]) => act(() => void client.setQueryData(staging, staged(...names))) };
+  /** `web` staged from GitHub alone, its first build in `state`. */
+  const firstBuild = (state: "building" | "failed") => act(() => {
+    const web = { ...api, name: "web-2", container: { ...api.container, image: "ployz-build/web-2:pending" } };
+    const source = { repository: "acme/shop", repositoryId: 42, ownerId: 7, installationId: 1, branch: "main", rootDir: "/", build: { buildMethod: "dockerfile" as const, dockerfilePath: null, command: null } };
+    client.setQueryData(firstBuildsQueryOptions("ada", NAMESPACE, true).queryKey, { "web-2": { state, commit: "1".repeat(40), reason: state === "failed" ? "The Dockerfile has no FROM." : null } });
+    client.setQueryData(staging, { ...staged(), patch: { namespace: NAMESPACE, new: [web] }, sources: { "web-2": source } });
+  });
+  return { settle, firstBuild, restage: (...names: string[]) => act(() => void client.setQueryData(staging, staged(...names))) };
 }
 
 it("leaves only the Deploy in Details within reach while Details is open, so an edit it doesn't show is never signed", async () => {
@@ -113,4 +120,14 @@ it("seals, places, rolls back and signs nothing from rows a Fleet still connecti
   expect(every(/Roll back to this$/u)).toEqual([false]);
   expect(every(/Stage( and make its volume)?$/u)).toEqual([false]);
   expect(every(/Deploy$/u)).toEqual([false]);
+});
+
+it("offers no Deploy for a Service whose first build runs, and says why one that failed isn't live", async () => {
+  const { firstBuild } = await openPage(true, "");
+  await firstBuild("building");
+  await screen.findByText("Building 1111111");
+  expect(screen.queryByRole("button", { name: "Deploy" })).toBeNull();
+  await firstBuild("failed");
+  expect((await screen.findByRole("alert")).textContent).toBe("web-2 didn't go live. The Dockerfile has no FROM.");
+  expect(screen.getAllByRole("button", { name: "Deploy" })).toHaveLength(1);
 });

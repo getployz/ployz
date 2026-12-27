@@ -45,9 +45,9 @@ it("drives a push again, as a request of its own, each time a read limit made it
 
 const [m1, m2] = ["m1" as MachineId, "m2" as MachineId];
 const plan = { namespace: "shop", specs: [{ name: "db" }], versions: [{}], shipped: "{}" };
-const handOff = (withPlan: boolean) => driveRequested.create({
+const handOff = (withPlan: boolean, builds?: ReadonlyArray<{ repositoryId: number; branch: string }>) => driveRequested.create({
   organizationId: "org", key: "signed:one", lane: "org:signed:one",
-  ask: { kind: "signed_rules", rules: [{}], plan: withPlan ? plan : undefined },
+  ask: { kind: "signed_rules", rules: [{}], plan: withPlan ? plan : undefined, builds },
 });
 /** One Server of two took the rule for main, unless `held` says otherwise. */
 const handedOut = (held: MachineId[] = [m1]): DriveResult => ({ report: {
@@ -67,6 +67,14 @@ it("queues the plan signed beside a rule as an ordinary signed drive, once, and 
   const queued = sent[0] as Requested;
   expect((await drive(queued, deployed({ status: "unchanged", left_behind: [] }))).sent).toMatchObject([headShipped]);
   expect((await drive(queued, deployed({ status: "refused", message: "no" }))).sent).toEqual([]);
+});
+
+it("builds nothing for a rule signed again beside new settings, only the branches of Services added from GitHub", async () => {
+  for (const withPlan of [true, false]) {
+    const branches = (sent: Requested[]) => sent.flatMap(({ data: { ask } }) => ask.kind === "signed" ? (ask.ships ?? []).map(({ branch }) => branch) : ask.kind === "head" ? [ask.branch] : []);
+    expect(branches((await drive(handOff(withPlan, []), handedOut())).sent)).toEqual([]);
+    expect(branches((await drive(handOff(withPlan, [{ repositoryId: 42, branch: "main" }]), handedOut())).sent)).toEqual(["main"]);
+  }
 });
 
 it("queues the plan also when no Server took the rule or the hand-out failed, with no branch to ship, and fails the run that failed", async () => {

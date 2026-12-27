@@ -1,10 +1,13 @@
 import type { ContainerObservation, EnvValue, Patch, RequestedServiceSpec, ServiceId } from "@ployz/sdk";
+import type { AddedFromGithub, RuleSummary } from "@ployz/sdk/authority";
 import type { Machine } from "@ployz/sdk/browser";
+import { asTestDouble } from "#/lib/test-double";
 import { environmentId } from "@ployz/sdk/config";
 import { containerFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import { describe, expect, it } from "vitest";
-import { checkedOf, firstCopiesOf, needsLook, pinSpecs, prepare, ranOf, type Review } from "./deploy-plan";
+import { checkedOf, firstCopiesOf, needsLook, pinSpecs, prepare, ranOf, type Review, shippedNow } from "./deploy-plan";
 import { Fleet, readNamespace } from "./live-cluster";
+import type { PushReview } from "./push-rules";
 
 const DIGEST = `sha256:${"a".repeat(64)}`;
 
@@ -83,6 +86,24 @@ describe("prepare", () => {
       { kind: "reads", service: { state: "running", name: "web", id: "a".repeat(12) }, owner: "db", keys: ["DB_PASSWORD"] });
   });
 
+  it("starts a Service from GitHub by its first build, never as a version, and keeps it staged until then", async () => {
+    const machine = { call: async (command: string) => command === "list_containers" ? { containers: [] } : {} } as Machine;
+    const live = await readNamespace(new Fleet([{ id: "one", name: "one", region: null, machine, problem: null }], null), "shop--prod");
+    const [web, api] = ["web", "api"].map((name) => ({ ...spec(`ployz-build/${name}:pending`), name })) as [RequestedServiceSpec, RequestedServiceSpec];
+    const patch: Patch = { namespace: "shop--prod", new: [web, api, { ...spec("nginx:1.29"), name: "proxy" }] };
+    const source = {
+      repository: "acme/shop", repositoryId: 42, ownerId: 7, installationId: 1, branch: "main", rootDir: "/",
+      build: { buildMethod: "dockerfile" as const, dockerfilePath: null, command: null },
+    };
+    const { ownerId: _, ...fromAnOlderRelease } = source;
+    const prepared = prepare(patch, live, [], { web: source, api: fromAnOlderRelease });
+    if (prepared.kind !== "ready") throw new Error(prepared.kind);
+    expect(prepared.added).toMatchObject([{ spec: { name: "web" }, source: { repository: "acme/shop", owner_id: 7, branch: "main" } }]);
+    expect(prepared.specs.map(({ name }) => name)).toEqual(["api", "proxy"]);
+    expect(pinSpecs(prepared.specs, [])).toMatchObject({ ok: false });
+    expect(shippedNow(patch, prepared.added).new?.map(({ name }) => name)).toEqual(["api", "proxy"]);
+  });
+
   it("deploys a new Service past a silent Server, unless the rows an answering one holds show its name there", async () => {
     const [entry, silent] = ["1".repeat(32), "2".repeat(32)] as const;
     const ran = {
@@ -143,25 +164,31 @@ describe("ranOf", () => {
 describe("needsLook", () => {
   const WEB = "a".repeat(32) as ServiceId;
   const signs: Patch = { namespace: "shop--prod", services: { [WEB]: { edit: { name: "web", edits: [{ command: { from: [], to: ["serve"] } }] } } } };
-  const ready = { kind: "ready", lines: [], files: [], specs: [spec("nginx:1.29")], removals: [], tags: [] } as const;
+  const ready = { kind: "ready", lines: [], files: [], specs: [spec("nginx:1.29")], added: [], removals: [], tags: [] } as const;
+  const noRules: PushReview = { ok: true, summaries: [], tooOld: [] };
+  const renews = { ok: true, summaries: [asTestDouble<RuleSummary>()({})], tooOld: [] } as const;
   const plain: Review = { signs, staged: signs, prepared: ready, warnings: [], silent: [], running: new Set(["web"]) };
   const pinned = pinSpecs([], []);
   const off = (...held: string[]) => [{ name: "two", held: new Set(held) }];
 
   it("asks for the passkey at once only when nothing is wrong", () => {
-    expect(needsLook(plain, checkedOf(plain, pinned, []))).toBe(false);
-    expect(needsLook(plain, checkedOf(plain, pinned, off("b".repeat(32))))).toBe(false);
+    expect(needsLook(plain, checkedOf(plain, pinned, [], noRules))).toBe(false);
+    expect(needsLook(plain, checkedOf(plain, pinned, [], renews))).toBe(false);
+    expect(needsLook(plain, checkedOf(plain, pinned, off("b".repeat(32)), noRules))).toBe(false);
   });
 
-  it.each<[string, Partial<Review>, Parameters<typeof checkedOf>[1], Parameters<typeof checkedOf>[2]]>([
+  it.each<[string, Partial<Review>, Parameters<typeof checkedOf>[1], Parameters<typeof checkedOf>[2], PushReview?]>([
     ["a conflict", { prepared: { kind: "conflicts", conflicts: [] } }, pinned, []],
     ["nothing left to deploy", { prepared: { kind: "nothing" } }, pinned, []],
     ["another Service's secret", { warnings: [[{ kind: "said", text: "web will be able to read db's TOKEN." }]] }, pinned, []],
     ["a tag that can't be read", {}, { ok: false, why: "Couldn't read it." }, []],
     ["a silent Server that runs it", {}, pinned, off(WEB)],
     ["a removal alone, which no passkey confirms", { prepared: { ...ready, specs: [], removals: ["web"] } }, pinned, []],
-  ])("shows Details first for %s", (_name, change, pins, known) => {
+    ["a Service everyone who can push will ship to", { prepared: { ...ready, added: [asTestDouble<AddedFromGithub>()({})] } }, pinned, []],
+    ["a rule a silent Server misses", { silent: ["two"] }, pinned, [], renews],
+    ["a rule that can't be drafted", {}, pinned, [], { ok: false, why: "no" }],
+  ])("shows Details first for %s", (_name, change, pins, known, push = noRules) => {
     const review = { ...plain, ...change };
-    expect(needsLook(review, checkedOf(review, pins, known))).toBe(true);
+    expect(needsLook(review, checkedOf(review, pins, known, push))).toBe(true);
   });
 });
