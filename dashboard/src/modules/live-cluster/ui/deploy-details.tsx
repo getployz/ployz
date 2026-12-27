@@ -78,7 +78,7 @@ export function DeployDetails({ namespace, deploy }: { namespace: string; deploy
         {warnings.map((words, index) => <Warning key={index}>{pieces(words)}</Warning>)}
         {checked === null || checked.affected === null ? null : <Warning>{checked.affected}</Warning>}
         {checked === null || prepared.kind !== "ready" ? null
-          : <PushLines push={checked.push} added={new Set(prepared.added.map(({ spec }) => spec.name))} />}
+          : <PushLines push={checked.push} landing={prepared} />}
         {prepared.kind === "ready" ? (
           <ul className="flex flex-col gap-2" aria-label="Changes">
             {summarizeDeploy(shown.signs, prepared.lines).map((summary) => (

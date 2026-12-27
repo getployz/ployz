@@ -829,6 +829,35 @@ mod tests {
         assert_eq!(unlisted.message, "The Cluster doesn't list this Server.");
     }
 
+    /// Two people each signed a change while the Servers that took the other's were off. Every
+    /// reader picks the one the Servers pick, whichever of them answers first.
+    #[test]
+    fn of_two_rules_of_one_generation_the_end_holds_else_the_one_signed_last() {
+        let [one, other] = [('a', "s1"), ('b', "s2")].map(|(hex, name)| machine(hex, name).id);
+        let signed = |at: u64, ended| {
+            let signer = Signer::from_seed(&[7; 32]);
+            let mut install = install(vec![one, other]);
+            let mut rule = install.rule.open().unwrap();
+            rule.issued_at = Timestamp::from_millis(at).unwrap();
+            rule.ended = ended;
+            install.rule = Signed::sign(&rule, &signer).unwrap();
+            install
+        };
+        let (at, later) = (1_800_000_000_000, 1_800_000_000_001);
+        for (loses, holds) in [
+            (signed(at, false), signed(later, false)),
+            (signed(later, false), signed(at, true)),
+        ] {
+            for answers in [[&loses, &holds], [&holds, &loses]] {
+                let [first, second] = answers.map(|install| vec![install.clone()]);
+                let [picked] = &super::newest(vec![(one, first), (other, second)])[..] else {
+                    panic!("they are one rule");
+                };
+                assert_eq!(picked.signed, holds.rule);
+            }
+        }
+    }
+
     /// An agent's `service_ship` reads the rules while its caller waits, which gives up in a minute.
     #[tokio::test(start_paused = true)]
     async fn reading_the_rules_soon_gives_up_on_a_silent_server() {

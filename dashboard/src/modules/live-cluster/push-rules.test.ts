@@ -5,7 +5,7 @@ import { asTestDouble } from "#/lib/test-double";
 import { signDeploy } from "./deploy-plan";
 import { firstBuildFrom } from "./environment-model";
 import { Fleet, type LiveNamespace } from "./live-cluster";
-import { type HeldRules, readHeldRules, reviewPush } from "./push-rules";
+import { discardedFrom, type HeldRules, readHeldRules, reviewPush } from "./push-rules";
 
 const CLUSTER = "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=";
 const NAMESPACE = "shop--prod";
@@ -29,7 +29,7 @@ const added = {
   spec: spec("ployz-build/web:pending", "one"),
   source: { repository: "acme/shop", repository_id: 42, owner_id: 7, branch: "main", root_dir: "/", build: { buildMethod: "dockerfile" as const, dockerfilePath: null, command: null } },
 };
-const nothing = { namespace: NAMESPACE, specs: [], removals: [], added: [], staged: [], repositories: [] };
+const nothing = { namespace: NAMESPACE, specs: [], removals: [], added: [], staging: {}, repositories: [] };
 /** What `answered` signs, each body riding a bundle a passkey answered. */
 const signed = (answered: Extract<Awaited<ReturnType<typeof reviewPush>>, { ok: true }>, specs: ReadonlyArray<RequestedServiceSpec>) =>
   signDeploy({ cluster: CLUSTER, namespace: NAMESPACE, specs, rules: answered.asked }, async (body) => ({ body, signatures: [] }));
@@ -38,22 +38,25 @@ describe("reviewPush", () => {
   it("lets go of a Service discarded before it ran, and signs the repository's present name, once settings change", async () => {
     const servers = fleet([]);
     const api = { ...added, spec: { ...added.spec, name: "api" } };
-    const both = await reviewPush(live(servers, []), { ...nothing, added: [added, api], staged: ["web", "api"] }, await readHeldRules(servers));
+    const both = await reviewPush(live(servers, []), { ...nothing, added: [added, api], staging: { new: [added.spec, api.spec] } }, await readHeldRules(servers));
     if (!both.ok) throw new Error(both.why);
     const holding = fleet((await signed(both, [])).rules);
-    const read = async (from: LiveNamespace, staged: ReadonlyArray<string>) => {
+    const read = async (from: LiveNamespace, staged: ReadonlyArray<RequestedServiceSpec>, removals: ReadonlyArray<string> = []) => {
       const next = await reviewPush(from, {
-        ...nothing, specs: [spec(`ployz-build/web@${DIGEST}`, "two")], staged, repositories: [{ repository_id: 42, repository: "acme/store" }],
+        ...nothing, specs: [spec(`ployz-build/web@${DIGEST}`, "two")], removals, staging: { new: [...staged] }, repositories: [{ repository_id: 42, repository: "acme/store" }],
       }, await readHeldRules(holding));
       if (!next.ok) throw new Error(next.why);
-      return next.summaries.map(({ source, services }) => ({ source, services: services.map(({ name }) => name) }));
+      const discarded = discardedFrom(next, { removals, added: [] });
+      return next.summaries.map(({ source, services }) => ({ source, services: services.map(({ name }) => name), discarded }));
     };
 
-    expect(await read(live(holding), [])).toMatchObject([{ source: { repository: "acme/store", renamed_from: "acme/shop" }, services: ["web"] }]);
+    expect(await read(live(holding), [])).toMatchObject([{ source: { repository: "acme/store", renamed_from: "acme/shop" }, services: ["web"], discarded: ["api"] }]);
+    // Its removal is a line of its own.
+    expect(await read(live(holding, ["web", "api"]), [], ["api"])).toMatchObject([{ services: ["web"], discarded: [] }]);
     // Still staged, or perhaps on a Server that is off: it wasn't discarded.
-    for (const kept of [read(live(holding), ["api"]), read(live(holding, ["web"], { complete: false }), []),
+    for (const kept of [read(live(holding), [api.spec]), read(live(holding, ["web"], { complete: false }), []),
       read(live(holding, ["web"], { complete: false, lastRan: { names: ["api"], hostnames: [] } }), [])]) {
-      expect(await kept).toMatchObject([{ services: ["api", "web"] }]);
+      expect(await kept).toMatchObject([{ services: ["api", "web"], discarded: [] }]);
     }
   });
 

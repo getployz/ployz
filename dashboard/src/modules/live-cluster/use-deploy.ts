@@ -12,9 +12,9 @@ import { type Checked, checkedOf, firstBuildsOf, firstCopiesOf, needsLook, type 
 import { stagedCount } from "./environment-model";
 import type { LiveNamespace } from "./live-cluster";
 import { handOffDeployServerFn } from "./live-cluster.functions";
-import { heldRulesQuery, lastKnownQuery, repositoryNamesQuery } from "./live-cluster.queries";
+import { heldRulesQuery, lastKnownQuery, liveNamespaceQuery, repositoryNamesQuery } from "./live-cluster.queries";
 import { useLiveCluster } from "./live-cluster-provider";
-import { NO_RULES, type PushReview, reviewPush } from "./push-rules";
+import { discardedFrom, NO_RULES, type PushReview, reviewPush } from "./push-rules";
 import { firstBuildsQueryOptions, stagingQueryOptions, tagPinsQueryOptions } from "./staging.queries";
 import { stagingKey, useStaging } from "./use-staging";
 
@@ -55,9 +55,15 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
     if (prepared.kind !== "ready" || live === undefined) return NO_RULES;
     try {
       const rules = await queryClient.fetchQuery(heldRulesQuery(fleet));
-      const staged = (patch.new ?? []).map(({ name }) => name);
-      const repositories = rules.held.length === 0 ? [] : await queryClient.fetchQuery(repositoryNamesQuery(organizationSlug));
-      return await reviewPush(live, { ...prepared, namespace, specs, staged, repositories }, rules);
+      const [staging, repositories] = rules.held.length === 0 ? [{}, []] : await Promise.all([
+        queryClient.fetchQuery({ ...stagingQueryOptions(organizationSlug, namespace), staleTime: 0 }).then((inbox) => inbox.patch),
+        queryClient.fetchQuery(repositoryNamesQuery(organizationSlug)),
+      ]);
+      const reviewed = (now: LiveNamespace) => reviewPush(now, { ...prepared, namespace, specs, staging, repositories }, rules);
+      const push = await reviewed(live);
+      // One that left staging may be live since this page last read the Servers.
+      return discardedFrom(push, prepared).length === 0 ? push
+        : await reviewed(await queryClient.fetchQuery({ ...liveNamespaceQuery(fleet, namespace), staleTime: 0 }));
     } catch (error) {
       return { ok: false, why: toErrorMessage(error, "Couldn't read which branches deploy on push.") };
     }

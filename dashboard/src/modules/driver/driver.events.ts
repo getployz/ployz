@@ -35,10 +35,10 @@ export const DriveAsk = Schema.Union([
     /** Branches whose newest commit ships once this plan's Deploy landed: those of the rules a Server took beside it. */
     ships: Schema.optional(Schema.Array(branchToShip)),
     /**
-     * The other branches of the rules signed beside this plan, and when a person signed them. A push that landed after
-     * that ships again once the plan is done, because the plan names the image the person saw.
+     * The other branches of the rules signed beside this plan. One whose push the plan takes the place of ships again
+     * once the plan is done, because the plan names the image the person saw.
      */
-    overtakes: Schema.optional(Schema.Struct({ branches: Schema.Array(branchToShip), since: Schema.Number })),
+    overtakes: Schema.optional(Schema.Array(branchToShip)),
   }),
   Schema.Struct({
     kind: Schema.Literal("signed_rules"),

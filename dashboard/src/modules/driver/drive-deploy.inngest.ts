@@ -5,7 +5,7 @@ import { requiredEventData } from "#/modules/inngest/define-event";
 import { attemptRunLifecycle } from "#/modules/inngest/attempt-lifecycle";
 import { type EffectRunner, runInngestEffect } from "#/modules/inngest/run.server";
 import { closeLostDrive } from "./branch-ship.server";
-import { allLanded, closeLostPlan, dropBuilds, heldBranches, listFollowedOrganizationIds, runDrive, shipOvertaken, signedSince } from "./drive.server";
+import { allLanded, closeLostPlan, dropBuilds, heldBranches, listFollowedOrganizationIds, readReplaced, runDrive, shipOvertaken } from "./drive.server";
 import { type BranchToShip, branchLane, type DriveAsk, DRIVE_LIMIT_HOURS, driveRequested, headKey, planKey } from "./driver.events";
 
 /** How often a registry rule's tags are read again. */
@@ -43,10 +43,9 @@ async function handOutRules(step: DriveStep, asked: Asked, ask: Extract<DriveAsk
   if (ask.plan === undefined) await shipHeads(step, asked, ships);
   else {
     const others = held.filter((branch) => !ships.some((ship) => sameBranch(ship, branch)));
-    const since = others.length === 0 ? null : signedSince(ask.rules);
     let plan: Extract<DriveAsk, { kind: "signed" }> = { kind: "signed", ...ask.plan };
     if (ships.length > 0) plan = { ...plan, ships };
-    if (since !== null) plan = { ...plan, overtakes: { branches: others, since } };
+    if (others.length > 0) plan = { ...plan, overtakes: others };
     await step.sendEvent("queue-plan", driveRequested.create({ ...asked, key: after, ask: plan }));
   }
   const refused = report === null ? [] : ask.builds?.filter((build) => !isHeld(build)) ?? [];
@@ -61,22 +60,25 @@ async function handOutRules(step: DriveStep, asked: Asked, ask: Extract<DriveAsk
 
 export async function executeDriveDeploy({ event, step }: { event: { data: unknown }; step: DriveStep }, runEffect: EffectRunner) {
   const asked = requiredEventData(driveRequested)(event);
-  if (asked.ask.kind === "signed_rules") return handOutRules(step, asked, asked.ask, runEffect);
+  const { ask } = asked;
+  if (ask.kind === "signed_rules") return handOutRules(step, asked, ask, runEffect);
+  // A step of its own, so a retry of the drive still knows what the Servers ran before it began.
+  const replaced = ask.kind === "signed" && ask.overtakes !== undefined
+    ? await step.run("read-what-the-plan-replaces", () => runEffect(readReplaced(asked.organizationId, ask))) : null;
   // One step: a retry runs the whole drive again. A signed plan that already landed plans nothing; a push builds again.
-  const result = await step.run("drive", () => runEffect(runDrive(asked.organizationId, asked.ask, asked.key)));
+  const result = await step.run("drive", () => runEffect(runDrive(asked.organizationId, ask, asked.key)));
   if ("waitSeconds" in result) {
     await step.sleep("wait-for-read-limit", result.waitSeconds * 1000);
     await step.sendEvent("drive-again-in-a-new-run", driveRequested.create({ ...asked, waits: (asked.waits ?? 0) + 1 }));
   }
-  if (asked.ask.kind === "signed" && "report" in result) {
-    const { ships = [], overtakes, shipped } = asked.ask;
+  if (ask.kind === "signed" && "report" in result) {
+    const { ships = [], overtakes } = ask;
     if (allLanded(result.report)) await shipHeads(step, asked, ships);
     else if (ships.length > 0) {
       await step.run("end-builds-after-a-stopped-deploy", () => runEffect(dropBuilds(asked.organizationId, asked.key, ships, STOPPED)));
     }
-    if (overtakes !== undefined) {
-      const { namespace } = asked.ask;
-      await step.run("ship-pushes-the-plan-overtook", () => runEffect(shipOvertaken(asked.organizationId, { namespace, shipped, ...overtakes })));
+    if (overtakes !== undefined && replaced !== null) {
+      await step.run("ship-pushes-the-plan-overtook", () => runEffect(shipOvertaken(asked.organizationId, ask, overtakes, replaced)));
     }
   }
   return result;

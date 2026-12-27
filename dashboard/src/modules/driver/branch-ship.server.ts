@@ -1,7 +1,7 @@
 import "@tanstack/react-start/server-only";
 import { randomUUID } from "node:crypto";
 import type { DriveReport, LeftOut, PushRule } from "@ployz/sdk";
-import { and, desc, eq, gte, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { checkedNow } from "#/db/tables";
 import { within } from "#/modules/inngest/attempt-row.server";
@@ -53,19 +53,32 @@ export const askForHead = Effect.fn("BranchShip.ask")(function* (organizationId:
   }));
 });
 
+/** The time by the clock that every drive's start and end is kept in. */
+export const shipClock = Effect.fn("BranchShip.clock")(function* () {
+  const { drizzle } = yield* Database;
+  const [read] = yield* drizzle.execute<{ ms: number }>(sql`select (extract(epoch from ${checkedNow()}) * 1000)::float8 as ms`, "objects");
+  return yield* Effect.fromNullishOr(read?.ms);
+});
+
+/** What a plan for `namespace` took the place of: other images than its own for `services`, as the Servers ran them at `at`. */
+export type Replaced = { readonly at: number; readonly namespace: string; readonly services: readonly string[] };
+
 /**
- * Those of `branches` a drive may have landed on since `since`, each with the Services it ships. One still building
- * counts only when it also ships to another Environment than `namespace`: it lands there last anyway.
+ * Those of `branches` whose last drive a plan took the place of, each with the Services it ships: one whose image the
+ * plan replaced, or that ended while the plan ran. One still building counts only when it also ships to another
+ * Environment than the plan's: it lands there last anyway.
  */
-export const shippingSince = Effect.fn("BranchShip.since")(function* (
-  organizationId: string, { namespace, branches, since }: { namespace: string; branches: readonly BranchToShip[]; since: Date },
+export const shipsReplaced = Effect.fn("BranchShip.replaced")(function* (
+  organizationId: string, branches: readonly BranchToShip[], { at, namespace, services: replaced }: Replaced,
 ) {
   const { drizzle } = yield* Database;
-  const rows = yield* drizzle.select({ row: branchShip, building: isBuilding }).from(branchShip)
-    .where(and(eq(branchShip.organizationId, organizationId), or(isBuilding, gte(branchShip.endedAt, since))));
-  return rows.flatMap(({ row: { repositoryId, branch, services }, building }) => {
-    const asked = branches.some((one) => one.repositoryId === repositoryId && one.branch === branch);
-    return asked && (!building || services.some((ship) => ship.namespace !== namespace)) ? [{ repositoryId, branch, services }] : [];
+  const rows = yield* drizzle.select({ row: branchShip, building: isBuilding, ended: sql<boolean>`coalesce(${gte(branchShip.endedAt, new Date(at))}, false)` })
+    .from(branchShip).where(eq(branchShip.organizationId, organizationId));
+  return rows.flatMap(({ row: { repositoryId, branch, services }, building, ended }) => {
+    if (!branches.some((one) => one.repositoryId === repositoryId && one.branch === branch)) return [];
+    const overtaken = building ? services.some((ship) => ship.namespace !== namespace)
+      : ended || services.some((ship) => ship.namespace === namespace && replaced.includes(ship.service));
+    return overtaken ? [{ repositoryId, branch, services }] : [];
   });
 });
 

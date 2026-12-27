@@ -21,6 +21,12 @@ export type StagedSource = {
 /** Each staged source, by its new Service's name. */
 export type StagedSources = Readonly<Record<string, StagedSource>>;
 
+/**
+ * The new Services staged in an Environment. `staging` is the whole inbox: a Service whose first build waits or runs is
+ * still in it, though there is nothing left to deploy of it.
+ */
+export const stagedServices = (staging: Pick<Patch, "new">) => (staging.new ?? []).map(({ name }) => name);
+
 /** Where the new Service `name` builds from, or null. A Service may be named `constructor`. */
 export const sourceOf = (sources: StagedSources, name: string) =>
   Object.hasOwn(sources, name) ? sources[name] ?? null : null;

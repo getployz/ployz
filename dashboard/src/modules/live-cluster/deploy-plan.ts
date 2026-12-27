@@ -10,7 +10,7 @@ import { alreadyRuns, overlayPatch, signedLines, stagedFiles } from "@ployz/sdk/
 import { engineSources, pendingImage, type StagedSources } from "#/modules/drafts/staged-source";
 import { silentServers, secretWarnings, type LastKnown } from "./deploy-summary";
 import type { LiveNamespace } from "./live-cluster";
-import { type PushReview, signingNow } from "./push-rules";
+import { discardedFrom, type PushReview, signingNow } from "./push-rules";
 
 const DIGEST = /@sha256:[0-9a-f]{64}$/u;
 
@@ -131,12 +131,14 @@ export const checkedOf = ({ signs }: Review, pinned: Pinned, known: ReadonlyArra
 
 /**
  * Whether Deploy shows Details before it signs. A removal alone may sign nothing, so no passkey would confirm it, and a
- * Service added from GitHub hands what it runs to everyone who can push. A repository's new name is approved by eye.
+ * Service added from GitHub hands what it runs to everyone who can push. A repository's new name is approved by eye, and
+ * so is what a push no longer ships.
  */
 export const needsLook = ({ prepared, warnings }: Review, { pinned, affected, push }: Checked) =>
   prepared.kind !== "ready" || prepared.specs.length === 0 || prepared.added.length > 0 || !pinned.ok || !push.ok
   || warnings.length > 0 || affected !== null || push.silent.length > 0
-  || push.summaries.some(({ source }) => source.kind === "github" && source.renamed_from !== undefined);
+  || push.summaries.some(({ source }) => source.kind === "github" && source.renamed_from !== undefined)
+  || discardedFrom(push, prepared).length > 0;
 
 /** Whether a Deploy signed now signs what `seen` showed for `asked`: no push landed since, and no rule changed. */
 export const stillAsShown = (asked: Review, seen: Checked, now: Review, push: PushReview) => {

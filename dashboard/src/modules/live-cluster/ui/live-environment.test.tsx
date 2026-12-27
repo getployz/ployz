@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import type { ContainerObservation, Patch, RuleInstall, ServiceId } from "@ployz/sdk";
+import type { ContainerObservation, Patch, RequestedServiceSpec, RuleInstall, ServiceId } from "@ployz/sdk";
 import type { Machine } from "@ployz/sdk/browser";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
@@ -9,6 +9,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { containerFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 import { signDeploy } from "../deploy-plan";
 import { Fleet, readNamespace } from "../live-cluster";
+import * as functions from "../live-cluster.functions";
 import { LiveClusterContext } from "../live-cluster-provider";
 import { heldRulesQuery, liveNamespaceQuery, repositoryNamesQuery, serviceVersionsQuery } from "../live-cluster.queries";
 import { readHeldRules, reviewPush } from "../push-rules";
@@ -41,10 +42,11 @@ const staged = (...names: string[]) => ({
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
-/** The Environment with `web` staged at `path`, its history beside it, on a Fleet that finished connecting or didn't yet. */
-async function openPage(settled: boolean, path = "?details=true", held: { rules: RuleInstall[] } | null = null) {
+/** The Environment with `web` staged at `path`, and `unshipped` whose first builds run, its history beside it, on a Fleet that finished connecting or didn't yet. */
+async function openPage(settled: boolean, path = "?details=true", held: { rules: RuleInstall[] } | null = null, unshipped: RequestedServiceSpec[] = []) {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const machine = { call: async (command: string) => command === "list_containers" ? { containers: [running("web"), running("db")] } : command === "list_rules" && held !== null ? held : {} } as Machine;
   const fleet = new Fleet([{ id: "1".repeat(32), name: "one", region: null, machine, problem: null }], held === null ? null : KEY, settled, "visit");
@@ -52,7 +54,13 @@ async function openPage(settled: boolean, path = "?details=true", held: { rules:
   const staging = stagingQueryOptions("ada", NAMESPACE).queryKey;
   client.setQueryData(liveNamespaceQuery(fleet, NAMESPACE).queryKey, await readNamespace(fleet, NAMESPACE));
   client.setQueryData(repositoryNamesQuery("ada").queryKey, []);
-  client.setQueryData(staging, held === null ? staged("web") : { ...staged("web"), patch: greeting });
+  const stage = (now: ReturnType<typeof staged>) => {
+    vi.spyOn(functions, "environmentStagingServerFn").mockResolvedValue(now);
+    client.setQueryData(staging, now);
+  };
+  stage(held === null ? staged("web") : { ...staged("web"), patch: { ...greeting, new: unshipped } });
+  client.setQueryData(firstBuildsQueryOptions("ada", NAMESPACE, true).queryKey, Object.fromEntries(unshipped.map(({ name }) =>
+    [name, { state: "building" as const, commit: "1".repeat(40), reason: null }])));
 
   const root = createRootRoute();
   const signedIn = createRoute({ getParentRoute: () => root, id: "_protected", context: () => ({ session: { session: { id: "session" }, user: { id: "ada" } } }) });
@@ -97,7 +105,7 @@ async function openPage(settled: boolean, path = "?details=true", held: { rules:
     client.setQueryData(liveNamespaceQuery(fleet, NAMESPACE).queryKey, { ...read, installed: newer });
   });
   const rereadRules = () => act(() => client.invalidateQueries({ queryKey: heldRulesQuery(fleet).queryKey }));
-  return { settle, firstBuild, pushLands, rereadRules, restage: (...names: string[]) => act(() => void client.setQueryData(staging, staged(...names))) };
+  return { settle, firstBuild, pushLands, rereadRules, restage: (...names: string[]) => act(() => stage(staged(...names))) };
 }
 
 it("leaves only the Deploy in Details within reach while Details is open, so an edit it doesn't show is never signed", async () => {
@@ -120,7 +128,7 @@ async function ruleFor(...names: string[]) {
     source: { repository: "acme/shop", repository_id: 42, owner_id: 7, branch: "main", root_dir: "/", build: { buildMethod: "dockerfile" as const, dockerfilePath: null, command: null } },
   }));
   const push = await reviewPush(await readNamespace(fleet, NAMESPACE), {
-    namespace: NAMESPACE, specs: [], removals: [], added, staged: names, repositories: [],
+    namespace: NAMESPACE, specs: [], removals: [], added, staging: {}, repositories: [],
   }, await readHeldRules(fleet));
   if (!push.ok) throw new Error(push.why);
   return (await signDeploy({ cluster: KEY, namespace: NAMESPACE, specs: [], rules: push.asked }, async (body) => ({ body, signatures: [] }))).rules;
@@ -151,6 +159,18 @@ it("signs only what Details showed, and shows it again when a branch's rule chan
 
   await deploy();
   await waitFor(() => expect(prompted).toHaveBeenCalledOnce());
+});
+
+it("keeps a Service whose first build runs on deploy on push when another's settings are signed, and names one that was discarded", async () => {
+  const held = { rules: await ruleFor("web", "slow") };
+  const slow = { ...api, name: "slow", container: { ...api.container, image: "ployz-build/slow:pending" } } as RequestedServiceSpec;
+  await openPage(true, "?details=true", held, [slow]);
+  const line = () => screen.findByText(/^Deploy on push:/u).then((found) => found.textContent);
+  expect(await line()).toBe("Deploy on push: acme/shop main → slow, web");
+
+  cleanup();
+  await openPage(true, "?details=true", held);
+  expect(await line()).toBe("Deploy on push: acme/shop main → web. It ends for slow, which was discarded.");
 });
 
 it("signs nothing while a Server is still being dialed, though Details is asked for", async () => {

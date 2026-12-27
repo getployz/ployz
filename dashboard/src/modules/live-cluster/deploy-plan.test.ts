@@ -188,6 +188,7 @@ describe("needsLook", () => {
     ["a repository GitHub renamed", {}, pinned, [], { ...renews, summaries: [asTestDouble<RuleSummary>()({
       source: { kind: "github", repository: "acme/store", renamed_from: "acme/shop", branch: "main", workflow: "", builder: "", pinned: true },
     })] }],
+    ["a discarded Service that stops deploying on push", {}, pinned, [], { ...renews, summaries: [asTestDouble<RuleSummary>()({ source: { kind: "registry", repository: "ghcr.io/acme/web" }, withdrawn: ["api"] })] }],
     ["a rule that can't be drafted", {}, pinned, [], { ok: false, why: "no" }],
   ])("shows Details first for %s", (_name, change, pins, known, push = NO_RULES) => {
     const review = { ...plain, ...change };
