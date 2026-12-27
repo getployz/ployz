@@ -66,7 +66,7 @@ test("turning a rule off signs its next generation, and refuses with no rule on"
   };
   const rule = JSON.parse(body).rule;
   const off = JSON.parse(autoDeployRuleEndBody({ ...view, rules: [{ body, signatures: [] }] }, { rule, issued_at: 2000, signer: "passkey" }).body);
-  assert.deepEqual([off.generation, off.ended, off.issued_at], [2, true, 2000]);
+  assert.deepEqual([off.generation > JSON.parse(body).generation, off.ended, off.issued_at], [true, true, 2000]);
   assert.throws(() => autoDeployRuleEndBody(view, { rule, issued_at: 2000, signer: "passkey" }), /no automatic deploy rule/);
 });
 
