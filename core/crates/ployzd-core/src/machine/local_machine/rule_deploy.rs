@@ -42,6 +42,7 @@ use super::{
     Admit, AdmittedBy, Error, KeptSelected, LocalMachine, approval_clock::ApprovalClock,
     rule_grant::Github,
 };
+use crate::docker::{KeptVersion, runs};
 use crate::sealing_key::SealingKey;
 
 /// Why a Machine refused a deploy under a rule.
@@ -195,6 +196,8 @@ pub(crate) struct RuleAdmitted {
     pub(crate) hook: Option<HookPlace>,
     /// The image a registry rule's pull placed, which the Container must run.
     pub(crate) pin: Option<ImageDigest>,
+    /// The push it runs, which its create keeps for a rollback.
+    pub(crate) kept: Option<KeptVersion>,
 }
 
 /// The place a push's hook takes under its rule. It stays with the hook's admission until
@@ -415,6 +418,7 @@ impl LocalMachine {
                 verified: None,
                 hook: None,
                 pin: None,
+                kept: None,
             });
         }
         let claim = match (proof.build_claim().map_err(refused)?, &rule.source) {
@@ -429,6 +433,7 @@ impl LocalMachine {
                         verified: None,
                         hook: None,
                         pin: None,
+                        kept: None,
                     });
                 }
                 let pulled = registry
@@ -473,6 +478,7 @@ impl LocalMachine {
                     verified: None,
                     hook,
                     pin: Some(pulled),
+                    kept: None,
                 });
             }
             (Some(_), RuleSource::Registry(_)) | (None, RuleSource::Github(_)) => {
@@ -611,11 +617,16 @@ impl LocalMachine {
             rule.generation,
             claim.commit.short(),
         );
+        let kept = (new.slot.kind == ContainerKind::ServiceContainer && rule.preview.is_none())
+            .then(|| runs(&new.slot.namespace, &new.resolved_spec))
+            .flatten()
+            .map(|digest| KeptVersion::pushed(digest, claim.commit));
         Ok(RuleAdmitted {
             by,
             verified,
             hook,
             pin: None,
+            kept,
         })
     }
 

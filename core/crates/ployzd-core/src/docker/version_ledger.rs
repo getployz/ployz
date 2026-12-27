@@ -308,6 +308,7 @@ pub(super) fn catch_up(connection: &mut Connection) -> Result<(), Error> {
         .prepare("SELECT kept FROM kept_versions")?
         .query_map([], |row| row.get::<_, String>(0))?
         .filter_map(|row| serde_json::from_str(&row.ok()?).ok())
+        .filter(|kept: &KeptServiceVersion| !kept.signed.is_empty())
         .collect();
     for kept in &kept {
         let service = (

@@ -1,4 +1,4 @@
-import type { RequestedServiceSpec } from "@ployz/sdk";
+import type { Patch, RequestedServiceSpec } from "@ployz/sdk";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useMatch, useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
@@ -8,11 +8,14 @@ import { toErrorMessage } from "#/lib/error-message";
 import { approve } from "#/modules/passkeys/passkey-approval";
 import { problemOf } from "#/modules/passkeys/passkey-statement";
 import { inspectorExit } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorHeader";
-import { type Checked, checkedOf, firstBuildsOf, firstCopiesOf, needsLook, type Part, type Pinned, pinSpecs, type Review, reviewOf, shippedNow, signDeploy, stillAsShown, type TurnsOn } from "./deploy-plan";
+import {
+  bringsBackSettings, type Checked, checkedOf, firstBuildsOf, firstCopiesOf, needsLook, type Part, type Pinned, pinSpecs, type Review, reviewOf, rollbacksToCheck,
+  shippedNow, signDeploy, stillAsShown, type TurnsOn,
+} from "./deploy-plan";
 import { stagedCount } from "./environment-model";
 import type { LiveNamespace } from "./live-cluster";
 import { handOffDeployServerFn } from "./live-cluster.functions";
-import { branchRulesQuery, heldRulesQuery, lastKnownQuery, liveNamespaceQuery, repositoryNamesQuery } from "./live-cluster.queries";
+import { branchRulesQuery, heldRulesQuery, lastKnownQuery, liveNamespaceQuery, repositoryNamesQuery, serviceVersionsQuery } from "./live-cluster.queries";
 import { useLiveCluster } from "./live-cluster-provider";
 import { discardedFrom, NO_RULES, type PushReview, reviewPush } from "./push-rules";
 import { firstBuildsQueryOptions, stagingQueryOptions, tagPinsQueryOptions } from "./staging.queries";
@@ -67,17 +70,27 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
     }
   };
 
+  const settingsBack = async (signs: Patch) => {
+    const names = await Promise.all(rollbacksToCheck(signs).map(async (rollback) => {
+      const running = live?.installed.find((spec) => spec.service_id === rollback.id);
+      if (running === undefined) return [];
+      return bringsBackSettings(rollback, running, await queryClient.fetchQuery(serviceVersionsQuery(fleet, rollback.id))) ? [rollback.name] : [];
+    }));
+    return names.flat();
+  };
+
   const check = async (asked: Review): Promise<Checked> => {
-    const { prepared, silent } = asked;
+    const { prepared, silent, signs } = asked;
     if (prepared.kind !== "ready") return checkedOf(asked, { ok: true, specs: [], pins: [] }, [], NO_RULES);
-    const [pinned, known] = await Promise.all([
+    const [pinned, known, back] = await Promise.all([
       queryClient.fetchQuery(tagPinsQueryOptions(organizationSlug, prepared.tags)).then(
         (pins) => pinSpecs(prepared.specs, pins),
         (error): Pinned => ({ ok: false, why: toErrorMessage(error, "Couldn't read each image's digest.") }),
       ),
       silent.length === 0 ? [] : queryClient.fetchQuery(lastKnownQuery(fleet, silent)),
+      settingsBack(signs),
     ]);
-    return checkedOf(asked, pinned, known, await checkPush(asked, pinned.ok ? pinned.specs : []));
+    return checkedOf(asked, pinned, known, await checkPush(asked, pinned.ok ? pinned.specs : []), back);
   };
 
   const deploy = useMutation({
@@ -151,6 +164,7 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
       const prepared = review(null)?.prepared;
       void queryClient.prefetchQuery(heldRulesQuery(fleet));
       void queryClient.prefetchQuery(repositoryNamesQuery(organizationSlug));
+      for (const { id } of rollbacksToCheck(patch)) void queryClient.prefetchQuery(serviceVersionsQuery(fleet, id));
       if (prepared?.kind === "ready") void queryClient.prefetchQuery(tagPinsQueryOptions(organizationSlug, prepared.tags));
     },
     start: (of: Part | null = null) => {

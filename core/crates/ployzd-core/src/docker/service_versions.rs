@@ -4,10 +4,12 @@
 use ployz_core::{
     CreationOutcome, DeployRecord, KEPT_PER_SERVICE, KeptServiceVersion, Namespace,
     ResolvedServiceSpec, ServiceId,
-    authority::{Approver, PayloadDigest, ServiceVersion, Signed, SourceBuilt, Timestamp},
+    authority::{
+        Approver, CommitSha, PayloadDigest, ServiceVersion, Signed, SourceBuilt, Timestamp,
+    },
     image_name::{ImageRef, image_repository},
 };
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::spec_store::Error;
 
@@ -27,15 +29,28 @@ CREATE TABLE IF NOT EXISTS deploy_history (
 CREATE INDEX IF NOT EXISTS deploy_history_service ON deploy_history (service_id, seq);
 ";
 
-/// The signed versions that admitted a creation, which the create keeps with its spec.
+/// The signed versions that admitted a creation, or the push it runs, which the create keeps
+/// with its spec.
 #[derive(Clone, Debug)]
 pub struct KeptVersion {
     pub digest: PayloadDigest,
     pub signed: Vec<Signed<ServiceVersion>>,
     pub source_built: Option<SourceBuilt>,
+    pub commit: Option<CommitSha>,
 }
 
 impl KeptVersion {
+    /// What a push of `commit` runs. No signature of `digest` stands behind it.
+    #[must_use]
+    pub const fn pushed(digest: PayloadDigest, commit: CommitSha) -> Self {
+        Self {
+            digest,
+            signed: Vec::new(),
+            source_built: None,
+            commit: Some(commit),
+        }
+    }
+
     /// Of `verified`, the statements an admission verified, the versions of `digest` one
     /// of `signers` signed, the keys whose signatures the Service's floor then admitted,
     /// and the parentless ones they edit: what a creation of the same spec carries on
@@ -71,6 +86,7 @@ impl KeptVersion {
             digest,
             signed,
             source_built,
+            commit: None,
         }
     }
 }
@@ -82,7 +98,8 @@ fn source_tag(image: &str) -> Option<String> {
     (image_repository(reference.name) != reference.name).then(|| reference.name.to_owned())
 }
 
-/// Keep `kept` as the newest version of `spec`'s Service.
+/// Keep `kept` as the newest version of `spec`'s Service. A push takes no signature from the
+/// version it runs again, and none of the places signed versions have: a move needs those.
 pub(super) fn keep(
     transaction: &Transaction<'_>,
     namespace: &Namespace,
@@ -96,9 +113,25 @@ pub(super) fn keep(
         signed: kept.signed.clone(),
         source_built: kept.source_built.clone(),
         source_tag: source_tag(&spec.container.image),
+        commit: kept.commit,
         kept_at: Timestamp::now(),
     };
     let service_id = spec.service_id.as_str();
+    let before: Option<KeptServiceVersion> = transaction
+        .query_row(
+            "SELECT kept FROM kept_versions WHERE service_id = ?1 AND digest = ?2",
+            params![service_id, kept.digest.to_string()],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+        .and_then(|before| serde_json::from_str(&before).ok());
+    let row = match before {
+        Some(before) => KeptServiceVersion {
+            commit: row.commit.or(before.commit),
+            ..if row.signed.is_empty() { before } else { row }
+        },
+        None => row,
+    };
     transaction.execute(
         "INSERT INTO kept_versions (service_id, digest, seq, kept) \
          VALUES (?1, ?2, (SELECT COALESCE(MAX(seq), 0) + 1 FROM kept_versions), ?3) \
@@ -110,9 +143,11 @@ pub(super) fn keep(
         ],
     )?;
     transaction.execute(
-        "DELETE FROM kept_versions WHERE service_id = ?1 AND seq NOT IN \
-         (SELECT seq FROM kept_versions WHERE service_id = ?1 ORDER BY seq DESC LIMIT ?2)",
-        params![service_id, KEPT_PER_SERVICE],
+        "DELETE FROM kept_versions WHERE service_id = ?1 \
+         AND (json_array_length(kept, '$.signed') = 0) = ?3 AND seq NOT IN \
+         (SELECT seq FROM kept_versions WHERE service_id = ?1 \
+          AND (json_array_length(kept, '$.signed') = 0) = ?3 ORDER BY seq DESC LIMIT ?2)",
+        params![service_id, KEPT_PER_SERVICE, row.signed.is_empty()],
     )?;
     Ok(())
 }
@@ -215,8 +250,8 @@ mod tests {
         ContainerId, ContainerKind, KEPT_PER_SERVICE, Namespace, QualifiedService,
         RecallVersionsRequest, ResolvedServiceSpec, SealingPublicKey, ServiceName,
         authority::{
-            Approver, PayloadDigest, ServiceVersion, Signed, Signer, SignerKey, Timestamp,
-            VersionId,
+            Approver, CommitSha, PayloadDigest, ServiceVersion, Signed, Signer, SignerKey,
+            Timestamp, VersionId,
         },
     };
     use serde_json::json;
@@ -301,6 +336,26 @@ mod tests {
     }
 
     async fn create(store: &MachineSpecStore, spec: &ResolvedServiceSpec, copy: u8) -> ContainerId {
+        create_kept(store, spec, copy, &kept(spec)).await
+    }
+
+    /// A push of commit `minor` that runs `spec(minor)`.
+    async fn push(store: &MachineSpecStore, minor: u32) {
+        let digest = kept(&spec(minor)).digest;
+        let pushed = KeptVersion::pushed(digest, commit(minor));
+        create_kept(store, &spec(minor), u8::try_from(minor).unwrap(), &pushed).await;
+    }
+
+    fn commit(minor: u32) -> CommitSha {
+        CommitSha::parse(&format!("{minor:02}").repeat(20)).unwrap()
+    }
+
+    async fn create_kept(
+        store: &MachineSpecStore,
+        spec: &ResolvedServiceSpec,
+        copy: u8,
+        kept: &KeptVersion,
+    ) -> ContainerId {
         let id = ContainerId::parse(format!("{copy:02x}").repeat(32)).unwrap();
         let slot = CreationSlot::new(&app(), ContainerKind::ServiceContainer, &format!("{copy}"));
         let by = AdmittedBy::Local {
@@ -317,7 +372,7 @@ mod tests {
                 (
                     &app(),
                     ContainerKind::ServiceContainer,
-                    Some(&kept(spec)),
+                    Some(kept),
                     &Default::default(),
                 ),
             )
@@ -356,6 +411,31 @@ mod tests {
         create(&store, &spec(2), 2).await;
         create(&store, &spec(1), 3).await;
         assert_eq!(tags(&store).await, ["nginx:1.1-alpine", "nginx:1.2-alpine"]);
+    }
+
+    /// A move to another Server carries the signatures of the version it moves, so pushes,
+    /// failing ones included, never take them away.
+    #[tokio::test]
+    async fn pushes_are_kept_by_commit_and_leave_the_signed_versions_as_they_are() {
+        let store = store().await;
+        create(&store, &spec(0), 0).await;
+        let signed = store.kept_versions(spec(0).service_id).await.unwrap();
+        for minor in 1..=KEPT_PER_SERVICE + 1 {
+            push(&store, minor).await;
+        }
+        push(&store, 0).await;
+        let kept = store.kept_versions(spec(0).service_id).await.unwrap();
+        let commits: Vec<_> = kept.iter().map(|kept| kept.commit.unwrap()).collect();
+        let newest: Vec<_> = (2..=KEPT_PER_SERVICE + 1).rev().map(commit).collect();
+        assert_eq!(commits, [&[commit(0)], &newest[..]].concat());
+        assert_eq!(kept[0].signed, signed[0].signed);
+        assert!(kept[1..].iter().all(|kept| kept.signed.is_empty()));
+
+        // A person rolls back to a push.
+        create(&store, &spec(5), 50).await;
+        let kept = store.kept_versions(spec(0).service_id).await.unwrap();
+        assert_eq!(kept[0].commit, Some(commit(5)));
+        assert_eq!(kept[0].signed.len(), 1);
     }
 
     #[tokio::test]

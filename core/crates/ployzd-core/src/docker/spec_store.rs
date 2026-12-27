@@ -962,8 +962,10 @@ impl MachineSpecStore {
                 }
                 if kind == ContainerKind::ServiceContainer {
                     let mut versions = match kept {
-                        Some(kept) => version_ledger::signing(kept.digest, &kept.signed),
-                        None => built.into_iter().collect(),
+                        Some(kept) if !kept.signed.is_empty() => {
+                            version_ledger::signing(kept.digest, &kept.signed)
+                        }
+                        Some(_) | None => built.into_iter().collect(),
                     };
                     for version in repeated.versions {
                         if !versions.contains(&version) {

@@ -6,7 +6,7 @@ import { SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
 import { NO_SERVERS_MESSAGE } from "#/modules/agent/call-cloud.server";
 import { decodeInput, NAMESPACE, type Outcome, refuse, remoteTool, settle } from "#/modules/agent/remote-tool.server";
 import { parseNamespace } from "#/modules/drafts/drafts.server";
-import { askForHead, readServiceShip, type ServiceShip, servicesOf } from "#/modules/driver/branch-ship.server";
+import { askForHead, readServiceShip, type ServiceShip } from "#/modules/driver/branch-ship.server";
 import type { ServiceRef } from "#/modules/driver/tables";
 import { findGithubRepositoryByIdForOrganization } from "#/modules/github/github.repository";
 import type { AgentCaller, Caller } from "#/modules/identity/actor";
@@ -30,7 +30,7 @@ const said = ({ state, commit, reason }: Pick<ServiceShip, "state" | "commit" | 
     case "waiting": return `It waits for its turn, then ships the newest commit the branch has at that moment. Read ${STATUS_TOOL} again in a minute.`;
     case "building": return `Commit ${commit} is building or deploying. Read ${STATUS_TOOL} again in a minute.`;
     case "live": return [`Commit ${commit} went live.`, reason, "Something deployed since may have replaced it: service_ls shows what runs now."].filter((line) => line !== null).join(" ");
-    case "unchanged": return `Nothing to do: the servers already ran commit ${commit}, the branch's newest.`;
+    case "unchanged": return reason ?? `Nothing to do: the servers already ran commit ${commit}, the branch's newest.`;
     case "failed": return reason ?? "It didn't go live.";
     case "unknown": return reason ?? "Ployz Cloud doesn't know how this ended.";
   }
@@ -77,12 +77,7 @@ export const shipNewest = Effect.fn("ShipTools.ask")(function* (caller: Caller, 
   if (!others.every(isSource)) {
     return refuse("conflict", `More than one branch ships ${asked.service}: ${[covering, ...others].map((rule) => rule.source.branch).join(", ")}. A person turns off the rules it doesn't need. Nothing was asked for.`);
   }
-  const shipping = rules.filter(isSource);
-  const everyEnvironmentShippedTo = new Set(shipping.map((rule) => rule.namespace));
-  for (const namespace of everyEnvironmentShippedTo) {
-    yield* requireAccessById(caller, organizationId, "changes:deploy", landsIn(namespace));
-  }
-  yield* askForHead(organizationId, { repositoryId: source.repository_id, branch: source.branch }, servicesOf(shipping));
+  yield* askForHead(organizationId, { repositoryId: source.repository_id, branch: source.branch }, [asked]);
   return null;
 });
 
@@ -107,7 +102,7 @@ export const SHIP_TOOLS = [
   remoteTool({
     name: "service_ship",
     title: "Ship a Service's newest code",
-    description: `Build and deploy the newest commit of a Service's branch, once a person has approved automatic deploys from that branch. Other Services approved from the same branch ship with it. Asking again while it waits changes nothing. Read ${STATUS_TOOL} to hear how it went.`,
+    description: `Build and deploy the newest commit of a Service's branch, once a person has approved automatic deploys from that branch. Other Services of the branch stay as they are, and so does one a person rolled back, until the next push. Asking again while it waits changes nothing. Read ${STATUS_TOOL} to hear how it went.`,
     inputSchema,
     readOnly: false,
     run: (caller, input) => settle(runShip(caller, input)),

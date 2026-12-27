@@ -4,15 +4,17 @@
  * Service in one passkey prompt. Nothing here takes a spec from Cloud: Cloud only names each tag's digest, which must be
  * that tag by digest, and the person reads the whole reference.
  */
-import type { Patch, PatchConflict, RequestedServiceSpec, RuleInstall, SignedLine, Signed, StagedFile } from "@ployz/sdk";
+import type { Patch, PatchConflict, RequestedServiceSpec, ResolvedServiceSpec, RuleInstall, SignedLine, Signed, StagedFile } from "@ployz/sdk";
 import type { AddedFromGithub, RulesAsked, RuleSummary } from "@ployz/sdk/authority";
-import { alreadyRuns, overlayPatch, signedLines, stagedFiles } from "@ployz/sdk/config";
+import { alreadyRuns, editsTo, overlayPatch, signedLines, stagedFiles } from "@ployz/sdk/config";
 import type { Staging } from "#/modules/drafts/drafts.server";
 import { editsOn, lessLanding } from "#/modules/drafts/staged-fields";
+import { hashKey } from "@tanstack/react-query";
 import { engineSources, isBuiltImage, pendingImage, type StagedSources } from "#/modules/drafts/staged-source";
 import { silentServers, secretWarnings, type LastKnown } from "./deploy-summary";
 import type { LiveNamespace } from "./live-cluster";
-import { discardedFrom, type PushReview, signingNow } from "./push-rules";
+import { discardedFrom, type PushReview, signingNow, startedBy } from "./push-rules";
+import type { KeptVersion } from "./service-versions";
 
 const DIGEST = /@sha256:[0-9a-f]{64}$/u;
 
@@ -150,19 +152,49 @@ export function reviewOf(
   };
 }
 
-/** What had to be asked before a Review can be signed: each tag's digest, what each silent Server last held, and the rules the Servers hold. */
-export type Checked = { readonly pinned: Pinned; readonly affected: string | null; readonly push: PushReview };
+/** Each running Service `signs` gives an exact image and more, which may be a rollback that brings settings back. */
+export const rollbacksToCheck = ({ services = {} }: Patch) => Object.entries(services).flatMap(([id, change]) => {
+  if (!("edit" in change)) return [];
+  const { name, edits } = change.edit;
+  const image = edits.flatMap((edit) => "image" in edit && byDigest(edit.image.to) ? [edit.image.to] : [])[0];
+  return image === undefined || edits.length === 1 ? [] : [{ id, name, image, settings: edits.filter((edit) => !("image" in edit)) }];
+});
 
-export const checkedOf = ({ signs }: Review, pinned: Pinned, known: ReadonlyArray<LastKnown>, push: PushReview): Checked => ({ pinned, affected: silentServers(signs, known), push });
+/** Whether `rollback` brings back any setting that one of the `kept` versions of its Service had beside its image. */
+export function bringsBackSettings(
+  { image, settings }: ReturnType<typeof rollbacksToCheck>[number], running: ResolvedServiceSpec, kept: ReadonlyArray<KeptVersion>,
+) {
+  const staged = new Set(settings.map((edit) => hashKey([edit])));
+  return kept.some(({ spec }) => {
+    if (spec.container.image !== image) return false;
+    try {
+      return editsTo(running, spec).some((edit) => staged.has(hashKey([edit])));
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * What had to be asked before a Review can be signed: each tag's digest, what each silent Server last held, the rules the
+ * Servers hold, and the Services a rollback gives back the settings of a version they keep.
+ */
+export type Checked = {
+  readonly pinned: Pinned; readonly affected: string | null; readonly push: PushReview; readonly settingsBack: ReadonlyArray<string>;
+};
+
+export const checkedOf = (
+  { signs }: Review, pinned: Pinned, known: ReadonlyArray<LastKnown>, push: PushReview, settingsBack: ReadonlyArray<string> = [],
+): Checked => ({ pinned, affected: silentServers(signs, known), push, settingsBack });
 
 /**
  * Whether Deploy shows Details before it signs. A removal alone may sign nothing, so no passkey would confirm it, and a
  * Service added from GitHub hands what it runs to everyone who can push. A repository's new name is approved by eye, and
  * so is what a push no longer ships.
  */
-export const needsLook = ({ prepared, warnings }: Review, { pinned, affected, push }: Checked) =>
+export const needsLook = ({ prepared, warnings }: Review, { pinned, affected, push, settingsBack }: Checked) =>
   prepared.kind !== "ready" || prepared.specs.length === 0 || prepared.added.length > 0 || !pinned.ok || !push.ok
-  || warnings.length > 0 || affected !== null || push.silent.length > 0
+  || warnings.length > 0 || affected !== null || push.silent.length > 0 || settingsBack.length > 0
   || push.summaries.some(({ source }) => source.kind === "github" && source.renamed_from !== undefined)
   || discardedFrom(push, prepared).length > 0;
 
@@ -184,7 +216,7 @@ export function shippedNow(staged: Patch, added: ReadonlyArray<AddedFromGithub>)
 export function firstBuildsOf({ added, turnsOn }: Pick<Extract<Prepared, { kind: "ready" }>, "added" | "turnsOn">, summaries: ReadonlyArray<RuleSummary>) {
   if (turnsOn !== null) {
     const { repositoryId, branch } = turnsOn;
-    return [{ repositoryId, branch, services: summaries.flatMap(({ services }) => services.map(({ name }) => name)) }];
+    return [{ repositoryId, branch, services: startedBy(summaries).map(({ name }) => name) }];
   }
   const builds = new Map<string, { repositoryId: number; branch: string; services: string[] }>();
   for (const { spec, source: { repository_id: repositoryId, branch } } of added) {

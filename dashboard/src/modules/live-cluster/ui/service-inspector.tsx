@@ -1,7 +1,7 @@
-import type { EnvValue, PatchEdit, PortPublication, SealedIdentity, Signed } from "@ployz/sdk";
+import type { EnvValue, PatchEdit, PortPublication, SealedIdentity } from "@ployz/sdk";
 import { environmentId, sealedDigest } from "@ployz/sdk/config";
 import { useQuery } from "@tanstack/react-query";
-import { Option, Schema } from "effect";
+import { Schema } from "effect";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "#/components/ui/badge";
@@ -20,6 +20,7 @@ import { buildProblem, type CanvasService, copiesState, isBuilding, landEdits, s
 import { useFleet, useLiveCluster, useLiveNamespace } from "../live-cluster-provider";
 import { useSigning, useStaging } from "../use-staging";
 import { serviceVersionsQuery } from "../live-cluster.queries";
+import { versionAt, versionName } from "../service-versions";
 import type { StageAction } from "#/modules/drafts/drafts.server";
 import { ConfigFilesSection } from "./config-files-section";
 import { ServiceDeployOnPush } from "./deploy-on-push";
@@ -363,33 +364,22 @@ export function Variables({ namespace, cluster, sealed, service, disabled, onSta
   );
 }
 
-const SignedAt = Schema.fromJsonString(Schema.Struct({ signed_at: Schema.Number }));
-
-/** When a kept version was signed, as its body says. */
-const signedAt = (version: Signed) => Option.getOrNull(Option.map(Schema.decodeUnknownOption(SignedAt)(version.body), (body) => body.signed_at));
-
-/** The signed versions each Server keeps of this Service, newest first, read from the first Server that answers. */
+/** The versions the Servers keep of this Service, the last one run first. */
 function Versions({ serviceId }: { serviceId: string }) {
   const versions = useQuery(serviceVersionsQuery(useFleet(), serviceId));
   return (
     <section className="flex flex-col gap-2">
       <h3 className="text-sm font-semibold">Versions</h3>
       {versions.data === undefined ? <p className="text-sm text-muted-foreground">Reading…</p>
-        : versions.data.length === 0 ? <p className="text-sm text-muted-foreground">No signed version is kept yet.</p>
+        : versions.data.length === 0 ? <p className="text-sm text-muted-foreground">No version is kept yet.</p>
           : (
             <ul className="flex flex-col gap-1 text-sm">
-              {versions.data.map((version) => {
-                const first = version.signed[0];
-                const at = first === undefined ? null : signedAt(first);
-                return (
-                  <li key={version.digest} className="flex justify-between gap-2">
-                    <span className="truncate font-mono text-xs">{version.digest.slice(0, 19)}</span>
-                    <span className="shrink-0 text-muted-foreground">
-                      {at !== null ? new Date(at).toLocaleString() : ""}
-                    </span>
-                  </li>
-                );
-              })}
+              {versions.data.map((version) => (
+                <li key={version.digest} className="flex justify-between gap-2">
+                  <span className="truncate font-mono text-xs">{versionName(version)}</span>
+                  <span className="shrink-0 text-muted-foreground">{new Date(versionAt(version)).toLocaleString()}</span>
+                </li>
+              ))}
             </ul>
           )}
     </section>

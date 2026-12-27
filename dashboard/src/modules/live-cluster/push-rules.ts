@@ -49,6 +49,10 @@ export const discardedFrom = (push: PushReview, { removals, added }: Pick<Landin
   push.ok ? push.summaries.flatMap(({ withdrawn = [] }) => withdrawn).filter((name) =>
     !removals.includes(name) && !added.some(({ spec }) => spec.name === name)) : [];
 
+/** The Services `summaries` start deploying on push. */
+export const startedBy = (summaries: ReadonlyArray<RuleSummary>) =>
+  summaries.flatMap(({ services }) => services).filter(({ changes }) => changes.includes("new to the rule"));
+
 /** How long a Deploy's passkey answer stays open on the Servers. */
 const WINDOW_MS = 10 * 60_000;
 
@@ -86,7 +90,7 @@ export async function reviewPush(live: LiveNamespace, landing: Landing, { held, 
   const seed = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
   const present = presentIn(live, turnsOn === null ? staging : {});
   // SAFETY: the Servers' own IDs and rules, and the Services they run; the draft parses each of them again.
-  const asked = { held, machines: servers.map(({ id }) => id), running: live.installed, removed: removals, added, present, repositories, seed, turned_on: turnsOn?.rule } as RulesAsked;
+  const asked = { held, machines: servers.map(({ id }) => id), running: live.installed, removed: removals, added, present, repositories, seed, turned_on: turnsOn?.rule, silent: live.unanswered.map(({ name }) => name) } as RulesAsked;
   try {
     const { patchVersions } = await import("@ployz/sdk/authority");
     const { rules = [] } = patchVersions({ cluster, namespace, specs, ...signingNow(), rules: asked });

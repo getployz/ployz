@@ -1,10 +1,11 @@
 /** @data-source runtime: read by this browser straight from each Server over the relay once the visit connects, never from Cloud; an open canvas reads its Namespace again every 5 seconds and the Projects page every 15, which branches deploy on push every 15, a Service's kept versions and deploy history are read when its inspector or the History page opens, and what a silent Server last held and which rules a Deploy signs again when a person reaches for Deploy */
 import { type QueryClient, queryOptions, skipToken } from "@tanstack/react-query";
-import type { ResolvedServiceSpec, RowOp, RuntimeChange, Signed } from "@ployz/sdk";
+import type { RowOp, RuntimeChange } from "@ployz/sdk";
 import { listGithubRepositoriesServerFn } from "#/modules/github/github.functions";
 import { type BranchRules, readBranchRules } from "./deploy-on-push";
 import { ANSWER_MS, ask, type Fleet, type LiveNamespace, readNamespace, readNamespaces, within } from "./live-cluster";
 import { readHeldRules, type RepositoryName } from "./push-rules";
+import { readVersions } from "./service-versions";
 
 const READ_EVERY_MS = 5_000;
 
@@ -42,22 +43,6 @@ export const branchRulesQuery = (fleet: Fleet | null, namespace: string) => quer
   refetchInterval: READ_EVERY_MS * 3,
   structuralSharing: false,
 });
-
-export type KeptVersion = { digest: string; spec: ResolvedServiceSpec; signed: Signed[] };
-type KeptVersions = { versions: KeptVersion[] };
-
-/** The signed versions the first Server that keeps any keeps of `serviceId`, newest first. */
-async function readVersions(fleet: Fleet, serviceId: string) {
-  for (const server of fleet.reached) {
-    try {
-      const kept = await ask<KeptVersions>(server.machine, "list_service_versions", { service_id: serviceId });
-      if (kept.versions.length > 0) return kept.versions;
-    } catch {
-      continue;
-    }
-  }
-  return [];
-}
 
 export const serviceVersionsQuery = (fleet: Fleet | null, serviceId: string) => queryOptions({
   queryKey: ["live-versions", serviceId, fleet] as const,

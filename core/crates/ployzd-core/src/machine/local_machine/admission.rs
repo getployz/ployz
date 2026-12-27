@@ -327,7 +327,7 @@ pub struct AdmittedSpec {
     /// The image a registry rule's pull placed here, which every Container this admission
     /// makes, adopts or starts must run.
     pin: Option<ployz_core::ImageDigest>,
-    /// The signed versions that admitted it, which its create keeps.
+    /// The signed versions that admitted it, or the push it runs, which its create keeps.
     kept: Option<KeptVersion>,
     /// Whether it is another copy of a version its rule already ran, so the create doesn't
     /// need that rule to stand still.
@@ -676,7 +676,7 @@ impl LocalMachine {
                         admitted_rule.verified,
                         admitted_rule.hook,
                         admitted_rule.pin,
-                        None,
+                        admitted_rule.kept,
                     );
                 }
                 Err(error @ Error::RuleDeployRefused(_)) if matches!(scope, Scope::Full(_)) => {
