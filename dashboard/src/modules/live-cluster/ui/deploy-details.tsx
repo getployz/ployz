@@ -62,9 +62,10 @@ export function DeployDetails({ namespace, deploy }: { namespace: string; deploy
   if (shown === null) return null;
   const { prepared, warnings, silent } = shown;
   const { pending } = deploy;
+  const turnsOn = prepared.kind === "ready" ? prepared.turnsOn : null;
   return (
     <div className="flex h-full flex-col">
-      <CanvasInspectorHeader params={params}><h2 className="truncate text-base font-semibold">Staged changes</h2></CanvasInspectorHeader>
+      <CanvasInspectorHeader params={params}><h2 className="truncate text-base font-semibold">{turnsOn === null ? "Staged changes" : "Turn on deploy on push"}</h2></CanvasInspectorHeader>
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 text-sm">
         {prepared.kind === "nothing" ? <p className="text-muted-foreground">Every server that answered already runs this.</p> : null}
         {prepared.kind === "conflicts" ? (
@@ -82,7 +83,8 @@ export function DeployDetails({ namespace, deploy }: { namespace: string; deploy
         )}
         {checked === null || prepared.kind !== "ready" ? null
           : <PushLines push={checked.push} landing={prepared} />}
-        {prepared.kind === "ready" ? (
+        {turnsOn === null ? null : <TurnsOnLines checked={checked} branch={turnsOn.branch} />}
+        {prepared.kind === "ready" && turnsOn === null ? (
           <ul className="flex flex-col gap-2" aria-label="Changes">
             {summarizeDeploy(shown.signs, prepared.lines).map((summary) => (
               <ServiceChange key={summary.key} namespace={namespace} review={shown} checked={checked} summary={summary} />
@@ -103,6 +105,22 @@ export function DeployDetails({ namespace, deploy }: { namespace: string; deploy
   );
 }
 
+const coveredBy = (checked: Checked | null) => checked?.push.ok === true ? checked.push.summaries.flatMap(({ services }) => services) : [];
+
+/** What a branch turned on again ships now, and how each of its Services builds. */
+function TurnsOnLines({ checked, branch }: { checked: Checked | null; branch: string }) {
+  const services = coveredBy(checked);
+  if (services.length === 0) return null;
+  return (
+    <>
+      <p>Deploys the newest commit on <span className="font-mono text-xs wrap-anywhere">{branch}</span> now.</p>
+      <ul className="flex flex-col gap-2" aria-label="Services">
+        {services.map(({ name, builds }) => <li key={name} className="wrap-anywhere"><span className="font-medium">{name}</span>: {builds}</li>)}
+      </ul>
+    </>
+  );
+}
+
 /** One Service's line, which opens onto everything signed for it. */
 function ServiceChange({ namespace, review: { prepared, running }, checked, summary: { service, removed, changes, lines } }: {
   namespace: string;
@@ -113,8 +131,7 @@ function ServiceChange({ namespace, review: { prepared, running }, checked, summ
   const serverName = useServerName();
   if (prepared.kind !== "ready") return null;
   const specs = prepared.specs.filter((spec) => spec.name === service);
-  const builds = checked?.push.ok === true
-    ? checked.push.summaries.flatMap(({ services }) => services).find(({ name }) => name === service && prepared.added.some(({ spec }) => spec.name === name))?.builds : undefined;
+  const builds = prepared.added.some(({ spec }) => spec.name === service) ? coveredBy(checked).find(({ name }) => name === service)?.builds : undefined;
   const pinned = checked?.pinned.ok === true ? checked.pinned.specs.filter((spec) => spec.name === service) : [];
   return (
     <li>

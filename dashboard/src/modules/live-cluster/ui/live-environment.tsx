@@ -3,6 +3,7 @@ import { CanvasInspectorOverlay } from "#/routes/_protected/cloud/$organizationS
 import { toErrorMessage } from "#/lib/error-message";
 import { canvasServices } from "../environment-model";
 import { useLiveNamespace, useServerName } from "../live-cluster-provider";
+import { DeployContext } from "../deploy-context";
 import { useDeploy } from "../use-deploy";
 import { useStaging } from "../use-staging";
 import { AddFromGithub } from "./add-from-github";
@@ -50,7 +51,7 @@ export function LiveEnvironment({ namespace, children }: { namespace: string; ch
         <DeployBar namespace={namespace} deploy={deploy} />
       </div>
     }>
-      {deploy.detailsOpen ? <DeployDetails key={deploy.looks} namespace={namespace} deploy={deploy} /> : children}
+      {deploy.detailsOpen ? <DeployDetails key={deploy.looks} namespace={namespace} deploy={deploy} /> : <DeployContext value={deploy}>{children}</DeployContext>}
     </CanvasInspectorOverlay>
   );
 }

@@ -12,7 +12,7 @@ import type { LiveNamespace } from "../live-cluster";
 import { useLiveCluster } from "../live-cluster-provider";
 import { useStaging } from "../use-staging";
 import { generatedSecret, install, keepsData, TEMPLATES, type Template } from "../templates";
-import type { Part } from "../use-deploy";
+import type { Part } from "../deploy-plan";
 
 /**
  * Services from the catalog, staged as new ones. Secrets are made and sealed here. A template that keeps data makes

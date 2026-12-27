@@ -1,16 +1,17 @@
 import type { RuleSummary } from "@ployz/sdk/authority";
 import { listNames } from "#/lib/plural";
+import type { Prepared } from "../deploy-plan";
 import { discardedFrom, type PushReview } from "../push-rules";
 import { Warning } from "./signed-lines";
 
 const Mono = ({ children }: { children: string }) => <span className="font-mono text-xs wrap-anywhere">{children}</span>;
 
 /** What the passkey approves of deploy on push: one line for each branch, as `ployz deploy` prints it. */
-export function PushLines({ push, landing }: { push: PushReview; landing: Parameters<typeof discardedFrom>[1] }) {
+export function PushLines({ push, landing }: { push: PushReview; landing: Extract<Prepared, { kind: "ready" }> }) {
   if (!push.ok) return <p role="alert" className="text-destructive">{push.why}</p>;
   if (push.summaries.length === 0) return null;
   const { tooOld, silent } = push;
-  const added = new Set(landing.added.map(({ spec }) => spec.name));
+  const added = new Set(landing.turnsOn === null ? landing.added.map(({ spec }) => spec.name) : push.summaries.flatMap(({ services }) => services.map(({ name }) => name)));
   const discarded = discardedFrom(push, landing);
   return (
     <>

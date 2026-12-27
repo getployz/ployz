@@ -66,26 +66,27 @@ type Landing = {
   readonly specs: ReadonlyArray<RequestedServiceSpec>;
   readonly removals: ReadonlyArray<string>;
   readonly added: ReadonlyArray<AddedFromGithub>;
+  readonly turnsOn: { readonly rule: string } | null;
   /** Everything staged in the Environment, this Deploy's or not. */
   readonly staging: Pick<Patch, "new">;
   /** What GitHub calls the repositories now, as far as Cloud knows. */
   readonly repositories: ReadonlyArray<RepositoryName>;
 };
 
-/** Every Service that runs, last ran or is staged, or undefined while a silent Server's can't be told: a rule lets go of the rest. */
+/** Every Service that runs, last ran or is in `staging`, or undefined while a silent Server's can't be told: a rule lets go of the rest. */
 const presentIn = ({ services, complete, lastRan }: LiveNamespace, staging: Landing["staging"]) =>
   complete || lastRan !== null ? [...new Set([...services.map(({ name }) => name), ...lastRan?.names ?? [], ...stagedServices(staging)])] : undefined;
 
 /** The rules `landing` signs, as the person reads them before the passkey prompt. */
 export async function reviewPush(live: LiveNamespace, landing: Landing, { held, tooOld, silent, able }: HeldRules): Promise<PushReview> {
-  const { namespace, specs, removals, added, staging, repositories } = landing;
+  const { namespace, specs, removals, added, turnsOn, staging, repositories } = landing;
   const { cluster, servers } = live.fleet;
-  if (cluster === null || (held.length === 0 && added.length === 0)) return NO_RULES;
+  if (cluster === null || (held.length === 0 && added.length === 0 && turnsOn === null)) return NO_RULES;
   if (!able) return { ok: false, why: "Your servers can't deploy on push yet. Upgrade them." };
   const seed = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
-  const present = presentIn(live, staging);
+  const present = presentIn(live, turnsOn === null ? staging : {});
   // SAFETY: the Servers' own IDs and rules, and the Services they run; the draft parses each of them again.
-  const asked = { held, machines: servers.map(({ id }) => id), running: live.installed, removed: removals, added, present, repositories, seed } as RulesAsked;
+  const asked = { held, machines: servers.map(({ id }) => id), running: live.installed, removed: removals, added, present, repositories, seed, turned_on: turnsOn?.rule } as RulesAsked;
   try {
     const { patchVersions } = await import("@ployz/sdk/authority");
     const { rules = [] } = patchVersions({ cluster, namespace, specs, ...signingNow(), rules: asked });
