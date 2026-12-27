@@ -12,13 +12,13 @@ import { organizationStateQueryOptions } from "#/modules/organization/organizati
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import { problemOf } from "#/modules/passkeys/passkey-statement";
 import { formatRelativeTime } from "#/utils/relative-time";
+import { DeployContext } from "../deploy-context";
 import { type BranchRule, signEnd } from "../deploy-on-push";
 import { pushedServicesQueryOptions } from "../deploy-on-push.queries";
 import type { LastPush } from "../deploy-on-push.server";
 import { turnOffDeployOnPushServerFn } from "../live-cluster.functions";
 import { useFleet, useLiveCluster } from "../live-cluster-provider";
 import { branchRulesQuery } from "../live-cluster.queries";
-import { DeployContext } from "../use-deploy";
 
 const useOffered = (organizationSlug: string) => useQuery(organizationStateQueryOptions(organizationSlug)).data?.addFromGithub === true;
 

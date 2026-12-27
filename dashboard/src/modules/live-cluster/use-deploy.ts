@@ -1,7 +1,7 @@
 import type { RequestedServiceSpec } from "@ployz/sdk";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useMatch, useNavigate, useParams } from "@tanstack/react-router";
-import { createContext, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ENVIRONMENT_INDEX_ROUTE_TO, ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
 import { toErrorMessage } from "#/lib/error-message";
@@ -174,6 +174,3 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
 }
 
 export type Deploy = ReturnType<typeof useDeploy>;
-
-/** The Environment's one Deploy, for what an open inspector turns on through it. */
-export const DeployContext = createContext<Deploy | null>(null);

@@ -3,7 +3,8 @@ import { CanvasInspectorOverlay } from "#/routes/_protected/cloud/$organizationS
 import { toErrorMessage } from "#/lib/error-message";
 import { canvasServices } from "../environment-model";
 import { useLiveNamespace, useServerName } from "../live-cluster-provider";
-import { DeployContext, useDeploy } from "../use-deploy";
+import { DeployContext } from "../deploy-context";
+import { useDeploy } from "../use-deploy";
 import { useStaging } from "../use-staging";
 import { AddFromGithub } from "./add-from-github";
 import { AddService } from "./add-service";
