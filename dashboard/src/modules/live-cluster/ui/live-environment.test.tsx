@@ -161,6 +161,16 @@ it("signs only what Details showed, and shows it again when a branch's rule chan
   await waitFor(() => expect(prompted).toHaveBeenCalledOnce());
 });
 
+it("deploys a change this page's last read of the Servers doesn't fit, once a fresh one does", async () => {
+  const prompted = vi.fn(async () => null);
+  Object.defineProperty(navigator, "credentials", { configurable: true, value: { get: prompted } });
+  const { restage, pushLands } = await openPage(true, "", { rules: [] });
+  await restage("web");
+  await pushLands();
+  fireEvent.click(await screen.findByRole("button", { name: "Deploy" }));
+  await waitFor(() => expect(prompted).toHaveBeenCalledOnce());
+});
+
 it("keeps a Service whose first build runs on deploy on push when another's settings are signed, and names one that was discarded", async () => {
   const held = { rules: await ruleFor("web", "slow") };
   const slow = { ...api, name: "slow", container: { ...api.container, image: "ployz-build/slow:pending" } } as RequestedServiceSpec;

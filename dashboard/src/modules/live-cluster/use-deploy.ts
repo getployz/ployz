@@ -48,7 +48,10 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
   const pending = useIsMutating({ mutationKey }) > 0;
   const count = stagedCount(patch);
 
-  const review = (of: Part | null = part) => live === undefined ? null : reviewOf(of ?? { signs: patch, staged: patch }, live, sealed, sources, staging.data?.handed);
+  const reviewOver = (of: Part, read: LiveNamespace) => reviewOf(of, read, sealed, sources, staging.data?.handed);
+  const review = (of: Part | null = part) => live === undefined ? null : reviewOver(of ?? { signs: patch, staged: patch }, live);
+  const readNow = () => queryClient.fetchQuery({ ...liveNamespaceQuery(fleet, namespace), staleTime: 0 });
+  const overWhatJustLanded = async (asked: Review) => asked.prepared.kind === "conflicts" ? reviewOver(asked, await readNow()) : asked;
 
   /** What `specs`, landed beside the rest of `asked`, sign for deploy on push, by the rules the Servers hold now. */
   const checkPush = async ({ prepared }: Review, specs: ReadonlyArray<RequestedServiceSpec>): Promise<PushReview> => {
@@ -61,8 +64,7 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
       ]);
       const reviewed = (now: LiveNamespace) => reviewPush(now, { ...prepared, namespace, specs, staging, repositories }, rules);
       const push = await reviewed(live);
-      const wentLiveSinceRead = () => queryClient.fetchQuery({ ...liveNamespaceQuery(fleet, namespace), staleTime: 0 });
-      return discardedFrom(push, prepared).length === 0 ? push : await reviewed(await wentLiveSinceRead());
+      return discardedFrom(push, prepared).length === 0 ? push : await reviewed(await readNow());
     } catch (error) {
       return { ok: false, why: toErrorMessage(error, "Couldn't read which branches deploy on push.") };
     }
@@ -84,7 +86,8 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
   const deploy = useMutation({
     mutationKey,
     /** `seen` is what Details showed beside `asked`. Without it, Details opens for anything worth a look. */
-    mutationFn: async ({ asked, seen }: { asked: Review; seen?: Checked }) => {
+    mutationFn: async ({ asked: clicked, seen }: { asked: Review; seen?: Checked }) => {
+      const asked = seen === undefined ? await overWhatJustLanded(clicked) : clicked;
       const checked = seen ?? await check(asked);
       const { prepared } = asked;
       if (prepared.kind !== "ready" || !checked.pinned.ok || (seen === undefined && needsLook(asked, checked))) return "look";
