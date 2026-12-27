@@ -248,6 +248,8 @@ export type RuntimeView = {
   effective_build_concurrency: Record<MachineId, BuildConcurrency>;
   joined_at: Record<MachineId, Timestamp>;
 };
+/** The part of a {@link RuntimeView} its Machine rows make up; `incomplete` names only Machines. */
+export type MachinesView = Pick<RuntimeView, "machines" | "incomplete" | "effective_build_concurrency" | "joined_at">;
 
 /** The Machines an entry lists, as `ListMachines` answers: every 0.3 and later daemon serves it. */
 export type MachineList = { machines: MachineObservation[] };
