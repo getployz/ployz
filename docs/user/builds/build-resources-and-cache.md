@@ -4,12 +4,22 @@ description: Limit the CPU, memory and disk builds use on a server, give builds 
 ---
 
 Builds on your servers share CPU, memory and disk with your services. A big build can slow
-your app down, so you can cap what builds use on each server.
+your app down, so each build may use up to three quarters of its server's memory, and you can
+cap what builds use further.
 
 Start in the dashboard: lower a server's **Builds at once**, give builds their own server, or
 move them to GitHub Actions. See [Where builds run](where-builds-run.md). For finer limits,
 use the settings below. They can't be set from the dashboard yet: you set them on the server,
 over SSH as root. Builds on GitHub Actions don't use them.
+
+## Memory a build can use
+
+A build can use up to three quarters of its server's memory, such as 6 GB of 8 GB, and no swap.
+One that needs more fails and says it ran out of memory. If the whole server runs out, Linux
+stops the build before your services.
+
+If a build runs out, run fewer parallel jobs in it, such as `cargo build --jobs 2`, build on a
+bigger server, or raise the limit with `memory_bytes` below.
 
 ## Cap CPU, memory and cache
 
@@ -19,7 +29,7 @@ Create `/root/.ployz/build.yaml` on the server. Every line is optional:
 # Each build may use at most 2 CPU cores
 cpu_cores: 2
 
-# ...and at most 4 GiB of memory, in bytes. A build that needs more fails.
+# ...and at most 4 GiB of memory, in bytes, instead of three quarters of the server's
 memory_bytes: 4294967296
 
 # Keep the build cache near 20 GiB, in bytes

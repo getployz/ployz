@@ -230,6 +230,9 @@ pub struct HostPolicy {
     /// Fences BuildKit's own traffic before every solve. `None` leaves it
     /// unfenced, as on a developer's own computer.
     pub fence: Option<crate::FenceInstaller>,
+    /// This Machine's total memory, which bounds a Build whose settings file sets no
+    /// `memory_bytes`. `None` leaves it unbounded, as on a developer's own computer.
+    pub memory_total_bytes: Option<u64>,
 }
 impl Default for HostPolicy {
     fn default() -> Self {
@@ -243,6 +246,7 @@ impl Default for HostPolicy {
             queue_capacity: 100,
             queue_timeout: None,
             fence: None,
+            memory_total_bytes: None,
         }
     }
 }
@@ -531,6 +535,9 @@ impl Admission {
         mut resources: crate::policy::Resources,
     ) -> Self {
         resources.eviction = crate::policy::CacheEviction::OrderedPrune;
+        if let Some(bytes) = policy.memory_total_bytes {
+            resources.default_memory(bytes);
+        }
         Self::owning(
             lock,
             resources,
