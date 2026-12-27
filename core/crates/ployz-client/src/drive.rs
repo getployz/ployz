@@ -253,7 +253,7 @@ async fn deploy(
         placement_seed: uuid::Uuid::new_v4().as_u64_pair().0,
         ..PlanOptions::default()
     };
-    let intent = DeployIntent::new(namespace.clone(), specs, options)
+    let mut intent = DeployIntent::new(namespace.clone(), specs, options)
         .with_first_copies(first_copies.clone());
     let run = fresh_run();
     let ask = LeaseAsk {
@@ -276,6 +276,13 @@ async fn deploy(
                     pipeline::plan_namespace(client, &intent, machines.clone()),
                 );
                 unread = missing;
+                let returning = unread.returning(client, namespace, &changed).await;
+                let planned = if returning == intent.options.returning {
+                    planned
+                } else {
+                    intent.options.returning = returning;
+                    pipeline::plan_namespace(client, &intent, machines).await
+                };
                 planned.map_err(|error| error.to_string())
             }
             Err(error) => Err(ployz_core::error_chain::row(&error)),
