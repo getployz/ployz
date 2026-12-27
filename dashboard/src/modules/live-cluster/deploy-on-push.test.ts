@@ -7,7 +7,7 @@ import { Fleet } from "./live-cluster";
 const NAMESPACE = "shop--production";
 const MACHINES = ["a", "b", "c"];
 const generation = (number: number, ended: boolean) => ({ templates: {}, rule: { signatures: [], body: JSON.stringify({
-  rule: "r1", generation: number, namespace: NAMESPACE, machines: MACHINES, ended, services: [{ name: "web" }],
+  rule: "r1", generation: number, issued_at: number, namespace: NAMESPACE, machines: MACHINES, ended, services: [{ name: "web" }],
   source: { repository_id: 42, repository: "acme/web", branch: "main", events: ["push"] },
 }) } });
 const [on, off] = [generation(1, false), generation(2, true)];

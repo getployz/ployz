@@ -85,6 +85,7 @@ impl Landing<'_> {
             running: self.before.running,
             removed: self.overlay.removals.iter().cloned().collect(),
             added: self.terms.added.clone(),
+            turned_on: None,
             present: (self.before.names.zip(self.terms.kept.clone()))
                 .map(|(ran, kept)| ran.into_iter().chain(kept).collect()),
             repositories: self.terms.repositories.clone(),

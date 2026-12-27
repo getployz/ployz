@@ -1,4 +1,4 @@
-import type { Patch, RequestedServiceSpec } from "@ployz/sdk";
+import type { RequestedServiceSpec } from "@ployz/sdk";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useMatch, useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
@@ -8,11 +8,11 @@ import { toErrorMessage } from "#/lib/error-message";
 import { approve } from "#/modules/passkeys/passkey-approval";
 import { problemOf } from "#/modules/passkeys/passkey-statement";
 import { inspectorExit } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorHeader";
-import { type Checked, checkedOf, firstBuildsOf, firstCopiesOf, needsLook, type Pinned, pinSpecs, type Review, reviewOf, shippedNow, signDeploy, stillAsShown } from "./deploy-plan";
+import { type Checked, checkedOf, firstBuildsOf, firstCopiesOf, needsLook, type Part, type Pinned, pinSpecs, type Review, reviewOf, shippedNow, signDeploy, stillAsShown, type TurnsOn } from "./deploy-plan";
 import { stagedCount } from "./environment-model";
 import type { LiveNamespace } from "./live-cluster";
 import { handOffDeployServerFn } from "./live-cluster.functions";
-import { heldRulesQuery, lastKnownQuery, liveNamespaceQuery, repositoryNamesQuery } from "./live-cluster.queries";
+import { branchRulesQuery, heldRulesQuery, lastKnownQuery, liveNamespaceQuery, repositoryNamesQuery } from "./live-cluster.queries";
 import { useLiveCluster } from "./live-cluster-provider";
 import { discardedFrom, NO_RULES, type PushReview, reviewPush } from "./push-rules";
 import { firstBuildsQueryOptions, stagingQueryOptions, tagPinsQueryOptions } from "./staging.queries";
@@ -20,9 +20,6 @@ import { stagingKey, useStaging } from "./use-staging";
 
 /** Whether a passkey prompt may open now: Safari allows one only soon after a click. */
 const clickStillCounts = () => navigator.userActivation?.isActive !== false;
-
-/** A part of staging to sign alone, and staging's own copy of it. */
-export type Part = { readonly signs: Patch; readonly staged: Patch };
 
 /**
  * The one Deploy of an Environment. It asks for the passkey at once, or opens Details when there is something to see
@@ -102,11 +99,11 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
       await handOffDeployServerFn({ data: {
         organizationSlug, namespace, key: crypto.randomUUID().replaceAll("-", ""), plan: JSON.stringify({ specs, ...signed }),
         removals: [...prepared.removals], firstCopies: firstCopiesOf(namespace, prepared.specs, asked.running),
-        shipped: JSON.stringify(shippedNow(asked.staged, prepared.added)), builds: firstBuildsOf(prepared.added),
+        shipped: JSON.stringify(shippedNow(asked.staged, prepared.added)), builds: firstBuildsOf(prepared, push.summaries),
       } });
       return "handed";
     },
-    onSuccess: (outcome, { seen }) => {
+    onSuccess: (outcome, { asked, seen }) => {
       if (outcome === "look") {
         setLooks((count) => count + 1);
         return void openDetails();
@@ -115,6 +112,8 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
       void queryClient.invalidateQueries({ queryKey: ["live-namespace", namespace] });
       void queryClient.invalidateQueries({ queryKey: stagingQueryOptions(organizationSlug, namespace).queryKey });
       void queryClient.invalidateQueries({ queryKey: firstBuildsQueryOptions(organizationSlug, namespace, true).queryKey });
+      if (asked.prepared.kind === "ready" && asked.prepared.turnsOn !== null) void queryClient.invalidateQueries({ queryKey: branchRulesQuery(fleet, namespace).queryKey });
+      setPart(null);
       if (seen !== undefined) void navigate(inspectorExit(params));
     },
   });
@@ -123,7 +122,7 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
   const deploying = () => queryClient.isMutating({ mutationKey }) > 0;
   const openDetails = () => navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, search: { details: true }, resetScroll: false });
 
-  const gone = staging.data !== undefined && count === 0;
+  const gone = staging.data !== undefined && count === 0 && part?.turnsOn === undefined;
   useEffect(() => {
     if (!gone) return;
     reset();
@@ -159,6 +158,12 @@ export function useDeploy(namespace: string, read: LiveNamespace | undefined) {
     },
     sign: (asked: Review, seen: Checked) => {
       if (!deploying()) mutate({ asked, seen });
+    },
+    turnOn: (turnsOn: TurnsOn) => {
+      setPart({ signs: { namespace }, staged: { namespace }, turnsOn });
+      setLooks((count) => count + 1);
+      reset();
+      void openDetails();
     },
     openDetails: () => {
       setPart(null);

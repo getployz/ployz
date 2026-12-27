@@ -29,7 +29,7 @@ const added = {
   spec: spec("ployz-build/web:pending", "one"),
   source: { repository: "acme/shop", repository_id: 42, owner_id: 7, branch: "main", root_dir: "/", build: { buildMethod: "dockerfile" as const, dockerfilePath: null, command: null } },
 };
-const nothing = { namespace: NAMESPACE, specs: [], removals: [], added: [], staging: {}, repositories: [] };
+const nothing = { namespace: NAMESPACE, specs: [], removals: [], added: [], turnsOn: null, staging: {}, repositories: [] };
 /** What `answered` signs, each body riding a bundle a passkey answered. */
 const signed = (answered: Extract<Awaited<ReturnType<typeof reviewPush>>, { ok: true }>, specs: ReadonlyArray<RequestedServiceSpec>) =>
   signDeploy({ cluster: CLUSTER, namespace: NAMESPACE, specs, rules: answered.asked }, async (body) => ({ body, signatures: [] }));
@@ -88,6 +88,12 @@ describe("reviewPush", () => {
     const none = fleet(old(), old());
     expect(await reviewPush(live(none), nothing, await readHeldRules(none))).toMatchObject({ ok: true, summaries: [] });
     expect(await reviewPush(live(none), { ...nothing, added: [added] }, await readHeldRules(none))).toMatchObject({ ok: false });
+  });
+
+  it("says to add a Service instead when no Server holds the branch to turn on", async () => {
+    const forgot = fleet([], []);
+    const refused = await reviewPush(live(forgot), { ...nothing, turnsOn: { rule: "0".repeat(32) } }, await readHeldRules(forgot));
+    expect(refused).toMatchObject({ ok: false, why: expect.stringContaining("Add a service from GitHub instead") });
   });
 
   it("never takes a Server that fails for one that holds no rule", async () => {
