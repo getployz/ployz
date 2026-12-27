@@ -68,7 +68,33 @@ pub(crate) struct LineFirstKey<'a> {
     pub(crate) line: &'a ployz_core::first_key::LineKey,
 }
 
-const APPROVAL_POLL: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long after asking a person is likely still at the page that approves the join.
+const APPROVAL_LIKELY: Duration = Duration::from_secs(2 * 60);
+
+/// How long to wait before asking Cloud again, `waited` into waiting for approval.
+fn approval_poll(waited: Duration) -> Duration {
+    if waited < APPROVAL_LIKELY {
+        Duration::from_secs(2)
+    } else {
+        Duration::from_secs(10)
+    }
+}
+
+/// Repeat `ask` until its answer is anything but that the join still needs approval.
+async fn until_approved<Answer>(ask: impl Fn() -> Answer) -> Result<Outcome, cloud::enroll::Error>
+where
+    Answer: Future<Output = Result<Outcome, cloud::enroll::Error>>,
+{
+    let started = tokio::time::Instant::now();
+    loop {
+        tokio::time::sleep(approval_poll(started.elapsed())).await;
+        match ask().await {
+            Err(error)
+                if error.capability().as_deref() == Some(ployz_core::JOIN_APPROVAL_CAPABILITY) => {}
+            answer => return answer,
+        }
+    }
+}
 
 /// The Server this enrollment asked Cloud for, as its daemon reported it.
 struct Identified {
@@ -327,18 +353,11 @@ where
                         &code,
                     );
                     let wait = super::output::ApprovalWait::start();
-                    let enrolled = loop {
-                        tokio::time::sleep(APPROVAL_POLL).await;
-                        match cloud::enroll::enroll(&url, token, &asking)
+                    let enrolled = until_approved(|| {
+                        cloud::enroll::enroll(&url, token, &asking)
                             .instrument(crate::trace::phase("cloud.enroll"))
-                            .await
-                        {
-                            Err(error)
-                                if error.capability().as_deref()
-                                    == Some(ployz_core::JOIN_APPROVAL_CAPABILITY) => {}
-                            result => break result?,
-                        }
-                    };
+                    })
+                    .await?;
                     wait.approved();
                     enrolled
                 } else {
