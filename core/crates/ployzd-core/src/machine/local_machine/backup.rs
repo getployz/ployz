@@ -20,7 +20,7 @@ use ployz_decide::backup::{self as decide, Accept, Record, Schedule};
 use serde::{Deserialize, Serialize};
 
 use super::{Error, LocalMachine};
-use crate::backup_catalog::{CatalogError, Reservation, VolumeBackups, When};
+use crate::backup_catalog::{CatalogError, Published, Reservation, VolumeBackups, When};
 use crate::backup_restore::opened_manifest;
 use crate::backup_upload::{Upload, UploadError, Uploaded, kept, kept_volumes, retire};
 use crate::bucket::{Bucket, BucketError, key_copy_key, record_key};
@@ -39,17 +39,23 @@ static BACKING_UP: tokio::sync::Mutex<Absent> = tokio::sync::Mutex::const_new(Ab
 
 static FAILED: std::sync::Mutex<Vec<FailedBackup>> = std::sync::Mutex::new(Vec::new());
 
-fn failure(uploaded: &Result<Uploaded, UploadError>) -> Option<String> {
-    match uploaded {
-        Ok(Uploaded::PoolFull) => Some("this Server's volume storage is almost full".to_owned()),
-        Ok(
-            Uploaded::NothingDue
-            | Uploaded::Quiet
-            | Uploaded::BaseElsewhere
-            | Uploaded::Published(_),
-        ) => None,
-        Err(error) => Some(ployz_core::error_chain::inline(error)),
-    }
+fn tried(uploaded: &Result<Uploaded, UploadError>) -> Option<Result<(), String>> {
+    let reason = match uploaded {
+        Ok(Uploaded::NothingDue) => return None,
+        Ok(Uploaded::Quiet | Uploaded::Published(Published::Listed)) => return Some(Ok(())),
+        Ok(Uploaded::PoolFull) => "this Server's volume storage is almost full".to_owned(),
+        Ok(Uploaded::BaseElsewhere) => {
+            "this Server no longer has the snapshot it builds on".to_owned()
+        }
+        Ok(Uploaded::Published(Published::BaseGone)) => {
+            "the backup it builds on was removed during the upload".to_owned()
+        }
+        Ok(Uploaded::Published(Published::Abandoned)) => {
+            "the upload took too long and was dropped".to_owned()
+        }
+        Err(error) => ployz_core::error_chain::inline(error),
+    };
+    Some(Err(reason))
 }
 
 fn note(
@@ -57,10 +63,10 @@ fn note(
     volume: VolumeOrigin,
     name: &DockerVolumeName,
     now: SystemTime,
-    reason: Option<String>,
+    tried: Result<(), String>,
 ) {
     failed.retain(|kept| kept.volume != volume);
-    if let Some(reason) = reason {
+    if let Err(reason) = tried {
         failed.push(FailedBackup {
             volume,
             name: name.clone(),
@@ -591,14 +597,20 @@ impl LocalMachine {
             .into_iter()
             .find_map(|(origin, name)| (origin == volume).then_some(name))
             .ok_or(BackupError::NotWritten)?;
+        let now = SystemTime::now();
         let reservation = self
             .upload(&opened, &keys, volume, &name)
-            .settle_and_reserve(&schedule(), SystemTime::now(), When::Now)
+            .settle_and_reserve(&schedule(), now, When::Now)
             .await
+            .inspect_err(|error| {
+                let reason = ployz_core::error_chain::inline(error);
+                note(&mut failed(), volume, &name, now, Err(reason));
+            })
             .map_err(BackupError::from)?;
         let reserved = match reservation {
             Reservation::Reserved(reserved) => reserved,
             Reservation::Skipped { snapped } => {
+                note(&mut failed(), volume, &name, now, Ok(()));
                 return Ok(BackupNowDone::UpToDate { snapped });
             }
             Reservation::NothingDue => return Err(BackupError::NotWritten.into()),
@@ -700,7 +712,9 @@ impl LocalMachine {
         now: SystemTime,
         uploaded: Result<Uploaded, UploadError>,
     ) {
-        note(&mut failed(), volume, name, now, failure(&uploaded));
+        if let Some(tried) = tried(&uploaded) {
+            note(&mut failed(), volume, name, now, tried);
+        }
         match uploaded {
             Ok(uploaded) => tracing::info!(%volume, ?uploaded, "a Volume's backup ran"),
             Err(error) => {

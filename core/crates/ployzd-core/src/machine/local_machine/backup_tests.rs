@@ -294,3 +294,29 @@ async fn only_a_record_this_cluster_stored_is_adopted_from_the_bucket() {
         .unwrap();
     assert_eq!(stored_record(&bucket, &key).await.unwrap(), theirs);
 }
+
+#[test]
+fn a_volumes_failure_stays_until_a_backup_lands_or_nothing_is_left_to_back_up() {
+    let volume = VolumeOrigin::from_bytes([7; 32]);
+    let name = DockerVolumeName::parse("shop-production_vol-1").unwrap();
+    let mut failed = Vec::new();
+    let mut run = |uploaded: Result<Uploaded, UploadError>| {
+        if let Some(tried) = tried(&uploaded) {
+            note(&mut failed, volume, &name, SystemTime::UNIX_EPOCH, tried);
+        }
+        failed.len()
+    };
+
+    assert_eq!(run(Err(UploadError::Misplaced)), 1);
+    assert_eq!(run(Ok(Uploaded::NothingDue)), 1);
+    assert_eq!(run(Ok(Uploaded::Published(Published::Listed))), 0);
+    for dropped in [
+        Uploaded::PoolFull,
+        Uploaded::BaseElsewhere,
+        Uploaded::Published(Published::BaseGone),
+        Uploaded::Published(Published::Abandoned),
+    ] {
+        assert_eq!(run(Ok(dropped)), 1);
+        assert_eq!(run(Ok(Uploaded::Quiet)), 0);
+    }
+}

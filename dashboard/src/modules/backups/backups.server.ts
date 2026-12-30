@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import type { BornVolume, BucketBackups, EnvironmentRef, MachineId, VolumeListing } from "@ployz/sdk";
-import { Effect } from "effect";
+import { Effect, Fiber } from "effect";
 import { readStore } from "#/modules/config-store/config-store.server";
 import { namespaceEnvironments, owners } from "#/modules/config-store/store-lookup.server";
 import type { Actor, Caller } from "#/modules/identity/actor";
@@ -42,15 +42,16 @@ const listed = Effect.fn("Backups.listed")(function* (organizationId: string) {
   if (asked.length === 0) return { state: "unreachable" } satisfies Listed;
   const opened = yield* (yield* OrganizationRuntime).open(organizationId);
   if (opened.status !== "connected") return { state: "unreachable" } satisfies Listed;
-  const answers = asked.map((machine) => opened.connected.listBucketBackups(machine).pipe(
+  const answers = yield* Effect.forEach(asked, (machine) => opened.connected.listBucketBackups(machine).pipe(
     Effect.map((answer): Listed => ({ state: "ready", listed: answer, global })),
     Effect.catch((error) => rpcErrorCode(error) === "not_found"
       ? Effect.succeed<Listed>({ state: "no_bucket" })
       : Effect.fail(error)),
+    Effect.forkScoped,
   ));
-  const first = yield* Effect.firstSuccessOf(answers).pipe(Effect.orElseSucceed((): Listed => ({ state: "unreachable" })));
+  const first = yield* Effect.firstSuccessOf(answers.map((answer) => Fiber.join(answer))).pipe(Effect.orElseSucceed((): Listed => ({ state: "unreachable" })));
   if (first.state !== "ready" || answers.length === 1) return first;
-  const every = yield* Effect.all(answers.map((answer) => answer.pipe(Effect.timeout("5 seconds"), Effect.orElseSucceed(() => null))), { concurrency: "unbounded" });
+  const every = yield* Effect.all(answers.map((answer) => Fiber.join(answer).pipe(Effect.timeout("5 seconds"), Effect.orElseSucceed(() => null))), { concurrency: "unbounded" });
   const failed = every.flatMap((answer) => answer?.state === "ready" ? answer.listed.failed ?? [] : []);
   return { ...first, listed: { ...first.listed, failed } };
 }, Effect.scoped);
