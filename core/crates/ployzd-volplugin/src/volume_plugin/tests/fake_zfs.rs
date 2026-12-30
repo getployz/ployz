@@ -10,7 +10,8 @@
 //! `props/receive-fails` a receive that fails outright. `props/late`, holding a marker and
 //! a count, makes that marker's dataset appear once the count of dataset listings has run,
 //! as a dataset made between a read and an act. `props/no-room` stands for a Pool so full
-//! that it takes no bookmark. Like ZFS,
+//! that it takes no bookmark. `props/unsynced` holds properties that show only after a
+//! `zpool sync`. Like ZFS,
 //! a command naming a dataset no marker stands for fails with `dataset does not exist`.
 //!
 //! The Trash is the `trash` directory: it stands for `tank/ployz-trash`, and each
@@ -84,6 +85,10 @@ if [ "$name" = zpool ]; then
   # A label scan finds what props/importable lists, and otherwise says so on stderr as ZFS does.
   if [ "$1" = import ]; then
     if [ -e '{props}/importable' ]; then cat '{props}/importable'; else echo 'no pools available to import' >&2; fi
+    exit 0
+  fi
+  if [ "$1" = sync ]; then
+    [ ! -d '{props}/unsynced' ] || cp -R '{props}/unsynced/.' '{props}/'
     exit 0
   fi
   pools() {{ if [ -e '{props}/pools' ]; then cat '{props}/pools'; else printf '{pools}'; fi; }}

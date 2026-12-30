@@ -256,6 +256,7 @@ impl VolumeStorage {
             return Ok(elsewhere());
         };
         let listed = self.listed(&dataset.name).await?;
+        self.pool.sync(&pool).await?;
         let mut since = Vec::with_capacity(request.points.len());
         for point in &request.points {
             let snapshot = backup_name(point.upload);
