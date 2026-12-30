@@ -13,6 +13,11 @@ export function environmentOf(namespace: string): { readonly project: string; re
   return place.kind === "environment" ? { project: place.project, environment: place.environment } : null;
 }
 
+export function environmentLabel(namespace: string) {
+  const place = environmentOf(namespace);
+  return place === null ? namespace : `${place.project} / ${place.environment}`;
+}
+
 export type EnvironmentScope = { readonly project?: string | undefined; readonly environment?: string | undefined };
 
 export function findEnvironment(known: ReadonlyArray<string>, scope: EnvironmentScope) {

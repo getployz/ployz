@@ -23,7 +23,7 @@ const statusIn = (chosen: BucketContents) => {
     named: [of],
     generation: 1,
   };
-  const overview = overviewOf(listed);
+  const overview = overviewOf(listed, (namespace) => namespace);
   return overview.state === "ready" ? overview.volumes.map((volume) => volumeStatus(volume).label) : null;
 };
 

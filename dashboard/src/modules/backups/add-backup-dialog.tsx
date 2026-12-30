@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "#
 import { Spinner } from "#/components/ui/spinner";
 import type { Fleet } from "#/modules/live-cluster/live-cluster";
 import { liveVolumesQuery } from "#/modules/live-cluster/live-cluster.queries";
-import { bucketLabel, environmentLabel } from "./backup-view";
+import { bucketLabel } from "./backup-view";
 import { placeKey } from "./backups";
 import { backupTermsQuery, useChangeBackups } from "./backups.queries";
 
@@ -51,11 +51,11 @@ export function AddBackupDialog({ organizationSlug, fleet, onClose }: { organiza
         <FieldGroup className="max-h-[60vh] overflow-y-auto py-4">
           {without === undefined && problem === null ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
           {without?.length === 0 ? <p className="text-sm text-muted-foreground">Every volume your services use has a backup.</p> : null}
-          {without?.map(({ origin, namespace, name }) => <Field key={origin} orientation="horizontal">
+          {without?.map(({ origin, environment, name }) => <Field key={origin} orientation="horizontal">
             <Checkbox id={`backup-${origin}`} checked={picked.has(origin)} disabled={change.isPending} onCheckedChange={(on) => toggle(origin, on)} />
             <FieldContent>
               <FieldLabel htmlFor={`backup-${origin}`}>{name}</FieldLabel>
-              <FieldDescription>{environmentLabel(namespace)}</FieldDescription>
+              <FieldDescription>{environment}</FieldDescription>
             </FieldContent>
           </Field>)}
           {buckets.length > 1 && without !== undefined && without.length > 0 ? <Field>

@@ -4,6 +4,7 @@ import { Effect } from "effect";
 import { type PloyzSdkError, type PloyzSession, refusalWords, refusedByClusterState } from "#/modules/runtime/ployz.server";
 import type { Actor } from "#/modules/identity/actor";
 import { requireAccess } from "#/modules/organization/access.server";
+import { environmentLabel } from "#/modules/places/places";
 import { firstRuntimeRows, OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { heldSealingKey } from "#/modules/sealing/awaited-key";
 import { readSealingRecovery } from "#/modules/sealing/sealing-key.server";
@@ -44,7 +45,7 @@ export const readBackups = Effect.fn("Backups.read")(function* (actor: Actor, in
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "volumes:read");
   const { ids } = yield* holders(organization.id);
   return yield* askHolder(organization.id, ids, (connected, machine) => connected.listBucketBackups(machine, {})).pipe(
-    Effect.map(overviewOf),
+    Effect.map((listed) => overviewOf(listed, environmentLabel)),
     Effect.orElseSucceed((): BackupsOverview => ({ state: "unreachable" })),
   );
 });

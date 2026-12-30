@@ -20,6 +20,7 @@ export type BackupBucket = {
 export type BackupVolume = {
   readonly origin: string;
   readonly of: NamedOrigin | null;
+  readonly environment: string | null;
   readonly bucket: BucketPlace | null;
   readonly unread: boolean;
   readonly backups: readonly Backup[];
@@ -53,7 +54,7 @@ export const placeKey = (place: BucketPlace) => `${place.endpoint}${place.bucket
 
 const held = (contents: BucketContents) => contents.state === "read" ? contents.volumes : [];
 
-export function overviewOf(listed: ClusterBackups): BackupsOverview {
+export function overviewOf(listed: ClusterBackups, environmentLabel: (namespace: string) => string): BackupsOverview {
   const origins = new Set([
     ...listed.backed_up.map(({ of }) => of.volume),
     ...listed.buckets.flatMap(({ contents }) => held(contents).filter(({ backups }) => backups.length > 0).map(({ volume }) => volume)),
@@ -67,10 +68,12 @@ export function overviewOf(listed: ClusterBackups): BackupsOverview {
       backsUp: listed.backed_up.filter(({ bucket }) => samePlace(bucket, place)).map(({ of }) => of.name),
     })),
     volumes: [...origins].map((origin) => {
+      const of = listed.named.find(({ volume }) => volume === origin) ?? null;
       const bucket = listed.backed_up.find(({ of }) => of.volume === origin)?.bucket ?? null;
       return {
         origin,
-        of: listed.named.find(({ volume }) => volume === origin) ?? null,
+        of,
+        environment: of === null ? null : environmentLabel(of.namespace),
         bucket,
         unread: bucket !== null && listed.buckets.some(({ place, contents }) => samePlace(place, bucket) && contents.state === "unread"),
         backups: listed.buckets.flatMap(({ place, contents }) => held(contents).filter(({ volume }) => volume === origin)

@@ -1,12 +1,12 @@
 ---
 name: verify-settings
-description: Model-check a signed Cluster setting's changes across Servers, through conflicts, withdrawals and lost trust. Use when a change touches ployz-decide's settings.rs, ployzd-core's waypost/setting.rs, accept_settings, write_setting or raise_held_bucket.
+description: Model-check a signed Cluster setting's changes across Servers, through conflicts, withdrawals and lost trust. Use when a change touches ployz-decide's settings.rs, ployzd-core's waypost/setting.rs, accept_settings, write_setting or raise_held_buckets.
 covers:
   - core/crates/ployz-decide/src/settings.rs: Change, Admission, Conflict, heads, settled, counted, vouched, admit, next, next_counted
   - core/crates/ployzd-core/src/machine/waypost/setting.rs: admit_setting, departed, speaks, tentative, vouched, setting_next, witnesses, bucket_approval, Counts, Counts::counts
   - core/crates/ployzd-core/src/machine/local_machine/directory.rs: accept_settings, withdraw
   - core/crates/ployzd-core/src/machine/store.rs: write_setting
-  - core/crates/ployzd-core/src/machine/local_machine/backup.rs: raise_held_bucket
+  - core/crates/ployzd-core/src/machine/local_machine/backup.rs: raise_held_buckets, raise
 sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
 ---
 
@@ -18,7 +18,7 @@ The model in `core/crates/ployz-verify/src/settings.rs` keeps one Cluster settin
 - **Offers.** Any change ever signed reaches any live Server at any moment, alone or in a batch walked in either order, any number of times or never. A batch is vouched, admitted to a fixpoint and pruned as `accept_settings` does. A Server keeps only what it admitted, so a later offer is the retry.
 - **Withdrawals** commit, beside the Deny, the withdrawer's witness of every positive head it counts whose author is leaving or has left (`witnesses`). Each other Server learns the Deny when it arrives.
 - **Reads** are `counted` over `Counts::counts`: a head that no longer counts fails closed.
-- **Approvals.** In the bucket slices `Set(1)` is an approval from a Device that may lose trust. Trust decides only whether it counts when read. A Server installs the lone approval it reads (`raise_held_bucket`), and that exact record keeps counting in its reads (`bucket_approval(installed)`). A held rule (`Value::Rule`) counts by its signer's current trust the same way and is never installed, so the `Bucket` slice stands for it.
+- **Approvals.** In the bucket slices `Set(1)` is an approval from a Device that may lose trust. Trust decides only whether it counts when read. A Server installs the lone approval it reads (`raise_held_buckets`), and that exact record keeps counting in its reads (`bucket_approval(installed)`). A held rule (`Value::Rule`) counts by its signer's current trust the same way and is never installed, so the `Bucket` slice stands for it.
 
 Four scenarios (`Scenario`) each get a test: `Original` (A and B write, C reads, A may withdraw B), `TwoRemovals` (A withdraws B and C withdraws A, in either order, D reads and restates), `Bucket` (approvals, Device 1 may lose trust) and `Installed` (approvals that A and B install).
 

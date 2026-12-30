@@ -15,7 +15,7 @@ import { useMinute } from "#/hooks/use-minute";
 import { AddBackupDialog } from "#/modules/backups/add-backup-dialog";
 import { AddBucketDialog } from "#/modules/backups/add-bucket-dialog";
 import { BackupList } from "#/modules/backups/backup-list";
-import { bucketHost, bucketLabel, environmentLabel, lastKeptUntil, volumeStatus } from "#/modules/backups/backup-view";
+import { bucketHost, bucketLabel, lastKeptUntil, volumeStatus } from "#/modules/backups/backup-view";
 import { type BackupBucket, type BackupVolume, placeKey } from "#/modules/backups/backups";
 import { backupsQuery, useChangeBackups } from "#/modules/backups/backups.queries";
 import { useFleet, useLiveCluster } from "#/modules/live-cluster/live-cluster-provider";
@@ -103,7 +103,7 @@ function BackedUpVolumes({ organizationSlug, volumes, buckets, operate }: {
             <TableCell className="w-1/3 max-w-0 pl-4 font-medium">
               <button type="button" className="block max-w-full truncate hover:underline" onClick={() => setOpen(row.origin)}>{row.of?.name ?? row.origin}</button>
             </TableCell>
-            <TableCell className="text-muted-foreground max-sm:hidden">{row.of === null ? "—" : environmentLabel(row.of.namespace)}</TableCell>
+            <TableCell className="text-muted-foreground max-sm:hidden">{row.environment ?? "—"}</TableCell>
             <TableCell className="text-muted-foreground max-sm:hidden">{row.bucket === null ? "None" : bucketLabel(row.bucket, buckets)}</TableCell>
             <TableCell className="max-sm:hidden">{latest === undefined ? "—" : formatRelativeTime(new Date(latest.snappedAt), now)}</TableCell>
             <TableCell className="pr-4 text-right"><Badge variant={status.tone}>{status.label}</Badge></TableCell>

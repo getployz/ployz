@@ -1,5 +1,4 @@
 import type { BucketPlace } from "@ployz/sdk";
-import { environmentOf } from "#/modules/places/places";
 import { type Backup, type BackupTier, type BackupVolume, samePlace } from "./backups";
 
 const TIERS = ["hourly", "daily", "weekly", "monthly"] as const satisfies readonly BackupTier[];
@@ -26,11 +25,6 @@ export const bucketHost = (place: BucketPlace) => new URL(place.endpoint).host;
 
 export const bucketLabel = (place: BucketPlace, all: readonly BucketPlace[]) =>
   all.filter(({ bucket }) => bucket === place.bucket).length > 1 ? `${place.bucket} (${bucketHost(place)})` : place.bucket;
-
-export function environmentLabel(namespace: string) {
-  const place = environmentOf(namespace);
-  return place === null ? namespace : `${place.project} / ${place.environment}`;
-}
 
 export function byTier(backups: readonly Backup[]) {
   return TIERS.map((tier) => ({ tier, backups: backups.filter((backup) => backup.tier === tier) })).filter((group) => group.backups.length > 0);
