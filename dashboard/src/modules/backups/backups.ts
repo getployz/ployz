@@ -1,4 +1,4 @@
-import type { BackupApproval, BucketApproval, BucketContents, BucketPlace, ClusterBackups, ListedBackup, NamedOrigin } from "@ployz/sdk";
+import type { BackupApproval, BucketApproval, BucketContents, BucketPlace, ClusterBackups, FailedBackup, ListedBackup, NamedOrigin } from "@ployz/sdk";
 
 export type BackupTier = "hourly" | "daily" | "weekly" | "monthly";
 
@@ -24,7 +24,10 @@ export type BackupVolume = {
   readonly bucket: BucketPlace | null;
   readonly unread: boolean;
   readonly backups: readonly Backup[];
+  readonly failure: BackupFailure | null;
 };
+
+export type BackupFailure = { readonly at: number; readonly reason: string };
 
 export type BackupTerms = {
   readonly cluster: string;
@@ -54,7 +57,7 @@ export const placeKey = (place: BucketPlace) => `${place.endpoint}${place.bucket
 
 const held = (contents: BucketContents) => contents.state === "read" ? contents.volumes : [];
 
-export function overviewOf(listed: ClusterBackups, environmentLabel: (namespace: string) => string): BackupsOverview {
+export function overviewOf(listed: ClusterBackups, failed: readonly FailedBackup[], environmentLabel: (namespace: string) => string): BackupsOverview {
   const origins = new Set([
     ...listed.backed_up.map(({ of }) => of.volume),
     ...listed.buckets.flatMap(({ contents }) => held(contents).filter(({ backups }) => backups.length > 0).map(({ volume }) => volume)),
@@ -70,6 +73,7 @@ export function overviewOf(listed: ClusterBackups, environmentLabel: (namespace:
     volumes: [...origins].map((origin) => {
       const of = listed.named.find(({ volume }) => volume === origin) ?? null;
       const bucket = listed.backed_up.find(({ of }) => of.volume === origin)?.bucket ?? null;
+      const failure = failed.find(({ volume }) => volume === origin);
       return {
         origin,
         of,
@@ -79,6 +83,7 @@ export function overviewOf(listed: ClusterBackups, environmentLabel: (namespace:
         backups: listed.buckets.flatMap(({ place, contents }) => held(contents).filter(({ volume }) => volume === origin)
           .flatMap(({ backups }) => backups.map((backup) => backupOf(place, backup))))
           .sort((left, right) => right.snappedAt - left.snappedAt),
+        failure: failure === undefined || bucket === null ? null : { at: failure.at * 1000, reason: failure.reason },
       };
     }),
   };

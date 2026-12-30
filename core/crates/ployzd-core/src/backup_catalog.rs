@@ -221,14 +221,12 @@ impl VolumeBackups<'_> {
         Ok(self.read().await?.catalog.listed)
     }
 
-    pub(crate) async fn base_uploads(&self) -> Result<Vec<u64>, CatalogError> {
+    pub(crate) async fn uploads_to_hold(&self) -> Result<Vec<u64>, CatalogError> {
         let catalog = self.read().await?.catalog;
-        Ok(catalog
-            .listed
-            .iter()
-            .map(|entry| entry.upload)
-            .chain(catalog.pending.iter().map(|entry| entry.upload))
-            .collect())
+        Ok(decide::uploads_to_hold(
+            &listed(&catalog),
+            &pending(&catalog),
+        ))
     }
 
     pub(crate) async fn standing(&self, attempt: Uuid) -> Result<Standing, CatalogError> {

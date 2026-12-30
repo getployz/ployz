@@ -498,6 +498,15 @@ pub(super) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
     for (place, why) in unread(&listed) {
         ui::warn(format!("{} couldn't be read: {why}", label(&listed, place)));
     }
+    for failed in &listed.failed {
+        let origin = failed.volume.to_string();
+        let name = (named.get(&failed.volume)).map_or(&origin, |of| &of.name);
+        let ago = at(failed.at).map_or_else(String::new, |at| ui::ago(at, now));
+        ui::warn(format!(
+            "The last backup of {name} failed {ago}: {}",
+            failed.reason
+        ));
+    }
     Ok(done)
 }
 

@@ -1,4 +1,4 @@
-import type { BucketContents, BucketPlace, ClusterBackups } from "@ployz/sdk";
+import type { BucketContents, BucketPlace, ClusterBackups, FailedBackup } from "@ployz/sdk";
 import { describe, expect, it } from "vitest";
 import { volumeStatus } from "./backup-view";
 import { overviewOf } from "./backups";
@@ -16,14 +16,14 @@ const read = (bucket: string, uploads: number): BucketContents => ({
   }],
 });
 
-const statusIn = (chosen: BucketContents) => {
+const statusIn = (chosen: BucketContents, failed: readonly FailedBackup[] = []) => {
   const listed: ClusterBackups = {
     buckets: [{ place: place("old"), contents: read("old", 1) }, { place: place("new"), contents: chosen }],
     backed_up: [{ of, bucket: place("new") }],
     named: [of],
     generation: 1,
   };
-  const overview = overviewOf(listed, (namespace) => namespace);
+  const overview = overviewOf(listed, failed, (namespace) => namespace);
   return overview.state === "ready" ? overview.volumes.map((volume) => volumeStatus(volume).label) : null;
 };
 
@@ -35,4 +35,8 @@ describe("a volume that changed buckets", () => {
   ] satisfies ReadonlyArray<readonly [string, BucketContents]>)("says %s from its own bucket, whatever its old one holds", (label, chosen) => {
     expect(statusIn(chosen)).toEqual([label]);
   });
+});
+
+it("says a volume's last backup failed, whatever it backed up before", () => {
+  expect(statusIn(read("new", 1), [{ volume: of.volume, at: 1, reason: "no" }])).toEqual(["Last backup failed"]);
 });

@@ -15,7 +15,7 @@ import { useMinute } from "#/hooks/use-minute";
 import { AddBackupDialog } from "#/modules/backups/add-backup-dialog";
 import { AddBucketDialog } from "#/modules/backups/add-bucket-dialog";
 import { BackupList } from "#/modules/backups/backup-list";
-import { bucketHost, bucketLabel, lastKeptUntil, volumeStatus } from "#/modules/backups/backup-view";
+import { bucketHost, bucketLabel, failureText, lastKeptUntil, volumeStatus } from "#/modules/backups/backup-view";
 import { type BackupBucket, type BackupVolume, placeKey } from "#/modules/backups/backups";
 import { backupsQuery, useChangeBackups } from "#/modules/backups/backups.queries";
 import { useFleet, useLiveCluster } from "#/modules/live-cluster/live-cluster-provider";
@@ -134,6 +134,7 @@ function AddBackup({ organizationSlug }: { organizationSlug: string }) {
 function VolumeBackupsSheet({ organizationSlug, volume, operate, onClose }: {
   organizationSlug: string; volume: BackupVolume | null; operate: boolean; onClose: () => void;
 }) {
+  const now = useMinute() ?? new Date();
   const change = useChangeBackups(organizationSlug);
   const last = lastKeptUntil(volume?.backups ?? []);
   function close() {
@@ -160,6 +161,7 @@ function VolumeBackupsSheet({ organizationSlug, volume, operate, onClose }: {
         <SheetDescription>{last === null ? null : `Last backup kept until ${last}`}</SheetDescription>
       </SheetHeader>
       <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4 pb-4">
+        {volume === null || volume.failure === null ? null : <p role="alert" className="text-sm text-destructive">{failureText(volume.failure, now)}</p>}
         {volume === null ? null : <BackupList backups={volume.backups} />}
       </div>
       {footer()}

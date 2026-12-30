@@ -101,6 +101,19 @@ pub struct ClusterBackups {
     /// The highest generation any bucket or change holds. The next one signed goes above it.
     #[ts(type = "number")]
     pub generation: u64,
+    /// The Volumes the asked Server writes and couldn't back up on its last try.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<FailedBackup>>", optional)]
+    pub failed: Vec<FailedBackup>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct FailedBackup {
+    pub volume: VolumeOrigin,
+    #[ts(type = "number")]
+    pub at: u64,
+    pub reason: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]

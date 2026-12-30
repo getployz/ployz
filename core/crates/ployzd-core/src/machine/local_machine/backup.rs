@@ -9,8 +9,8 @@ use futures_util::{StreamExt as _, stream};
 use ployz_core::{
     BackedUp, BackupBucket, BackupBucketSet, BackupNowDone, BackupNowRequest, BackupsChanged,
     BucketBackups, BucketContents, BucketKeyCopyRead, BucketRecordRead, BucketVolume,
-    ChangeBackupsRequest, ClusterBackups, DockerVolumeName, KeepKeyCopyRequest, KeyCopy,
-    KeyCopyKept, ListBucketBackupsRequest, ListedBackup, ListedBucket, PlatformPurpose,
+    ChangeBackupsRequest, ClusterBackups, DockerVolumeName, FailedBackup, KeepKeyCopyRequest,
+    KeyCopy, KeyCopyKept, ListBucketBackupsRequest, ListedBackup, ListedBucket, PlatformPurpose,
     ReadBucketKeyCopyRequest, ReadBucketRecordRequest, SealingPublicKey, ServiceMode,
     SetBackupBucketRequest, VolumeOrigin,
     authority::{
@@ -23,7 +23,7 @@ use ployz_decide::backup::{self as decide, Accept, Record, Schedule};
 use serde::{Deserialize, Serialize};
 
 use super::{Error, LocalMachine};
-use crate::backup_catalog::{CatalogError, Reservation, VolumeBackups, When};
+use crate::backup_catalog::{CatalogError, Published, Reservation, VolumeBackups, When};
 use crate::backup_restore::opened_manifest;
 use crate::backup_upload::{Upload, UploadError, Uploaded, kept, kept_volumes, retire};
 use crate::bucket::{Bucket, BucketError, key_copy_key, record_key};
@@ -43,6 +43,51 @@ static BACKING_UP: tokio::sync::Mutex<Absent> = tokio::sync::Mutex::const_new(Ab
     datasets: Vec::new(),
     volumes: Vec::new(),
 });
+
+static FAILED: std::sync::Mutex<Vec<FailedBackup>> = std::sync::Mutex::new(Vec::new());
+
+fn tried(uploaded: &Result<Uploaded, UploadError>) -> Option<Result<(), String>> {
+    let reason = match uploaded {
+        Ok(Uploaded::NothingDue) => return None,
+        Ok(Uploaded::Quiet | Uploaded::Published(Published::Listed)) => return Some(Ok(())),
+        Ok(Uploaded::PoolFull) => "this Server's volume storage is almost full".to_owned(),
+        Ok(Uploaded::BaseElsewhere) => {
+            "this Server no longer has the snapshot it builds on".to_owned()
+        }
+        Ok(Uploaded::Published(Published::BaseGone)) => {
+            "the backup it builds on was removed during the upload".to_owned()
+        }
+        Ok(Uploaded::Published(Published::Abandoned)) => {
+            "the upload took too long and was dropped".to_owned()
+        }
+        Err(error) => ployz_core::error_chain::inline(error),
+    };
+    Some(Err(reason))
+}
+
+fn note(
+    failed: &mut Vec<FailedBackup>,
+    volume: VolumeOrigin,
+    now: SystemTime,
+    tried: Result<(), String>,
+) {
+    failed.retain(|kept| kept.volume != volume);
+    if let Err(reason) = tried {
+        failed.push(FailedBackup {
+            volume,
+            at: now
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |since| since.as_secs()),
+            reason,
+        });
+    }
+}
+
+fn failed() -> std::sync::MutexGuard<'static, Vec<FailedBackup>> {
+    FAILED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 struct Absent {
     datasets: Vec<String>,
@@ -935,6 +980,7 @@ impl LocalMachine {
                 .collect(),
             named: buckets.choices.named.clone(),
             generation,
+            failed: failed().clone(),
         })
     }
 
@@ -1017,14 +1063,20 @@ impl LocalMachine {
             .position(|(at, _)| *at == place)
             .ok_or(BackupError::NoBackup)?;
         let opened = buckets.opened.remove(at).1?;
+        let now = SystemTime::now();
         let reservation = self
             .upload(&opened, &keys, volume, &name)
-            .settle_and_reserve(&schedule(), SystemTime::now(), When::Now)
+            .settle_and_reserve(&schedule(), now, When::Now)
             .await
+            .inspect_err(|error| {
+                let reason = ployz_core::error_chain::inline(error);
+                note(&mut failed(), volume, now, Err(reason));
+            })
             .map_err(BackupError::from)?;
         let reserved = match reservation {
             Reservation::Reserved(reserved) => reserved,
             Reservation::Skipped { snapped } => {
+                note(&mut failed(), volume, now, Ok(()));
                 return Ok(BackupNowDone::UpToDate { snapped });
             }
             Reservation::NothingDue => return Err(BackupError::NotWritten.into()),
@@ -1090,16 +1142,23 @@ impl LocalMachine {
                 }
             }
         }
+        failed().retain(|kept| volumes.iter().any(|backed| backed.volume == kept.volume));
         for Backed {
             volume,
             name,
             place,
         } in &volumes
         {
-            let Some(Ok(opened)) = buckets.at(place) else {
-                continue;
-            };
             let now = SystemTime::now();
+            let opened = match buckets.at(place) {
+                Some(Ok(opened)) => opened,
+                Some(Err(error)) => {
+                    let reason = ployz_core::error_chain::inline(error);
+                    note(&mut failed(), *volume, now, Err(reason));
+                    continue;
+                }
+                None => continue,
+            };
             let uploaded = self
                 .upload(opened, &keys, *volume, name)
                 .run(&schedule(), now)
@@ -1171,6 +1230,9 @@ impl LocalMachine {
         now: SystemTime,
         uploaded: Result<Uploaded, UploadError>,
     ) {
+        if let Some(tried) = tried(&uploaded) {
+            note(&mut failed(), volume, now, tried);
+        }
         match uploaded {
             Ok(uploaded) => tracing::info!(%volume, ?uploaded, "a Volume's backup ran"),
             Err(error) => {
@@ -1221,7 +1283,7 @@ impl LocalMachine {
                     keys: &keys,
                     volume: *volume,
                 }
-                .base_uploads()
+                .uploads_to_hold()
                 .await
                 .inspect_err(|error| {
                     tracing::warn!(%volume, %error, "kept a Volume's backup holds as they are");
