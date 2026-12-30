@@ -424,6 +424,13 @@ impl PoolStorage {
             .map_err(|error| ployz_core::error_chain::inline(&error).into())
     }
 
+    /// Commits what was written to `pool`: until then ZFS leaves it out of `written`.
+    pub(super) async fn sync(&self, pool: &MachinePool) -> Result<()> {
+        let args = ["sync", pool.name()];
+        let output = host_command::run(&self.zpool, &args, Deadline::Within60s).await;
+        checked_output(&self.zpool, &args, output).map(drop)
+    }
+
     /// The Pools one `zpool import` label scan with `args` could import.
     async fn scan(&self, args: &[&str]) -> Result<Vec<String>> {
         let output = host_command::run_c(&self.zpool, args, Deadline::Within300s)

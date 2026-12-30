@@ -4920,3 +4920,23 @@ async fn mirror_holds_answers_each_mirrors_held_snapshots_across_roots() {
     );
     server.abort();
 }
+
+#[tokio::test]
+async fn a_write_zfs_has_not_committed_yet_still_counts_as_written_since_a_backup() {
+    let test = test_dir();
+    set_snapshots(&test, ROOT, &[("backup-7", 5)]);
+    set_property(&test, ROOT, "written@backup-7", "0");
+    set_property(
+        &test,
+        &format!("unsynced/{ROOT}"),
+        "written@backup-7",
+        "4096",
+    );
+    let (socket, server) = start(&test, USABLE_POOL, &["root", "volume"]);
+
+    let points = json!({"name": "data", "points": [{"upload": 7, "guid": 5}]});
+    let since = post(&socket, "/Ployz.Backup.Since", points).await;
+    server.abort();
+
+    assert_eq!(since, json!({"Ok": {"since": ["written"]}}));
+}

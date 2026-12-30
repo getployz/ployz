@@ -91,6 +91,10 @@ if [ "$name" = zpool ]; then
     if [ -e '{props}/importable' ]; then cat '{props}/importable'; else echo 'no pools available to import' >&2; fi
     exit 0
   fi
+  if [ "$1" = sync ]; then
+    [ ! -d '{props}/unsynced' ] || cp -R '{props}/unsynced/.' '{props}/'
+    exit 0
+  fi
   pools() {{ if [ -e '{props}/pools' ]; then cat '{props}/pools'; else printf '{pools}'; fi; }}
   # A listing with guids gives each Pool the guid its name's checksum makes.
   case "$*" in
@@ -374,6 +378,17 @@ case "$*" in
         fi
       done
     done
+    ;;
+  'list -Hp -t snapshot -o name,guid,userrefs -S createtxg -d 1 '*)
+    require "${{11}}"
+    f='{props}'/"${{11}}/snapshots"
+    h='{props}'/"${{11}}/holds"
+    [ -e "$f" ] || exit 0
+    while IFS="$(printf '\t')" read -r snap guid created; do
+      held=0
+      if [ -e "$h" ]; then held=$(grep -c "^$snap	" "$h" || true); fi
+      printf '%s\t%s\t%s\n' "$snap" "$guid" "$held"
+    done < "$f"
     ;;
   'list -Hp -t snapshot -o name,guid,creation,userrefs -S createtxg -r '*)
     require "${{10}}"
