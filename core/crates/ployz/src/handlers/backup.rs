@@ -252,7 +252,18 @@ pub(super) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
             ]);
         }
     }
-    out.list(&json!(listed), &table).map_err(Into::into)
+    let done = out.list(&json!(listed), &table)?;
+    if !ui::json() {
+        for failed in &listed.failed {
+            ui::warn(format!(
+                "The last backup of {} failed {}: {}",
+                failed.name,
+                at(failed.at).map_or_else(String::new, |at| ui::ago(at, now)),
+                failed.reason
+            ));
+        }
+    }
+    Ok(done)
 }
 
 pub(crate) async fn listed(client: &mut Client, verb: &str) -> Result<BucketBackups, Error> {

@@ -6,10 +6,10 @@ use std::{
 
 use ployz_core::{
     BackupBucket, BackupBucketSet, BackupNowDone, BackupNowRequest, BucketBackups,
-    BucketKeyCopyRead, BucketRecordRead, BucketVolume, DockerVolumeName, KeepKeyCopyRequest,
-    KeyCopy, KeyCopyKept, ListBucketBackupsRequest, ListedBackup, PlatformPurpose,
-    ReadBucketKeyCopyRequest, ReadBucketRecordRequest, SealingPublicKey, SetBackupBucketRequest,
-    VolumeOrigin,
+    BucketKeyCopyRead, BucketRecordRead, BucketVolume, DockerVolumeName, FailedBackup,
+    KeepKeyCopyRequest, KeyCopy, KeyCopyKept, ListBucketBackupsRequest, ListedBackup,
+    PlatformPurpose, ReadBucketKeyCopyRequest, ReadBucketRecordRequest, SealingPublicKey,
+    SetBackupBucketRequest, VolumeOrigin,
     authority::{
         AuthorityRefusal, BucketApproval, BucketFacts, BucketRecord, InstalledBucket, RecordDigest,
         bucket,
@@ -36,6 +36,47 @@ static BACKING_UP: tokio::sync::Mutex<Absent> = tokio::sync::Mutex::const_new(Ab
     datasets: Vec::new(),
     volumes: Vec::new(),
 });
+
+static FAILED: std::sync::Mutex<Vec<FailedBackup>> = std::sync::Mutex::new(Vec::new());
+
+fn failure(uploaded: &Result<Uploaded, UploadError>) -> Option<String> {
+    match uploaded {
+        Ok(Uploaded::PoolFull) => Some("this Server's volume storage is almost full".to_owned()),
+        Ok(
+            Uploaded::NothingDue
+            | Uploaded::Quiet
+            | Uploaded::BaseElsewhere
+            | Uploaded::Published(_),
+        ) => None,
+        Err(error) => Some(ployz_core::error_chain::inline(error)),
+    }
+}
+
+fn note(
+    failed: &mut Vec<FailedBackup>,
+    volume: VolumeOrigin,
+    name: &DockerVolumeName,
+    now: SystemTime,
+    reason: Option<String>,
+) {
+    failed.retain(|kept| kept.volume != volume);
+    if let Some(reason) = reason {
+        failed.push(FailedBackup {
+            volume,
+            name: name.clone(),
+            at: now
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |since| since.as_secs()),
+            reason,
+        });
+    }
+}
+
+fn failed() -> std::sync::MutexGuard<'static, Vec<FailedBackup>> {
+    FAILED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 struct Absent {
     datasets: Vec<String>,
@@ -504,6 +545,7 @@ impl LocalMachine {
                 generation: record.generation,
             },
             volumes,
+            failed: failed().clone(),
         })
     }
 
@@ -544,7 +586,7 @@ impl LocalMachine {
         let (opened, key) = self.raise_held_bucket().await?;
         let keys = key.backup_keys();
         let name = self
-            .baton_volumes()
+            .written_volumes()
             .await?
             .into_iter()
             .find_map(|(origin, name)| (origin == volume).then_some(name))
@@ -568,7 +610,7 @@ impl LocalMachine {
                 .finish(reserved)
                 .await;
             local
-                .after_upload(&opened, &keys, volume, SystemTime::now(), uploaded)
+                .after_upload(&opened, &keys, volume, &name, SystemTime::now(), uploaded)
                 .await;
             if let Err(error) = local.refresh_holds(&opened, &keys, &mut alone, false).await {
                 tracing::warn!(error = %ployz_core::error_chain::inline(&error), "the backup holds' refresh failed");
@@ -589,7 +631,7 @@ impl LocalMachine {
             Err(error) => return Err(error),
         };
         let keys = key.backup_keys();
-        let volumes = self.baton_volumes().await?;
+        let volumes = self.written_volumes().await?;
         let listed = if self.sweep_turn(SystemTime::now()) {
             opened.bucket.volumes().await.map_err(BackupError::Bucket)?
         } else {
@@ -603,13 +645,14 @@ impl LocalMachine {
                 tracing::warn!(%volume, error = %ployz_core::error_chain::inline(&error), "a Volume's backup failed");
             }
         }
+        failed().retain(|kept| volumes.iter().any(|(origin, _)| *origin == kept.volume));
         for (volume, name) in &volumes {
             let now = SystemTime::now();
             let uploaded = self
                 .upload(&opened, &keys, *volume, name)
                 .run(&schedule(), now)
                 .await;
-            self.after_upload(&opened, &keys, *volume, now, uploaded)
+            self.after_upload(&opened, &keys, *volume, name, now, uploaded)
                 .await;
         }
         self.refresh_holds(&opened, &keys, &mut absent, true).await
@@ -653,9 +696,11 @@ impl LocalMachine {
         opened: &Opened,
         keys: &BackupKeys,
         volume: VolumeOrigin,
+        name: &DockerVolumeName,
         now: SystemTime,
         uploaded: Result<Uploaded, UploadError>,
     ) {
+        note(&mut failed(), volume, name, now, failure(&uploaded));
         match uploaded {
             Ok(uploaded) => tracing::info!(%volume, ?uploaded, "a Volume's backup ran"),
             Err(error) => {
@@ -677,7 +722,7 @@ impl LocalMachine {
         if self.docker().is_err() {
             return Ok(());
         }
-        let volumes = self.baton_volumes().await?;
+        let volumes = self.written_volumes().await?;
         let data_dir = self.owner.data_dir();
         if hourly {
             let mut gone = Vec::new();
@@ -740,7 +785,7 @@ impl LocalMachine {
         Ok(())
     }
 
-    async fn baton_volumes(&self) -> Result<Vec<(VolumeOrigin, DockerVolumeName)>, Error> {
+    async fn written_volumes(&self) -> Result<Vec<(VolumeOrigin, DockerVolumeName)>, Error> {
         let Ok(containers) = self.docker() else {
             return Ok(Vec::new());
         };
@@ -760,6 +805,11 @@ impl LocalMachine {
             .flat_map(|governed| governed.volumes)
         {
             if held.contains(&volume.0) && !writing.contains(&volume) {
+                writing.push(volume);
+            }
+        }
+        for volume in lifecycle.written_from_before_births().await? {
+            if writing.iter().all(|(_, name)| *name != volume.1) {
                 writing.push(volume);
             }
         }

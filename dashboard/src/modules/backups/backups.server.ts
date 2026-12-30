@@ -15,7 +15,7 @@ import { dockerVolumeName } from "#/modules/runtime/naming";
 import { heldSealingKey } from "#/modules/sealing/awaited-key";
 import { readSealingRecovery } from "#/modules/sealing/sealing-key.server";
 import { NotFound, Unavailable, Validation } from "#/server/public-error";
-import { type BackedUpVolume, type BackupNowDone, type BackupsOverview, type BucketTerms, type EligibleVolume, type PasskeyBucketApproval, type VolumeBackups, backupOf, bucketOf, eligibleVolumes, withUnprotected } from "./backups";
+import { type BackedUpVolume, type BackupNowDone, type BackupsOverview, type BucketTerms, type EligibleVolume, type PasskeyBucketApproval, type VolumeBackups, backupOf, bucketOf, eligibleVolumes, failureOf, withUnprotected } from "./backups";
 
 export const BACK_UP_REQUIRES = OPERATIONS["volume.backup"].requires;
 
@@ -48,7 +48,11 @@ const listed = Effect.fn("Backups.listed")(function* (organizationId: string) {
       ? Effect.succeed<Listed>({ state: "no_bucket" })
       : Effect.fail(error)),
   ));
-  return yield* Effect.firstSuccessOf(answers).pipe(Effect.orElseSucceed((): Listed => ({ state: "unreachable" })));
+  const first = yield* Effect.firstSuccessOf(answers).pipe(Effect.orElseSucceed((): Listed => ({ state: "unreachable" })));
+  if (first.state !== "ready" || answers.length === 1) return first;
+  const every = yield* Effect.all(answers.map((answer) => answer.pipe(Effect.timeout("5 seconds"), Effect.orElseSucceed(() => null))), { concurrency: "unbounded" });
+  const failed = every.flatMap((answer) => answer?.state === "ready" ? answer.listed.failed ?? [] : []);
+  return { ...first, listed: { ...first.listed, failed } };
 }, Effect.scoped);
 
 type Label = {
@@ -121,8 +125,9 @@ export const readBackups = Effect.fn("Backups.read")(function* (actor: Actor, in
         environment: label?.environment ?? null,
         volume: label?.live === null || label?.environment === null || label === undefined ? null : { environment: label.environment, ...label.live },
         backups: volume.backups.map(backupOf),
+        failure: failureOf(read.listed.failed, volume.volume),
       };
-    }), eligible),
+    }), eligible, read.listed.failed),
   } satisfies BackupsOverview;
 });
 
@@ -142,7 +147,7 @@ export const readVolumeBackups = Effect.fn("Backups.readVolume")(function* (
   const read = yield* listed(organization.id);
   if (read.state !== "ready") return read satisfies VolumeBackups;
   const held = read.listed.volumes.find((backedUp) => backedUp.volume === volume.origin);
-  return { state: "ready", bucket: bucketOf(read.listed), origin: volume.origin ?? null, backups: held?.backups.map(backupOf) ?? [] } satisfies VolumeBackups;
+  return { state: "ready", bucket: bucketOf(read.listed), origin: volume.origin ?? null, backups: held?.backups.map(backupOf) ?? [], failure: failureOf(read.listed.failed, volume.origin) } satisfies VolumeBackups;
 });
 
 export const readBucketTerms = Effect.fn("Backups.bucketTerms")(function* (actor: Actor, input: { readonly organizationSlug: string }) {
@@ -216,5 +221,5 @@ export const backupsOfVolume = Effect.fn("Backups.ofVolume")(function* (caller: 
   const read = yield* listed(organizationId);
   if (read.state !== "ready") return read satisfies VolumeBackups;
   const held = read.listed.volumes.find((backedUp) => backedUp.volume === volume.origin);
-  return { state: "ready", bucket: bucketOf(read.listed), origin: volume.origin ?? null, backups: held?.backups.map(backupOf) ?? [] } satisfies VolumeBackups;
+  return { state: "ready", bucket: bucketOf(read.listed), origin: volume.origin ?? null, backups: held?.backups.map(backupOf) ?? [], failure: failureOf(read.listed.failed, volume.origin) } satisfies VolumeBackups;
 });
