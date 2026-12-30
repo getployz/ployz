@@ -111,6 +111,7 @@ pub struct ClusterBackups {
 #[serde(deny_unknown_fields)]
 pub struct FailedBackup {
     pub volume: VolumeOrigin,
+    pub bucket: BucketPlace,
     #[ts(type = "number")]
     pub at: u64,
     pub reason: String,

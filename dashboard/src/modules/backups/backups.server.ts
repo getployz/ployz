@@ -57,9 +57,9 @@ export const readBackups = Effect.fn("Backups.read")(function* (actor: Actor, in
   const { ids } = yield* holders(organization.id);
   return yield* Effect.all([
     askHolder(organization.id, ids, (connected, machine) => connected.listBucketBackups(machine, {})),
-    failures(organization.id, ids),
+    failures(organization.id, ids).pipe(Effect.orElseSucceed(() => [])),
   ], { concurrency: "unbounded" }).pipe(
-    Effect.map(([listed, failed]) => overviewOf(listed, failed, environmentLabel)),
+    Effect.map(([listed, failed]) => overviewOf(listed, [...listed.failed ?? [], ...failed], environmentLabel)),
     Effect.orElseSucceed((): BackupsOverview => ({ state: "unreachable" })),
   );
 });

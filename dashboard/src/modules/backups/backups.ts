@@ -57,6 +57,12 @@ export const placeKey = (place: BucketPlace) => `${place.endpoint}${place.bucket
 
 const held = (contents: BucketContents) => contents.state === "read" ? contents.volumes : [];
 
+function lastFailure(failed: readonly FailedBackup[], backups: readonly Backup[]): BackupFailure | null {
+  const last = [...failed].sort((left, right) => right.at - left.at)[0];
+  if (last === undefined || backups.some((backup) => backup.snappedAt > last.at * 1000)) return null;
+  return { at: last.at * 1000, reason: last.reason };
+}
+
 export function overviewOf(listed: ClusterBackups, failed: readonly FailedBackup[], environmentLabel: (namespace: string) => string): BackupsOverview {
   const origins = new Set([
     ...listed.backed_up.map(({ of }) => of.volume),
@@ -73,17 +79,20 @@ export function overviewOf(listed: ClusterBackups, failed: readonly FailedBackup
     volumes: [...origins].map((origin) => {
       const of = listed.named.find(({ volume }) => volume === origin) ?? null;
       const bucket = listed.backed_up.find(({ of }) => of.volume === origin)?.bucket ?? null;
-      const failure = failed.find(({ volume }) => volume === origin);
+      const backups = listed.buckets.flatMap(({ place, contents }) => held(contents).filter(({ volume }) => volume === origin)
+        .flatMap(({ backups }) => backups.map((backup) => backupOf(place, backup))))
+        .sort((left, right) => right.snappedAt - left.snappedAt);
       return {
         origin,
         of,
         environment: of === null ? null : environmentLabel(of.namespace),
         bucket,
         unread: bucket !== null && listed.buckets.some(({ place, contents }) => samePlace(place, bucket) && contents.state === "unread"),
-        backups: listed.buckets.flatMap(({ place, contents }) => held(contents).filter(({ volume }) => volume === origin)
-          .flatMap(({ backups }) => backups.map((backup) => backupOf(place, backup))))
-          .sort((left, right) => right.snappedAt - left.snappedAt),
-        failure: failure === undefined || bucket === null ? null : { at: failure.at * 1000, reason: failure.reason },
+        backups,
+        failure: bucket === null ? null : lastFailure(
+          failed.filter((failure) => failure.volume === origin && samePlace(failure.bucket, bucket)),
+          backups.filter((backup) => samePlace(backup.bucket, bucket)),
+        ),
       };
     }),
   };

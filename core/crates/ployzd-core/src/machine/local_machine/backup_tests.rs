@@ -925,10 +925,11 @@ async fn an_unreadable_backup_or_catalog_hides_and_shifts_no_other_in_the_listin
 #[test]
 fn a_volumes_failure_stays_until_a_backup_lands_or_nothing_is_left_to_back_up() {
     let volume = VolumeOrigin::from_bytes([7; 32]);
+    let bucket = place("backups");
     let mut failed = Vec::new();
     let mut run = |uploaded: Result<Uploaded, UploadError>| {
         if let Some(tried) = tried(&uploaded) {
-            note(&mut failed, volume, SystemTime::UNIX_EPOCH, tried);
+            note(&mut failed, volume, &bucket, SystemTime::UNIX_EPOCH, tried);
         }
         failed.len()
     };

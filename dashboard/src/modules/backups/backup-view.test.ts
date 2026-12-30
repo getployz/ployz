@@ -37,6 +37,12 @@ describe("a volume that changed buckets", () => {
   });
 });
 
-it("says a volume's last backup failed, whatever it backed up before", () => {
-  expect(statusIn(read("new", 1), [{ volume: of.volume, at: 1, reason: "no" }])).toEqual(["Last backup failed"]);
+describe("a volume whose last backup failed", () => {
+  it.each([
+    ["Last backup failed", { bucket: place("new"), at: 2 }],
+    ["Backed up", { bucket: place("new"), at: 0 }],
+    ["Backed up", { bucket: place("old"), at: 2 }],
+  ] satisfies ReadonlyArray<readonly [string, Pick<FailedBackup, "bucket" | "at">]>)("says %s unless a newer backup landed or it changed buckets", (label, failed) => {
+    expect(statusIn(read("new", 1), [{ volume: of.volume, reason: "no", ...failed }])).toEqual([label]);
+  });
 });

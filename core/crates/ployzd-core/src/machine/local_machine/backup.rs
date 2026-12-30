@@ -68,6 +68,7 @@ fn tried(uploaded: &Result<Uploaded, UploadError>) -> Option<Result<(), String>>
 fn note(
     failed: &mut Vec<FailedBackup>,
     volume: VolumeOrigin,
+    bucket: &BucketPlace,
     now: SystemTime,
     tried: Result<(), String>,
 ) {
@@ -75,6 +76,7 @@ fn note(
     if let Err(reason) = tried {
         failed.push(FailedBackup {
             volume,
+            bucket: bucket.clone(),
             at: now
                 .duration_since(SystemTime::UNIX_EPOCH)
                 .map_or(0, |since| since.as_secs()),
@@ -980,7 +982,10 @@ impl LocalMachine {
                 .collect(),
             named: buckets.choices.named.clone(),
             generation,
-            failed: failed().clone(),
+            failed: (failed().iter())
+                .filter(|kept| buckets.of(&kept.volume) == Some(&kept.bucket))
+                .cloned()
+                .collect(),
         })
     }
 
@@ -1062,21 +1067,24 @@ impl LocalMachine {
         let at = (buckets.opened.iter())
             .position(|(at, _)| *at == place)
             .ok_or(BackupError::NoBackup)?;
-        let opened = buckets.opened.remove(at).1?;
         let now = SystemTime::now();
+        let opened = buckets.opened.remove(at).1.inspect_err(|error| {
+            let reason = ployz_core::error_chain::inline(error);
+            note(&mut failed(), volume, &place, now, Err(reason));
+        })?;
         let reservation = self
             .upload(&opened, &keys, volume, &name)
             .settle_and_reserve(&schedule(), now, When::Now)
             .await
             .inspect_err(|error| {
                 let reason = ployz_core::error_chain::inline(error);
-                note(&mut failed(), volume, now, Err(reason));
+                note(&mut failed(), volume, &place, now, Err(reason));
             })
             .map_err(BackupError::from)?;
         let reserved = match reservation {
             Reservation::Reserved(reserved) => reserved,
             Reservation::Skipped { snapped } => {
-                note(&mut failed(), volume, now, Ok(()));
+                note(&mut failed(), volume, &place, now, Ok(()));
                 return Ok(BackupNowDone::UpToDate { snapped });
             }
             Reservation::NothingDue => return Err(BackupError::NotWritten.into()),
@@ -1088,7 +1096,13 @@ impl LocalMachine {
                 .finish(reserved)
                 .await;
             local
-                .after_upload(&opened, &keys, volume, SystemTime::now(), uploaded)
+                .after_upload(
+                    (&place, &opened),
+                    &keys,
+                    volume,
+                    SystemTime::now(),
+                    uploaded,
+                )
                 .await;
             buckets.opened.push((place, Ok(opened)));
             if let Err(error) = local.refresh_holds(&buckets, &mut alone, false).await {
@@ -1154,7 +1168,7 @@ impl LocalMachine {
                 Some(Ok(opened)) => opened,
                 Some(Err(error)) => {
                     let reason = ployz_core::error_chain::inline(error);
-                    note(&mut failed(), *volume, now, Err(reason));
+                    note(&mut failed(), *volume, place, now, Err(reason));
                     continue;
                 }
                 None => continue,
@@ -1163,7 +1177,7 @@ impl LocalMachine {
                 .upload(opened, &keys, *volume, name)
                 .run(&schedule(), now)
                 .await;
-            self.after_upload(opened, &keys, *volume, now, uploaded)
+            self.after_upload((place, opened), &keys, *volume, now, uploaded)
                 .await;
         }
         self.refresh_holds(&buckets, &mut absent, true).await
@@ -1224,14 +1238,14 @@ impl LocalMachine {
 
     async fn after_upload(
         &self,
-        opened: &Opened,
+        (place, opened): (&BucketPlace, &Opened),
         keys: &BackupKeys,
         volume: VolumeOrigin,
         now: SystemTime,
         uploaded: Result<Uploaded, UploadError>,
     ) {
         if let Some(tried) = tried(&uploaded) {
-            note(&mut failed(), volume, now, tried);
+            note(&mut failed(), volume, place, now, tried);
         }
         match uploaded {
             Ok(uploaded) => tracing::info!(%volume, ?uploaded, "a Volume's backup ran"),
