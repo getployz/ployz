@@ -193,7 +193,10 @@ impl Upload<'_> {
         let Some(guid) = snapped.guid.map(SnapshotGuid::get) else {
             return Ok(Uploaded::PoolFull);
         };
-        if snapped.origin != Some(self.backups.volume) {
+        let origin = snapped
+            .origin
+            .unwrap_or_else(|| VolumeOrigin::legacy(self.name));
+        if origin != self.backups.volume {
             return Err(UploadError::Misplaced);
         }
         let chunks = send(

@@ -93,6 +93,32 @@ fn governed(me: &Inspected, spec: Option<&ResolvedServiceSpec>) -> Option<Govern
     })
 }
 
+fn from_before_births(
+    me: &Inspected,
+    spec: &ResolvedServiceSpec,
+) -> Vec<(VolumeOrigin, DockerVolumeName)> {
+    let service = me.labels().and_then(|labels| {
+        let service = ServiceLabels::parse(labels).ok()?;
+        (labels.label(labels::VOLUME_ORIGINS).is_none()
+            && service.kind == ContainerKind::ServiceContainer)
+            .then_some(service.identity)
+    });
+    let writes = me.is_running()
+        && matches!(spec.mode, ServiceMode::Replicated { .. })
+        && service
+            .is_some_and(|service| ployz_core::PreviewNamespace::of(&service.namespace).is_none());
+    if !writes {
+        return Vec::new();
+    }
+    super::holder::exclusive(spec)
+        .into_iter()
+        .filter_map(|name| {
+            let name = DockerVolumeName::parse(name).ok()?;
+            Some((VolumeOrigin::legacy(&name), name))
+        })
+        .collect()
+}
+
 pub fn named_volumes(record: &Record<MachineIds>) -> &[Mount<MachineIds>] {
     match record {
         Record::Held(held) => &held.volumes,
@@ -171,6 +197,24 @@ impl Lifecycle {
         for (id, _) in self.docker.managed_containers().await? {
             if let Some(governed) = self.governed(&id).await? {
                 found.push(governed);
+            }
+        }
+        Ok(found)
+    }
+
+    pub(crate) async fn written_from_before_births(
+        &self,
+    ) -> Result<Vec<(VolumeOrigin, DockerVolumeName)>, Error> {
+        let mut found = Vec::new();
+        for (id, _) in self.docker.managed_containers().await? {
+            let Some(me) = inspect(&self.docker.client, &id.to_string())
+                .await
+                .map_err(inspect::failed)?
+            else {
+                continue;
+            };
+            if let Some(spec) = self.specs.get(&id).await? {
+                found.extend(from_before_births(&me, &spec));
             }
         }
         Ok(found)

@@ -9,7 +9,7 @@ import { FieldError } from "#/components/ui/field";
 import { Spinner } from "#/components/ui/spinner";
 import { useMinute } from "#/hooks/use-minute";
 import { BackupList, type RestoreServer } from "#/modules/backups/backup-list";
-import { BACKUP_NOW_TOAST, bucketName, lastBackupText } from "#/modules/backups/backup-view";
+import { BACKUP_NOW_TOAST, bucketName, failureText, lastBackupText } from "#/modules/backups/backup-view";
 import { backUpNowServerFn } from "#/modules/backups/backups.functions";
 import { backupsKey, volumeBackupsQuery } from "#/modules/backups/backups.queries";
 import { useMemberGate, type RoleGate } from "#/modules/organization/members.queries";
@@ -63,6 +63,7 @@ export function VolumeBackups({ organizationSlug, environment, volumeId, volumeN
         {backUp.isPending ? <Spinner data-icon="inline-start" /> : null}Back up now
       </Button> : null}
     </div>
+    {backups.failure === null ? null : <FieldError>{failureText(backups.failure, now)}</FieldError>}
     {backUp.isError ? <FieldError>{backUp.error.message}</FieldError> : null}
     <BackupList backups={backups.backups} restore={restoreGate.allowed && backups.origin !== null ? {
       organizationSlug, environment, origin: backups.origin, record: backups.bucket.record, volumeName, replaces, servers, taken,

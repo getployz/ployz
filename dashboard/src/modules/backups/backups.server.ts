@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import type { BornVolume, BucketBackups, EnvironmentRef, MachineId, VolumeListing } from "@ployz/sdk";
-import { Effect } from "effect";
+import { Effect, Fiber } from "effect";
 import { readStore } from "#/modules/config-store/config-store.server";
 import { namespaceEnvironments, owners } from "#/modules/config-store/store-lookup.server";
 import type { Actor, Caller } from "#/modules/identity/actor";
@@ -15,7 +15,7 @@ import { dockerVolumeName } from "#/modules/runtime/naming";
 import { heldSealingKey } from "#/modules/sealing/awaited-key";
 import { readSealingRecovery } from "#/modules/sealing/sealing-key.server";
 import { NotFound, Unavailable, Validation } from "#/server/public-error";
-import { type BackedUpVolume, type BackupNowDone, type BackupsOverview, type BucketTerms, type EligibleVolume, type PasskeyBucketApproval, type VolumeBackups, backupOf, bucketOf, eligibleVolumes, withUnprotected } from "./backups";
+import { type BackedUpVolume, type BackupNowDone, type BackupsOverview, type BucketTerms, type EligibleVolume, type PasskeyBucketApproval, type VolumeBackups, backupOf, bucketOf, eligibleVolumes, failureOf, withUnprotected } from "./backups";
 
 export const BACK_UP_REQUIRES = OPERATIONS["volume.backup"].requires;
 
@@ -42,13 +42,18 @@ const listed = Effect.fn("Backups.listed")(function* (organizationId: string) {
   if (asked.length === 0) return { state: "unreachable" } satisfies Listed;
   const opened = yield* (yield* OrganizationRuntime).open(organizationId);
   if (opened.status !== "connected") return { state: "unreachable" } satisfies Listed;
-  const answers = asked.map((machine) => opened.connected.listBucketBackups(machine).pipe(
+  const answers = yield* Effect.forEach(asked, (machine) => opened.connected.listBucketBackups(machine).pipe(
     Effect.map((answer): Listed => ({ state: "ready", listed: answer, global })),
     Effect.catch((error) => rpcErrorCode(error) === "not_found"
       ? Effect.succeed<Listed>({ state: "no_bucket" })
       : Effect.fail(error)),
+    Effect.forkScoped,
   ));
-  return yield* Effect.firstSuccessOf(answers).pipe(Effect.orElseSucceed((): Listed => ({ state: "unreachable" })));
+  const first = yield* Effect.firstSuccessOf(answers.map((answer) => Fiber.join(answer))).pipe(Effect.orElseSucceed((): Listed => ({ state: "unreachable" })));
+  if (first.state !== "ready" || answers.length === 1) return first;
+  const every = yield* Effect.all(answers.map((answer) => Fiber.join(answer).pipe(Effect.timeout("5 seconds"), Effect.orElseSucceed(() => null))), { concurrency: "unbounded" });
+  const failed = every.flatMap((answer) => answer?.state === "ready" ? answer.listed.failed ?? [] : []);
+  return { ...first, listed: { ...first.listed, failed } };
 }, Effect.scoped);
 
 type Label = {
@@ -121,8 +126,9 @@ export const readBackups = Effect.fn("Backups.read")(function* (actor: Actor, in
         environment: label?.environment ?? null,
         volume: label?.live === null || label?.environment === null || label === undefined ? null : { environment: label.environment, ...label.live },
         backups: volume.backups.map(backupOf),
+        failure: failureOf(read.listed.failed, volume.volume),
       };
-    }), eligible),
+    }), eligible, read.listed.failed),
   } satisfies BackupsOverview;
 });
 
@@ -142,7 +148,7 @@ export const readVolumeBackups = Effect.fn("Backups.readVolume")(function* (
   const read = yield* listed(organization.id);
   if (read.state !== "ready") return read satisfies VolumeBackups;
   const held = read.listed.volumes.find((backedUp) => backedUp.volume === volume.origin);
-  return { state: "ready", bucket: bucketOf(read.listed), origin: volume.origin ?? null, backups: held?.backups.map(backupOf) ?? [] } satisfies VolumeBackups;
+  return { state: "ready", bucket: bucketOf(read.listed), origin: volume.origin ?? null, backups: held?.backups.map(backupOf) ?? [], failure: failureOf(read.listed.failed, volume.origin) } satisfies VolumeBackups;
 });
 
 export const readBucketTerms = Effect.fn("Backups.bucketTerms")(function* (actor: Actor, input: { readonly organizationSlug: string }) {
@@ -216,5 +222,5 @@ export const backupsOfVolume = Effect.fn("Backups.ofVolume")(function* (caller: 
   const read = yield* listed(organizationId);
   if (read.state !== "ready") return read satisfies VolumeBackups;
   const held = read.listed.volumes.find((backedUp) => backedUp.volume === volume.origin);
-  return { state: "ready", bucket: bucketOf(read.listed), origin: volume.origin ?? null, backups: held?.backups.map(backupOf) ?? [] } satisfies VolumeBackups;
+  return { state: "ready", bucket: bucketOf(read.listed), origin: volume.origin ?? null, backups: held?.backups.map(backupOf) ?? [], failure: failureOf(read.listed.failed, volume.origin) } satisfies VolumeBackups;
 });
