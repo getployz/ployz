@@ -9,7 +9,8 @@
 //! a ZFS that does not keep `readonly=on` on the received copy, however it is set, and
 //! `props/receive-fails` a receive that fails outright. `props/late`, holding a marker and
 //! a count, makes that marker's dataset appear once the count of dataset listings has run,
-//! as a dataset made between a read and an act. Like ZFS,
+//! as a dataset made between a read and an act. `props/unsynced` holds properties that show
+//! only after a `zpool sync`. Like ZFS,
 //! a command naming a dataset no marker stands for fails with `dataset does not exist`.
 //!
 //! The Trash is the `trash` directory: it stands for `tank/ployz-trash`, and each
@@ -89,6 +90,10 @@ if [ "$name" = zpool ]; then
   # A label scan finds what props/importable lists, and otherwise says so on stderr as ZFS does.
   if [ "$1" = import ]; then
     if [ -e '{props}/importable' ]; then cat '{props}/importable'; else echo 'no pools available to import' >&2; fi
+    exit 0
+  fi
+  if [ "$1" = sync ]; then
+    [ ! -d '{props}/unsynced' ] || cp -R '{props}/unsynced/.' '{props}/'
     exit 0
   fi
   pools() {{ if [ -e '{props}/pools' ]; then cat '{props}/pools'; else printf '{pools}'; fi; }}
@@ -374,6 +379,17 @@ case "$*" in
         fi
       done
     done
+    ;;
+  'list -Hp -t snapshot -o name,guid,userrefs -S createtxg -d 1 '*)
+    require "${{11}}"
+    f='{props}'/"${{11}}/snapshots"
+    h='{props}'/"${{11}}/holds"
+    [ -e "$f" ] || exit 0
+    while IFS="$(printf '\t')" read -r snap guid created; do
+      held=0
+      if [ -e "$h" ]; then held=$(grep -c "^$snap	" "$h" || true); fi
+      printf '%s\t%s\t%s\n' "$snap" "$guid" "$held"
+    done < "$f"
     ;;
   'list -Hp -t snapshot -o name,guid,creation,userrefs -S createtxg -r '*)
     require "${{10}}"
