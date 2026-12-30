@@ -42,7 +42,7 @@ type RulesAsk = Extract<DriveAsk, { kind: "signed_rules" }>;
 /** What a Service's result says when a drive of its branch built nothing. */
 const UNBUILT = {
   no_rule: { state: "failed", reason: "Deploy on push was turned off or changed for this branch. A person has to deploy the Service again." },
-  unlinked: { state: "failed", reason: "Ployz Cloud can't read this repository: the GitHub account that connected it lost access, or the repository was removed. A person has to connect GitHub again." },
+  unlinked: { state: "failed", reason: "Ployz Cloud can't read this repository: the person who connected GitHub lost access, or the repository was removed. An owner of its GitHub account can click Use existing in Organization → GitHub. Then push again." },
   no_branch: { state: "failed", reason: "The branch is gone from GitHub." },
   actions: { state: "unknown", reason: "GitHub Actions builds this branch and deploys it, so its workflow run on GitHub says how it went. To ship again, run the workflow again there." },
 } as const satisfies Record<Unbuilt, Pick<ServiceEnd, "state" | "reason">>;

@@ -3,9 +3,8 @@ title: Build resources and cache
 description: How much memory a build can use, and how to free the disk space its cache takes.
 ---
 
-A server keeps a cache of the builds it ran, in Docker. Builds from GitHub aren't in this release
-(see [How builds work](overview.md)), so a server's cache holds only builds from an earlier
-release.
+A server that [builds your code](overview.md) keeps a cache of its builds in Docker, so the next one
+is faster.
 
 ## Memory a build can use
 

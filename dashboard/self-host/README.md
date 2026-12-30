@@ -4,12 +4,11 @@ Ployz Cloud is the dashboard at ployz.dev. This guide runs your own copy with Do
 [`compose.yml`](compose.yml) and [`.env.example`](.env.example). Your apps run on your servers
 either way: self-hosting moves only the dashboard.
 
-Your servers hold what they run, the versions they ran and your automatic deploy rules. Ployz
+Your servers hold what they run, the versions they ran and which branches deploy on push. Ployz
 Cloud keeps sign-ins, organizations and members, each environment's staged changes, and
 connections to GitHub and your servers in Postgres, and, with the `observe` profile, log and
 metric history in ClickHouse. Its worker deploys only what a person signed: a deploy handed off
-from the dashboard, a push your servers build under a rule, and new images of a tag a rule
-follows.
+from the dashboard, and pushes to a branch they approved.
 
 ```mermaid
 flowchart LR
@@ -78,9 +77,12 @@ GitHub organization:
 | Organization permissions | Members: Read-only |
 | Subscribe to events | Push |
 
-Push lets your servers build each push under an automatic deploy rule; nothing in this release
-signs one yet, see [How builds work](../../docs/user/builds/overview.md). Members lets Ployz Cloud check that
-the person connecting a GitHub organization owns it.
+Push is what makes [each push deploy](../../docs/user/deploy/github.md#deploy-on-push). Members lets
+Ployz Cloud check that the person connecting a GitHub organization owns it.
+
+> [!WARNING]
+> Give the app no permission to write. It must not be able to change code: your Ployz Cloud holds its
+> key, and anyone who can push to a branch that deploys on push can read that service's secrets.
 
 Then generate a private key and a client secret on the app's page, and note its **App ID**, its
 **Client ID**, and its slug, the name in its URL `github.com/apps/<slug>`.

@@ -101,7 +101,6 @@ To bring services back:
    - A service with a volume or a host folder: its data is on the offline server.
    - A service whose built image was only there. Build it again.
    - A service someone had stopped, until you name it: `ployz deploy worker`.
-   - A preview, until its pull request's next push.
 
    With `--yes`, in CI, from a coding agent or the dashboard, a deploy leaves these services
    out. To drop one, run `ployz service rm web`: it deletes its settings for good.

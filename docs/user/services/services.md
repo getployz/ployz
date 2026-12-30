@@ -12,13 +12,13 @@ environment's canvas is a service, and Ployz runs it as one or more replicas on 
 2. Enter a **Name** and the **Image** it runs, and click **Stage service**.
 3. Click **Deploy** in the bottom bar.
 
-To add ready-made software, like a database, click **Add from template** instead: see
+To run your own code, click **Add from GitHub**: see
+[Deploy from GitHub](../deploy/github.md). To add ready-made software, like a database, click **Add from template** instead: see
 [Templates](../cli/templates.md). From the CLI, `ployz service add web --image nginx:1.29-alpine`
 stages a service.
 
 The new service shows **New** on the canvas until you deploy. It has no public address until you
-[generate a domain](domains.md#generate-a-domain). Running a service built from a GitHub
-repository isn't available in this release; see [How builds work](../builds/overview.md).
+[generate a domain](domains.md#generate-a-domain).
 
 ## Find your way around a service
 

@@ -24,7 +24,7 @@ New to Ployz? Follow these steps from a first deploy to real users.
 
 ## Deploy
 
-- [Deploy from GitHub](deploy/github.md): connect GitHub and read repositories; builds from GitHub aren't in this release
+- [Deploy from GitHub](deploy/github.md): add a service from a repository, ship every push, turn it off
 - [Deploy a Docker image](deploy/docker-image.md): public images, new versions, the start command
 - [Deploy your changes](deploy/deployments.md): staged changes, Deploy, approving what runs, deploying from the CLI
 - [Follow a deployment](deploy/follow-a-deployment.md): how a deploy went on each server, old replicas left running
@@ -54,7 +54,7 @@ New to Ployz? Follow these steps from a first deploy to real users.
 
 ## Builds
 
-- [How builds work](builds/overview.md): why builds from GitHub aren't in this release, and what to do meanwhile
+- [How builds work](builds/overview.md): where your code is built, and what to do when a build fails
 - [Build resources and cache](builds/build-resources-and-cache.md): clear a server's build cache
 
 ## Servers

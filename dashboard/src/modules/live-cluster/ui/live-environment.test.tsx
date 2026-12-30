@@ -7,11 +7,9 @@ import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
 import { afterEach, expect, it, vi } from "vitest";
-import { asTestDouble } from "#/lib/test-double";
 import * as drafts from "#/modules/drafts/drafts.functions";
 import type { Staging } from "#/modules/drafts/drafts.server";
 import { containerFixture } from "#/modules/runtime/runtime-rows.test-fixture";
-import { organizationStateQueryOptions } from "#/modules/organization/organization-state.queries";
 import * as approval from "#/modules/passkeys/passkey-approval";
 import { signDeploy } from "../deploy-plan";
 import { Fleet, readNamespace } from "../live-cluster";
@@ -61,7 +59,6 @@ async function openPage(settled: boolean, path = "?details=true", held: { rules:
   const staging = stagingQueryOptions("ada", NAMESPACE).queryKey;
   client.setQueryData(liveNamespaceQuery(fleet, NAMESPACE).queryKey, await readNamespace(fleet, NAMESPACE));
   client.setQueryData(repositoryNamesQuery("ada").queryKey, []);
-  client.setQueryData(organizationStateQueryOptions("ada").queryKey, asTestDouble<never>()({ addFromGithub: true }));
   const stage = (now: Staging) => {
     vi.spyOn(functions, "environmentStagingServerFn").mockResolvedValue(now);
     client.setQueryData(staging, now);

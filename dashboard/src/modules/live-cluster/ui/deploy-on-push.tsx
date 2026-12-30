@@ -9,19 +9,16 @@ import { listNames } from "#/lib/plural";
 import { shortSha } from "#/lib/short-sha";
 import { cn } from "#/lib/utils";
 import { isBuiltImage } from "#/modules/drafts/staged-source";
-import { organizationStateQueryOptions } from "#/modules/organization/organization-state.queries";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import { problemOf } from "#/modules/passkeys/passkey-statement";
 import { formatRelativeTime } from "#/utils/relative-time";
 import { DeployContext } from "../deploy-context";
 import { type BranchRule, signEnd } from "../deploy-on-push";
-import { pushedServicesQueryOptions } from "../deploy-on-push.queries";
+import { pushedServicesQueryOptions, usePushedServices } from "../deploy-on-push.queries";
 import type { LastPush } from "../deploy-on-push.server";
 import { turnOffDeployOnPushServerFn } from "../live-cluster.functions";
 import { useFleet, useLiveCluster, useLiveNamespace } from "../live-cluster-provider";
 import { branchRulesQuery } from "../live-cluster.queries";
-
-const useOffered = (organizationSlug: string) => useQuery(organizationStateQueryOptions(organizationSlug)).data?.addFromGithub === true;
 
 function lastWords({ state, commit, reason, at }: LastPush): string {
   const push = commit === null ? "Last push" : `Last push (${shortSha(commit)})`;
@@ -110,7 +107,7 @@ function TurnOff({ rule, settled, service, tap = TAP }: { rule: BranchRule; sett
     },
     onSuccess: ({ now }) => {
       if (now.state.kind === "off") toast.success(`Pushes to ${source} no longer deploy.`);
-      void queryClient.invalidateQueries({ queryKey: pushedServicesQueryOptions(organizationSlug, rule.namespace, true).queryKey });
+      void queryClient.invalidateQueries({ queryKey: pushedServicesQueryOptions(organizationSlug, rule.namespace).queryKey });
     },
   });
   const why = turnOff.data?.why ?? null;
@@ -180,23 +177,22 @@ function TurnOn({ rule: { rule, repositoryId, repository, branch }, settled }: {
 
 function useBranchRules(namespace: string) {
   const { organizationSlug } = useLiveCluster();
-  const offered = useOffered(organizationSlug);
-  const rules = useQuery({ ...branchRulesQuery(useFleet(), namespace), enabled: offered });
-  const pushed = useQuery(pushedServicesQueryOptions(organizationSlug, namespace, offered)).data ?? [];
+  const rules = useQuery(branchRulesQuery(useFleet(), namespace));
+  const pushed = usePushedServices(organizationSlug, namespace);
   const lastOf = (rule: BranchRule, service: string) => pushed.find((one) =>
     one.service === service && one.repositoryId === rule.repositoryId && one.branch === rule.branch)?.last ?? null;
   const settled = rules.data?.fleet.settled === true;
   const every = rules.data?.rules ?? [];
-  return { offered, every, rules: every.filter((rule) => hasLine(rule, settled)), settled, unread: rules.isError && rules.data === undefined, lastOf };
+  return { every, rules: every.filter((rule) => hasLine(rule, settled)), settled, unread: rules.isError && rules.data === undefined, lastOf };
 }
 
 /** One Service's own branch in the inspector: whether pushes deploy it, how the last one went, and Turn off. */
 export function ServiceDeployOnPush({ namespace, service, tap }: { namespace: string; service: string; tap?: Tap }) {
-  const { offered, every, rules, settled, unread, lastOf } = useBranchRules(namespace);
+  const { every, rules, settled, unread, lastOf } = useBranchRules(namespace);
   const covering = rules.filter((rule) => rule.services.includes(service));
   const installed = useLiveNamespace(namespace).data?.installed ?? [];
   const ended = endedFor(every, service, new Set(installed.filter(({ container }) => isBuiltImage(container.image)).map(({ name }) => name)));
-  if (!offered || (covering.length === 0 && ended === null && !unread)) return null;
+  if (covering.length === 0 && ended === null && !unread) return null;
   return (
     <section className="flex flex-col gap-2">
       <h3 className="text-sm font-semibold">Deploy on push</h3>
@@ -241,8 +237,7 @@ export function EnvironmentDeployOnPush({ namespace }: { namespace: string }) {
 
 /** What Cloud can say of a Service's branch before this visit connects. Nothing here says a branch is off. */
 export function PushedHint({ organizationSlug, namespace, service }: { organizationSlug: string; namespace: string; service: string }) {
-  const offered = useOffered(organizationSlug);
-  const pushed = useQuery(pushedServicesQueryOptions(organizationSlug, namespace, offered)).data ?? [];
+  const pushed = usePushedServices(organizationSlug, namespace);
   return pushed.filter((one) => one.service === service).map((one) => (
     <span key={`${one.repositoryId} ${one.branch}`} className="flex basis-full flex-col gap-1">
       <span>Each push to <Source {...one} /> deploys it.</span>

@@ -41,7 +41,7 @@ export function GithubSettings({ organizationSlug, notice, offer, clearConnectSe
   if (offer !== undefined && data.canManage && !offered.isError) {
     return (
       <SettingsSection id="github" title="GitHub" description="Accounts this organization builds from.">
-        <OfferPicker organizationSlug={organizationSlug} offer={offer} accounts={offered.data} clearConnectSearch={clearConnectSearch} />
+        <OfferPicker organizationSlug={organizationSlug} offer={offer} accounts={offered.data} connected={data.accounts} clearConnectSearch={clearConnectSearch} />
       </SettingsSection>
     );
   }
@@ -168,7 +168,7 @@ function AccountRow({ organizationSlug, account, canManage }: { organizationSlug
             title={`Disconnect ${account.login}?`}
             description={(
               <div className="flex flex-col gap-2">
-                <p>Only this organization loses access. Its builds running on GitHub stop. Other organizations keep it.</p>
+                <p>Only this organization loses access. Pushes to its repositories stop deploying here until you connect it again. What runs now keeps running.</p>
                 {failed !== null ? <p role="alert" className="text-destructive">{failed}</p> : null}
               </div>
             )}
@@ -184,16 +184,21 @@ function AccountRow({ organizationSlug, account, canManage }: { organizationSlug
 
 type OfferAccount = { installationId: number; login: string; avatarUrl: string | null };
 
-function OfferPicker({ organizationSlug, offer, accounts, clearConnectSearch }: {
+function OfferPicker({ organizationSlug, offer, accounts, connected, clearConnectSearch }: {
   organizationSlug: string;
   offer: string;
   accounts: ReadonlyArray<OfferAccount> | undefined;
+  connected: ReadonlyArray<Account>;
   clearConnectSearch: () => void;
 }) {
   const queryClient = useQueryClient();
   const accept = useServerFn(acceptGithubOfferServerFn);
   const [unpicked, setUnpicked] = useState<ReadonlySet<number>>(new Set());
   const [busy, setBusy] = useState(false);
+  const alreadyConnected = (login: string) => {
+    const account = connected.find((one) => one.login === login);
+    return account === undefined ? undefined : account.connectedBy === null ? "Already connected" : `Already connected by ${account.connectedBy}`;
+  };
   const picked = (accounts ?? []).filter((account) => !unpicked.has(account.installationId));
 
   async function connect() {
@@ -220,6 +225,7 @@ function OfferPicker({ organizationSlug, offer, accounts, clearConnectSearch }: 
               pick
               media={<AccountAvatar login={account.login} avatarUrl={account.avatarUrl} />}
               label={account.login}
+              hint={alreadyConnected(account.login)}
               commit="form"
               actions={(
                 <Checkbox

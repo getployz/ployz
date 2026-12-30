@@ -29,7 +29,7 @@ See [deploy/github.md](../../deploy/github.md).
 
 ## ployz github connect
 
-Print the link that connects a GitHub account to this Organization, and wait until it is connected. With --json, or for a coding agent, prints the link at once unless --wait is given. Public repositories need no connection.
+Print the link that connects a GitHub account to this Organization, and wait until it is connected. With --json, or for a coding agent, prints the link at once unless --wait is given. Reading a public repository needs no connection; adding a Service from one does.
 
 ```sh
 ployz github connect [OPTIONS]

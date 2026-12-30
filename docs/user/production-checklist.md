@@ -43,8 +43,8 @@ list. Each item links to the page that does it.
   [When a server goes down](services/scaling.md#when-a-server-goes-down).
 - **No automatic rollbacks.** A failed deploy doesn't undo itself. Your servers keep the last 10
   versions of each service: roll one back with **Roll back to this** in the environment's
-  **History**; see [History and rollback](deploy/history-and-rollback.md). A rollback lasts until
-  your next deploy changes that service.
+  **History**; see [History and rollback](deploy/history-and-rollback.md). It lasts until a
+  push or deploy that changes the service.
 - **No Docker Compose files.** Add each container as its own service.
 - **No autoscaling.** You choose the number of replicas.
 - **Three roles.** An organization has owners, admins and members, with no finer permissions. See

@@ -119,13 +119,13 @@ export const completeGithubConnect = Effect.fn("GithubConnect.complete")(functio
   const chosen = state.existing ? reachable : reachable.filter((installation) => String(installation.id) === requestedInstallationId);
   if (!state.existing && chosen.length === 0) return land({ connect: "not-yours" });
 
-  const linked = new Set((yield* listGithubInstallationsForOrganization(organization.id)).map((row) => row.installationId));
-  if (!state.existing && linked.has(Number(requestedInstallationId))) return land({ connect: "linked" });
-  const unlinked = chosen.filter((installation) => !linked.has(installation.id));
-  if (unlinked.some((installation) => installation.administers === null)) return land({ connect: "failed" });
-  // Past the bound, the next connect offers the rest: linked accounts drop out of `unlinked`.
-  const candidates = unlinked.filter((installation) => installation.administers).slice(0, MAX_OFFERED_INSTALLATIONS);
-  if (candidates.length === 0) return land({ connect: unlinked.length > 0 ? "not-admin" : "none" });
+  const linkedBy = new Map((yield* listGithubInstallationsForOrganization(organization.id)).map((row) => [row.installationId, row.connectedGithubLogin]));
+  const wanted = state.existing ? chosen.filter((installation) => linkedBy.get(installation.id) !== authorized.login) : chosen;
+  // Past the bound, the next connect offers the rest: accounts this login linked drop out of `wanted`.
+  const candidates = wanted.filter((installation) => installation.administers).slice(0, MAX_OFFERED_INSTALLATIONS);
+  const unsaid = wanted.filter((installation) => installation.administers === null);
+  if (unsaid.some((installation) => candidates.length === 0 || !linkedBy.has(installation.id))) return land({ connect: "failed" });
+  if (candidates.length === 0) return land({ connect: wanted.length > 0 ? "not-admin" : "none" });
   for (const installation of candidates) {
     yield* upsertGithubInstallation({
       installationId: installation.id,

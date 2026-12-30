@@ -163,7 +163,7 @@ pub(super) fn group(command: Command) -> Command {
 pub(super) fn connect_command(command: Command) -> Command {
     command
                 .about("Print the link that connects a GitHub account and wait until it is connected")
-                .long_about("Print the link that connects a GitHub account to this Organization, and wait until it is connected. With --json, or for a coding agent, prints the link at once unless --wait is given. Public repositories need no connection.")
+                .long_about("Print the link that connects a GitHub account to this Organization, and wait until it is connected. With --json, or for a coding agent, prints the link at once unless --wait is given. Reading a public repository needs no connection; adding a Service from one does.")
                 .arg(switch("wait", None).help("Wait for the connection, also with --json"))
 }
 

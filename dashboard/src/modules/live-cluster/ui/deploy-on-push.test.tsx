@@ -7,7 +7,6 @@ import { toast } from "sonner";
 import { afterEach, expect, it, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import { containerFixture } from "#/modules/runtime/runtime-rows.test-fixture";
-import { organizationStateQueryOptions } from "#/modules/organization/organization-state.queries";
 import { Fleet } from "../live-cluster";
 import { LiveClusterContext } from "../live-cluster-provider";
 import { pushedServicesQueryOptions } from "../deploy-on-push.queries";
@@ -48,8 +47,7 @@ async function turnOff(after: { readonly holder: Held | null; readonly other: He
   } };
   const success = vi.spyOn(toast, "success");
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  client.setQueryData(organizationStateQueryOptions("ada").queryKey, asTestDouble<never>()({ addFromGithub: true }));
-  client.setQueryData(pushedServicesQueryOptions("ada", NAMESPACE, true).queryKey, []);
+  client.setQueryData(pushedServicesQueryOptions("ada", NAMESPACE).queryKey, []);
   render(
     <QueryClientProvider client={client}>
       <LiveClusterContext.Provider value={{ organizationSlug: "ada", state: { kind: "open", fleet, until: 0 }, connect: () => {}, sealed: new Set() }}>

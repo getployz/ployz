@@ -6,7 +6,7 @@ export type ServiceRef = { readonly namespace: string; readonly service: string 
 /**
  * How one drive left one Service. `live` and `unchanged` both say the commit runs, and `unchanged` that it already did,
  * unless its reason says why the Service was left alone.
- * `unknown` is for a drive whose end nobody saw.
+ * `unknown` is for a drive whose end nobody saw, or one that left a stopped Service alone, and its reason says which.
  */
 export type ServiceEnd = ServiceRef & { readonly state: "live" | "unchanged" | "failed" | "unknown"; readonly reason: string | null };
 

@@ -19,15 +19,12 @@ flowchart LR
 
 ## What you get
 
-Ployz runs Docker images: one your CI builds, or off-the-shelf software. Templates add
+Ployz runs your code from GitHub, live on every push, or any Docker image. Templates add
 databases, Grafana and more in one step. Every server serves https itself, so there's no load
 balancer to rent, and a service can run as several replicas across your servers. Each deploy is
 signed: the dashboard's with your passkey, `ployz deploy`'s with your computer's device key, and a
 push deploy under the rule you signed for it. Your servers check that signature before they run
 anything.
-
-Building straight from a GitHub repository, and deploying on every push, aren't in this release.
-See [How builds work](../builds/overview.md).
 
 ## Who it's for
 

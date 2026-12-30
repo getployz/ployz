@@ -14,19 +14,15 @@ import { toErrorMessage } from "#/lib/error-message";
 import { rootDirOf } from "#/modules/drafts/staged-source";
 import { getGithubReposCollection, type GithubRepositoryView } from "#/modules/github/github.collection";
 import { githubBranchesQueryOptions, githubFoldersQueryOptions, githubRepoAccessQueryOptions } from "#/modules/github/github.queries";
-import { organizationStateQueryOptions } from "#/modules/organization/organization-state.queries";
 import { useLiveCluster } from "../live-cluster-provider";
 import { useStaging } from "../use-staging";
 import { NAME_RULE, SERVICE_NAME } from "../settings-values";
 
 type Props = { namespace: string; taken: ReadonlySet<string> };
 
-/** A new Service built from a GitHub branch, staged until a Deploy signs it. Hidden where Cloud can't sign one yet. */
+/** A new Service built from a GitHub branch, staged until a Deploy signs it. */
 export function AddFromGithub({ namespace, taken }: Props) {
-  const { organizationSlug } = useLiveCluster();
-  const offered = useQuery(organizationStateQueryOptions(organizationSlug)).data?.addFromGithub === true;
   const [open, setOpen] = useState(false);
-  if (!offered) return null;
   return (
     <>
       <Button variant="outline" size="sm" onClick={() => setOpen(true)}>Add from GitHub</Button>
