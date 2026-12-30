@@ -1247,7 +1247,8 @@ impl Session {
         .await
     }
 
-    /// The Cluster's bucket and every backup in it, as `machine` reads them.
+    /// The Cluster's buckets, which Volumes each backs up, and the backups in them unless
+    /// `request` leaves those out, as `machine` reads them.
     ///
     /// # Errors
     ///
@@ -1256,13 +1257,14 @@ impl Session {
     pub async fn list_bucket_backups(
         &self,
         machine: &str,
-    ) -> Result<ployz_core::BucketBackups, RpcError> {
+        request: ployz_core::ListBucketBackupsRequest,
+    ) -> Result<ployz_core::ClusterBackups, RpcError> {
         let client = self.client()?;
         let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
                 .call_shared::<op::ListBucketBackups>(
-                    ployz_core::ListBucketBackupsRequest::default(),
+                    request,
                     Call::once()
                         .to(&target)
                         .within(Deadline::Target(crate::connect::TARGET_RPC_TIMEOUT)),
@@ -1289,6 +1291,33 @@ impl Session {
         self.until_closed(async {
             client
                 .call_shared::<op::BackupNow>(
+                    request,
+                    Call::once()
+                        .to(&target)
+                        .within(Deadline::Target(crate::connect::TARGET_RPC_TIMEOUT)),
+                )
+                .await
+                .map_err(crate::connect::rpc_error)
+        })
+        .await
+    }
+
+    /// Hand `machine` a signed change to which Volumes a bucket backs up, or to the buckets.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] when the session is closed, `machine` is not a
+    /// Machine Target, or the Server refuses.
+    pub async fn change_backups(
+        &self,
+        machine: &str,
+        request: ployz_core::ChangeBackupsRequest,
+    ) -> Result<ployz_core::BackupsChanged, RpcError> {
+        let client = self.client()?;
+        let target = exact_target(&client, machine).await?;
+        self.until_closed(async {
+            client
+                .call_shared::<op::ChangeBackups>(
                     request,
                     Call::once()
                         .to(&target)

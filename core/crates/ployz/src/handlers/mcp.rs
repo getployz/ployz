@@ -75,6 +75,15 @@ const TOOLS: &[Local] = &[
         argv: |input| Ok([vec!["get".to_owned()], optional(input, "path")].concat()),
     },
     Local {
+        name: "volumes",
+        title: "Show Volumes",
+        description: "Every Volume in an Environment: the Services that mount it, its Server, its mirrors and the bucket that backs it up, or none. Only a person adds or removes a backup: ask them to run ployz backup add VOLUME or ployz backup rm VOLUME.",
+        input: || scoped(json!({}), &[]),
+        read_only: true,
+        deploys: false,
+        argv: |_| Ok(vec!["volume".into(), "ls".into()]),
+    },
+    Local {
         name: "diff",
         title: "Show staged changes",
         description: "What is staged in an Environment against what its Servers run, and any change that no longer lands.",

@@ -5,19 +5,22 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Spinner } from "#/components/ui/spinner";
-import { useAddBucket } from "./backups.queries";
-import type { BucketInput } from "./bucket-approval";
+import type { BucketPlace } from "@ployz/sdk";
+import type { BucketInput } from "./backup-approval";
+import { placeKey } from "./backups";
+import { useSetBucket } from "./backups.queries";
 
 const EMPTY: BucketInput = { url: "", region: "auto", accessKeyId: "", secretAccessKey: "" };
 
 export function AddBucketDialog({ organizationSlug, replacing, open, onOpenChange }: {
   organizationSlug: string;
-  replacing: boolean;
+  replacing: BucketPlace | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const add = useAddBucket(organizationSlug);
-  const [fields, setFields] = useState(EMPTY);
+  const add = useSetBucket(organizationSlug);
+  const [typed, setFields] = useState(EMPTY);
+  const fields = replacing === null ? typed : { ...typed, url: placeKey(replacing) };
   const ready = fields.url.trim() !== "" && fields.accessKeyId.trim() !== "" && fields.secretAccessKey.trim() !== "";
   const set = (key: keyof BucketInput) => (event: React.ChangeEvent<HTMLInputElement>) => setFields({ ...fields, [key]: event.target.value });
 
@@ -35,7 +38,7 @@ export function AddBucketDialog({ organizationSlug, replacing, open, onOpenChang
     if (!ready) return;
     add.mutate(fields, {
       onSuccess: () => {
-        toast(replacing ? "Bucket replaced" : "Bucket added");
+        toast(replacing === null ? "Bucket added" : "Key replaced");
         setFields(EMPTY);
         onOpenChange(false);
       },
@@ -46,14 +49,14 @@ export function AddBucketDialog({ organizationSlug, replacing, open, onOpenChang
     <DialogContent>
       <form onSubmit={submit}>
         <DialogHeader>
-          <DialogTitle>{replacing ? "Replace bucket" : "Add bucket"}</DialogTitle>
+          <DialogTitle>{replacing === null ? "Add bucket" : `Replace the key for ${replacing.bucket}`}</DialogTitle>
           <DialogDescription>Your servers encrypt every backup before it leaves them.</DialogDescription>
         </DialogHeader>
         <FieldGroup className="py-4">
-          <Field>
+          {replacing !== null ? null : <Field>
             <FieldLabel htmlFor="bucket-url">Bucket URL</FieldLabel>
             <Input id="bucket-url" required placeholder="https://<account>.r2.cloudflarestorage.com/backups" value={fields.url} onChange={set("url")} />
-          </Field>
+          </Field>}
           <Field>
             <FieldLabel htmlFor="bucket-region">Region</FieldLabel>
             <Input id="bucket-region" value={fields.region} onChange={set("region")} />

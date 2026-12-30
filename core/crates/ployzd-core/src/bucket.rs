@@ -162,10 +162,14 @@ impl Bucket {
     }
 
     pub(crate) async fn volumes(&self) -> Result<Vec<VolumeOrigin>, BucketError> {
-        let listed = self
-            .store
-            .list_with_delimiter(Some(&Path::from(VOLUMES_PREFIX)))
-            .await?;
+        let prefix = Path::from(VOLUMES_PREFIX);
+        let listed = match self.store.list_with_delimiter(Some(&prefix)).await {
+            Ok(listed) => listed,
+            Err(maybe_a_refused_key) => {
+                self.read(&key_copy_key()).await?;
+                return Err(maybe_a_refused_key.into());
+            }
+        };
         Ok(listed
             .common_prefixes
             .iter()

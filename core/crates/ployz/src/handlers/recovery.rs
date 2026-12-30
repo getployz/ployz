@@ -65,7 +65,7 @@ pub(super) fn rotate_command(command: Command) -> Command {
     base(command, "Make a new recovery code")
         .long_about(
             "Wraps the Sealing Key under a fresh code, stores that backup in Cloud, or signed \
-         out in the Cluster's backup bucket, then prints the code once. The old code stops \
+         out in each of the Cluster's backup buckets, then prints the code once. The old code stops \
          working there. Runs on the Server or over --connect; never through Cloud.",
         )
         .arg(switch("show-recovery-code", None).help("Print the recovery code under --json"))
@@ -262,7 +262,7 @@ fn rotate_for(
         "ployz recovery rotate",
     ))?;
     let Some(credential) = credential else {
-        let (public_key, code) = runtime.block_on(rotate_in_bucket(&mut client))?;
+        let (public_key, code) = runtime.block_on(rotate_in_bucket(root, &mut client))?;
         return print_code(public_key, &code, KEEP_THE_CODE, out);
     };
     let (public_key, code) = runtime.block_on(async {
@@ -304,18 +304,27 @@ fn rotate_for(
                 Call::converging().waiting(Wait::standard()),
             )
             .await;
-        if let Err(error) = kept {
-            ui::warn(format!(
-                "Keep your old recovery code too: the backup bucket still holds the Sealing Key under it ({error}). To move the bucket to a new code, run {} again.",
-                Rerun::again(root).line()
-            ));
+        match kept {
+            Ok(KeyCopyKept::Written | KeyCopyKept::NoBucket) => {}
+            Ok(KeyCopyKept::Partly { first_failure }) => warn_keep_old_code(root, &first_failure),
+            Err(error) => warn_keep_old_code(root, &error.to_string()),
         }
         Ok((wrapped.public_key, code))
     })?;
     print_code(public_key, &code, KEEP_THE_CODE, out)
 }
 
-async fn rotate_in_bucket(client: &mut Client) -> Result<(SealingPublicKey, RecoveryCode), Error> {
+fn warn_keep_old_code(root: &ArgMatches, why: &str) {
+    ui::warn(format!(
+        "Keep your old recovery code too: a backup bucket may still hold the Sealing Key under it ({why}). To move every bucket to a new code, run {} again.",
+        Rerun::again(root).line()
+    ));
+}
+
+async fn rotate_in_bucket(
+    root: &ArgMatches,
+    client: &mut Client,
+) -> Result<(SealingPublicKey, RecoveryCode), Error> {
     require(client, KEEP_KEY_COPY_CAPABILITY, "ployz recovery rotate").await?;
     let code = RecoveryCode::generate();
     let wrapped = wrap_sealing_key(client, &code).await?;
@@ -327,14 +336,20 @@ async fn rotate_in_bucket(client: &mut Client) -> Result<(SealingPublicKey, Reco
             },
             Call::converging().waiting(Wait::standard()),
         )
-        .await?;
+        .await
+        .map_err(Error::from);
     match kept {
-        KeyCopyKept::Written => Ok((wrapped.public_key, code)),
-        KeyCopyKept::NoBucket => Err(Error::conflict(
-            "Signed out, ployz recovery rotate moves the backup bucket's copy, and this \
-             Cluster has no bucket; nothing was rotated. Sign in first.",
-        )),
+        Ok(KeyCopyKept::Written) => {}
+        Ok(KeyCopyKept::Partly { first_failure }) => warn_keep_old_code(root, &first_failure),
+        Ok(KeyCopyKept::NoBucket) => {
+            return Err(Error::conflict(
+                "Signed out, ployz recovery rotate moves the copies in backup buckets, and this \
+                 Cluster has no bucket; nothing was rotated. Sign in first.",
+            ));
+        }
+        Err(maybe_written) => warn_keep_old_code(root, &maybe_written.to_string()),
     }
+    Ok((wrapped.public_key, code))
 }
 
 pub(crate) fn print_code(
@@ -587,7 +602,7 @@ mod tests {
     use std::io::Cursor;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     use ployz_core::{
@@ -679,7 +694,7 @@ mod tests {
         machine_id: MachineId,
         requests: Arc<AtomicUsize>,
         recoveries: Arc<Mutex<Vec<Option<SealingKeyBackup>>>>,
-        has_bucket: Arc<AtomicBool>,
+        keep_answer: Arc<Mutex<Result<KeyCopyKept, RpcErrorCode>>>,
         kept: Arc<Mutex<Vec<KeepKeyCopyRequest>>>,
         _runtime: tokio::runtime::Runtime,
     }
@@ -727,15 +742,15 @@ mod tests {
         let counted = requests.clone();
         let recoveries = Arc::new(Mutex::new(Vec::new()));
         let seen = recoveries.clone();
-        let has_bucket = Arc::new(AtomicBool::new(false));
-        let bucket = has_bucket.clone();
+        let keep_answer = Arc::new(Mutex::new(Ok(KeyCopyKept::NoBucket)));
+        let answer = keep_answer.clone();
         let kept = Arc::new(Mutex::new(Vec::new()));
         let keeps = kept.clone();
         let wrapped_under = Arc::new(Mutex::new(None::<RecoveryCode>));
         let runtime = unix_daemon_describing(&socket, contract, move |body| {
             counted.fetch_add(1, Ordering::SeqCst);
             let seen = seen.clone();
-            let has_bucket = bucket.clone();
+            let answer = answer.clone();
             let keeps = keeps.clone();
             let wrapped_under = wrapped_under.clone();
             async move {
@@ -744,11 +759,13 @@ mod tests {
                 }
                 if let RpcRequestBody::KeepKeyCopy(request) = body {
                     keeps.lock().unwrap().push(request);
-                    return Ok(RpcResponse::from(if has_bucket.load(Ordering::SeqCst) {
-                        KeyCopyKept::Written
-                    } else {
-                        KeyCopyKept::NoBucket
-                    }));
+                    return Ok(match answer.lock().unwrap().clone() {
+                        Ok(kept) => RpcResponse::from(kept),
+                        Err(code) => RpcResponse::from(ployz_core::RpcError::caused(
+                            code,
+                            &std::io::Error::other("the answer was lost"),
+                        )),
+                    });
                 }
                 if let RpcRequestBody::WrapSealingKey(request) = body {
                     if !capabilities.contains(&WRAP_SEALING_KEY_CAPABILITY) {
@@ -792,7 +809,7 @@ mod tests {
             machine_id,
             requests,
             recoveries,
-            has_bucket,
+            keep_answer,
             kept,
             _runtime: runtime,
         }
@@ -1124,25 +1141,36 @@ mod tests {
     #[test]
     fn signed_out_rotate_moves_the_buckets_copy_without_cloud() {
         let dir = config_dir(None, "");
-        let daemon = daemon(dir.path(), key(1), true);
-        daemon.has_bucket.store(true, Ordering::SeqCst);
-        let root = root(dir.path(), Some(&daemon.socket), ROTATE);
-        let before = super::super::backup::now_secs();
-
-        let (result, printed) = rotate_json(&root);
-
-        result.unwrap();
-        let printed = printed.unwrap();
-        RecoveryCode::parse(&dashless(
-            printed.get("recoveryCode").unwrap().as_str().unwrap(),
-        ))
-        .unwrap();
-        let kept = daemon.kept.lock().unwrap();
-        let [kept] = kept.as_slice() else {
-            panic!("expected one KeepKeyCopy: {kept:?}");
+        let one_missed = KeyCopyKept::Partly {
+            first_failure: "refused".into(),
         };
-        assert_eq!(kept.backup, wrapped_backup());
-        assert!(kept.generation >= before, "{}", kept.generation);
+        for answer in [
+            Ok(KeyCopyKept::Written),
+            Ok(one_missed),
+            Err(RpcErrorCode::Internal),
+            Err(RpcErrorCode::Conflict),
+        ] {
+            let daemon = daemon(dir.path(), key(1), true);
+            *daemon.keep_answer.lock().unwrap() = answer;
+            let root = root(dir.path(), Some(&daemon.socket), ROTATE);
+            let before = super::super::backup::now_secs();
+
+            let (result, printed) = rotate_json(&root);
+
+            result.unwrap();
+            let printed = printed.unwrap();
+            RecoveryCode::parse(&dashless(
+                printed.get("recoveryCode").unwrap().as_str().unwrap(),
+            ))
+            .unwrap();
+            let kept = daemon.kept.lock().unwrap();
+            let [kept] = kept.as_slice() else {
+                panic!("expected one KeepKeyCopy: {kept:?}");
+            };
+            assert_eq!(kept.backup, wrapped_backup());
+            assert!(kept.generation >= before, "{}", kept.generation);
+            std::fs::remove_file(&daemon.socket).unwrap();
+        }
     }
 
     #[test]

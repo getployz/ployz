@@ -114,6 +114,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "refused legibly: nothing sends a backup bucket yet; Cloud must send it only to a Server advertising it, and an older daemon refuses the unknown call",
     ),
     (
+        "ployz.backup.change.v1",
+        "gated: `ployz backup add` and `ployz backup rm` read the contract first and name a Server that lacks it",
+    ),
+    (
         "ployz.backup.now.v1",
         "refused legibly: nothing sends Back up now yet; Cloud must send it only to a Server advertising it, and an older daemon refuses the unknown call",
     ),

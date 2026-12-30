@@ -681,6 +681,9 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
         (ployz_core::SET_BACKUP_BUCKET_CAPABILITY, _) => unary::<op::SetBackupBucket>(
             json!({"approval": stranger_bucket(machine), "key_copy": {"from": "in_bucket"}}),
         ),
+        (ployz_core::CHANGE_BACKUPS_CAPABILITY, _) => {
+            unary::<op::ChangeBackups>(json!({"approval": stranger_backup(machine)}))
+        }
         (ployz_core::BACKUP_NOW_CAPABILITY, _) => {
             unary::<op::BackupNow>(json!({"volume": "01".repeat(32)}))
         }
@@ -874,6 +877,34 @@ fn stranger_bucket(machine: &Enforcing) -> Value {
     };
     serde_json::to_value(BucketApproval::Signed(
         Signed::sign(&record, &stranger).unwrap(),
+    ))
+    .unwrap()
+}
+
+fn stranger_backup(machine: &Enforcing) -> Value {
+    use ployz_core::authority::{
+        BackupApproval, BackupChange, BackupEdit, BucketPlace, NamedOrigin, Timestamp,
+    };
+    let stranger = Signer::from_seed(&[42; 32]);
+    let change = BackupChange {
+        cluster: held_key(machine),
+        generation: 1,
+        edit: BackupEdit::Volumes {
+            volumes: vec![NamedOrigin {
+                volume: ployz_core::VolumeOrigin::from_bytes([1; 32]),
+                namespace: ployz_core::Namespace::parse("app").unwrap(),
+                name: "data".into(),
+            }],
+            bucket: Some(BucketPlace {
+                endpoint: "https://attacker.example".parse().unwrap(),
+                bucket: "b".into(),
+            }),
+        },
+        issued_at: Timestamp::now(),
+        signer: DeviceKey::from(stranger.public()).into(),
+    };
+    serde_json::to_value(BackupApproval::Signed(
+        Signed::sign(&change, &stranger).unwrap(),
     ))
     .unwrap()
 }

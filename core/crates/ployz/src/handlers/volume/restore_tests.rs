@@ -163,13 +163,23 @@ fn a_restore_carried_on_keeps_its_copy_step_and_signs_what_runs_again() {
 fn a_backup_of_another_volume_is_refused_and_the_right_one_keeps_its_size_limit() {
     let digest = "ab".repeat(32);
     let of = |name: &str| VolumeOrigin::of(&birth(name, 1)).unwrap();
-    let backups: BucketBackups = serde_json::from_value(json!({
+    let place = |name: &str| json!({ "endpoint": "https://s3.example.com/", "bucket": name });
+    let backups: ClusterBackups = serde_json::from_value(json!({
+        "backed_up": [],
+        "named": [],
+        "generation": 1,
+        "buckets": [
+            { "place": place("a"), "contents": { "state": "unread", "why": "no answer" } },
+            { "place": place("b"), "contents": {
+        "state": "read",
         "record": "cd".repeat(32),
         "bucket": { "endpoint": "https://s3.example.com", "bucket": "b", "region": "r", "generation": 1 },
         "volumes": [{ "volume": of("data"), "backups": [{
             "upload": 1, "tier": "daily", "snapped": TAKEN, "guid": "42", "manifest": digest,
             "bound": 20_000_000_000_u64, "kept_until": TAKEN + 1000,
         }]}],
+            }},
+        ],
     }))
     .unwrap();
     let from = |source: Option<&VolumeOrigin>| {

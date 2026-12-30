@@ -15,7 +15,7 @@
 //! The bucket slices have no withdrawal. Their `Set(1)` is an approval from a Device that
 //! may lose trust, learned by each Server when it arrives. Trust decides only whether an
 //! approval counts when read, never whether it is admitted. In the install slice a Server
-//! installs the lone approval it reads (`raise_held_bucket`), and that exact record keeps
+//! installs the lone approval it reads (`raise_held_buckets`), and that exact record keeps
 //! counting in its reads once its Device leaves (`bucket_approval(installed)`), though not
 //! in its writes. Any other record counts only while its Device is trusted, a later one
 //! from the same Device included, so a Server that never installed a record cannot take it
@@ -777,7 +777,7 @@ impl Settings {
         })
     }
 
-    /// `raise_held_bucket`: the Server takes the lone approval it reads as its own.
+    /// `raise_held_buckets`: the Server takes the lone approval it reads as its own.
     fn install(self, state: &State, server: Server) -> Option<State> {
         let heads = state.heads(server);
         let [(id, fact)] = *heads.as_slice() else {

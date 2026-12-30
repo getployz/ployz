@@ -3,7 +3,7 @@ import { type QueryClient, queryOptions, skipToken } from "@tanstack/react-query
 import type { RowOp, RuntimeChange } from "@ployz/sdk";
 import { listGithubRepositoriesServerFn } from "#/modules/github/github.functions";
 import { type BranchRules, readBranchRules } from "./deploy-on-push";
-import { ANSWER_MS, ask, type Fleet, type LiveNamespace, readNamespace, readNamespaces, within } from "./live-cluster";
+import { ANSWER_MS, ask, type Fleet, type LiveNamespace, readNamespace, readNamespaces, readVolumes, within } from "./live-cluster";
 import { readHeldRules, type RepositoryName } from "./push-rules";
 import { readVersions } from "./service-versions";
 
@@ -27,6 +27,14 @@ export const liveNamespacesQuery = (fleet: Fleet | null) => queryOptions({
   placeholderData: shownUntilRead(fleet),
   staleTime: READ_EVERY_MS * 3,
   refetchInterval: READ_EVERY_MS * 3,
+  structuralSharing: false,
+});
+
+export const liveVolumesQuery = (fleet: Fleet | null) => queryOptions({
+  queryKey: ["live-volumes", fleet] as const,
+  queryFn: fleet === null ? skipToken : () => readVolumes(fleet),
+  placeholderData: shownUntilRead(fleet),
+  staleTime: READ_EVERY_MS * 3,
   structuralSharing: false,
 });
 

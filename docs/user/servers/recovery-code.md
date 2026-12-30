@@ -55,15 +55,15 @@ ployz recovery rotate --connect ssh://root@203.0.113.10
 
 Give it a server that runs your services, not one marked **Needs access** or showing **Sealed values are locked**.
 It prints a new code; from then on only that code opens Ployz Cloud's backup, or signed out,
-the [bucket's copy](#recover-from-your-backup-bucket). Run it in a terminal: with no terminal to show the code, it refuses and changes nothing.
+the [copies in your buckets](#recover-from-your-backup-bucket). Run it in a terminal: with no terminal to show the code, it refuses and changes nothing.
 Keep it away from your servers, and rotate it if someone may have seen it.
 
 ## Recover from your backup bucket
 
-A [backup bucket](../services/backups.md) keeps copies of the key beside your backups: one
+Each [backup bucket](../services/backups.md) keeps copies of the key beside your backups: one
 under `ployz/sealing-key-copies/` for each computer and passkey that holds one, written each
-time backups run, and one locked with your recovery code. Recovering from the bucket without
-Ployz Cloud takes the code and the bucket's access key. When the bucket's region isn't `auto`, pass `--bucket-region` to `ployz server add`,
+time backups run, and one locked with your recovery code. Recovering without Ployz Cloud
+takes the code and one bucket's access key. When the bucket's region isn't `auto`, pass `--bucket-region` to `ployz server add`,
 `ployz recover` and `ployz backup adopt`.
 
 Use the same release line that wrote the bucket. A 0.4 recovery code and
@@ -86,7 +86,7 @@ a connection through Ployz Cloud can't.
    ployz recover --bucket https://<endpoint>/<bucket>
    ```
 
-3. Use the bucket from this cluster, and see what it holds.
+3. Use the bucket from this cluster, and see what it holds. Do this for each bucket you had.
 
    ```sh
    ployz backup adopt https://<endpoint>/<bucket> --context recovered
@@ -95,8 +95,8 @@ a connection through Ployz Cloud can't.
 
 Then [restore a backup](../services/backups.md#restore-a-backup) to a service that runs there.
 
-`ployz recovery rotate` moves the bucket's copy to the new code too. If it can't, it says to keep
-your old code as well. Signed out, it leaves Ployz Cloud's backup on the old code.
+`ployz recovery rotate` moves every bucket's copy to the new code too. If it can't reach one, it
+names it: keep your old code too. Signed out, it leaves Ployz Cloud's backup on the old code.
 
 ## When sealed values are locked
 
@@ -179,7 +179,7 @@ copy. Even an organization with no sealed values can have a database backup that
 
 Cloud keeps the old recovery copies until the new server finishes enrollment
 with a different key and a new backup. It then removes the backup and recovery
-copies for the old key. Files in an existing backup bucket stay there. Keep the
+copies for the old key. Files in your backup buckets stay there. Keep the
 old recovery code and bucket credentials if you might need those backups.
 
 If the connection dropped before you saw the code, check **Servers**. If

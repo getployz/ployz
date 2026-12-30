@@ -33,6 +33,9 @@ export function placeOf(namespace: string): Place;
 /** The ID a Sealed value and a key's place name `namespace`'s Environment by, the same on every client. */
 export function environmentId(namespace: string): string;
 
+/** Which data Docker Volume `volume` holds when a Service mounts it with `birth`, or with none: what a backup of it is kept under. */
+export function volumeOrigin(volume: string, birth: VolumeBirth | null): string;
+
 /** Land `patch` on the specs of every copy the Servers that answered run in its Namespace, the way `ployz deploy` does. `complete` says every Server answered. `copies` are the copies `installed` came from, stopped ones too: a target is settled only once enough of them serve, and never without them. `lastRan` is what the Servers that didn't answer last ran, or null when nobody knows: a new Service deploys past them unless one ran its name or a hostname of it. `handed` are the Patches already deployed from this staging, the newest last: a value one of them set is what the next edit of its field counts from, landed yet or not. A conflict names an edit whose base someone else moved, copies that run different specs, or a Service no Server runs; nothing deploys while one stands. */
 export function overlayPatch(patch: Patch, installed: ReadonlyArray<ResolvedServiceSpec>, complete: boolean, copies: ReadonlyArray<ContainerObservation>, lastRan?: PatchLastRan | null, handed?: ReadonlyArray<Patch>): PatchOverlay;
 

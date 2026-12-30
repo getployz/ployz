@@ -323,3 +323,37 @@ async fn a_resumed_upload_never_replaces_the_manifest_its_listed_attempt_names()
         published.as_slice()
     );
 }
+
+#[tokio::test]
+async fn a_volume_moved_to_another_bucket_never_reuses_the_name_of_a_snapshot_it_still_holds() {
+    let keys = keys();
+    let (first, second) = (Bucket::in_memory(), Bucket::in_memory());
+    let mut names = Vec::new();
+    for (bucket, later) in [
+        (&first, 0),
+        (&second, 5),
+        (&first, 6),
+        (&first, 7),
+        (&second, 8),
+    ] {
+        let backups = VolumeBackups {
+            bucket,
+            keys: &keys,
+            volume: VolumeOrigin::from_bytes([1; 32]),
+        };
+        let reservation = backups
+            .reserve(
+                &Schedule::FIXED,
+                at(START) + Duration::from_millis(later),
+                When::Now,
+                |_| Since::Written,
+            )
+            .await
+            .unwrap();
+        names.push(crate::backup_upload::snapshot_of(
+            reserved(reservation).upload,
+        ));
+    }
+    let distinct: std::collections::BTreeSet<_> = names.iter().collect();
+    assert_eq!(distinct.len(), names.len(), "{names:?}");
+}

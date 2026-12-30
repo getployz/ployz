@@ -6,7 +6,7 @@ use ployz_core::{
 use super::*;
 use crate::machine::{KeyChangeHeld, RecordOwner, test_support::founder};
 use crate::test_dir::TestDir;
-use ployz_core::authority::KeyRef;
+use ployz_core::authority::{BackupApproval, KeyRef};
 
 fn device() -> Signer {
     Signer::from_seed(&[7; 32])
@@ -158,15 +158,22 @@ fn a_bucket_at_a_plain_http_endpoint_is_refused() {
     ));
 }
 
+fn floor(data_dir: &Path) -> HeldBucket {
+    let place = record(SealingKey::generate().public_key(), 1).place();
+    read_held(data_dir).unwrap().bucket(&place).unwrap().clone()
+}
+
 #[test]
 fn the_held_generation_survives_a_restart_and_refuses_an_older_or_forked_record() {
     let key = SealingKey::generate();
     let dir = TestDir::new("backup-bucket");
     std::fs::create_dir_all(&dir.0).unwrap();
     let (_, newer) = offer(&key, &signed(&record(key.public_key(), 3), &device()), None).unwrap();
-    keep_held(&dir.0, &newer.held).unwrap();
+    let mut floors = TakenWhileTrusted::default();
+    floors.keep(newer.held);
+    keep_held(&dir.0, &floors).unwrap();
 
-    let held = read_held(&dir.0).unwrap().unwrap();
+    let held = floor(&dir.0);
     let older = signed(&record(key.public_key(), 2), &device());
     assert!(matches!(
         offer(&key, &older, Some(&held)),
@@ -187,47 +194,53 @@ fn the_held_generation_survives_a_restart_and_refuses_an_older_or_forked_record(
     ));
 }
 
-#[test]
-fn backups_open_only_the_current_setting_and_never_fall_back_to_the_held_floor() {
-    let key = SealingKey::generate();
+#[tokio::test]
+async fn backups_open_only_the_current_setting_and_never_fall_back_to_the_held_floor() {
     let dir = TestDir::new("backup-setting");
-    std::fs::create_dir_all(&dir.0).unwrap();
-    let second = signed(&record(key.public_key(), 2), &device());
-    assert!(matches!(
-        raise(None, &key, &dir.0),
-        Err(BackupError::NoBucket)
-    ));
-    assert_eq!(
-        raise(Some(&second), &key, &dir.0).unwrap().held.generation,
-        2
-    );
-    assert_eq!(read_held(&dir.0).unwrap().unwrap().generation, 2);
+    let mut store = founder(&dir.0, "entry");
+    store.approve_device(device().public().into()).unwrap();
+    let local =
+        LocalMachine::new(RecordOwner::spawn(store).unwrap()).without_docker_or_volume_plugin();
+    let key = local.sealing_for_backups().unwrap();
+    let approvals = [1, 2, 3].map(|at| signed(&record(key.public_key(), at), &device()));
+    let hold = |approval: &BucketApproval| {
+        let mut held = TakenWhileTrusted::default();
+        held.keep(offer(&key, approval, None).unwrap().1.held);
+        keep_held(&dir.0, &held).unwrap();
+    };
+    let [first, second, third] = &approvals;
 
-    let third = signed(&record(key.public_key(), 3), &device());
-    assert_eq!(
-        raise(Some(&third), &key, &dir.0).unwrap().held.generation,
-        3
-    );
     assert!(matches!(
-        raise(None, &key, &dir.0),
-        Err(BackupError::NoBucket)
+        raised(&local).await,
+        Err(Error::Backup(BackupError::NoBucket))
     ));
+    hold(first);
     assert!(matches!(
-        raise(Some(&second), &key, &dir.0),
-        Err(BackupError::Older {
+        raised(&local).await,
+        Err(Error::Backup(BackupError::NoBucket))
+    ));
+    local.publish_bucket(second.clone()).await.unwrap();
+    assert_eq!(raised(&local).await.unwrap(), *second);
+    assert_eq!(floor(&dir.0).generation, 2);
+
+    let rotated = local.raise(SealingKey::generate()).unwrap();
+    assert!(rotated.usable().next().is_none());
+    assert_eq!(floor(&dir.0).generation, 2);
+
+    hold(&signed(&record(key.public_key(), 2), &device()));
+    assert!(matches!(
+        raised(&local).await,
+        Err(Error::Backup(BackupError::Forked(2)))
+    ));
+    hold(third);
+    assert!(matches!(
+        raised(&local).await,
+        Err(Error::Backup(BackupError::Older {
             held: 3,
             offered: 2
-        })
+        }))
     ));
-    let mut redirected = record(key.public_key(), 3);
-    redirected.bucket = "elsewhere".into();
-    assert!(matches!(
-        raise(Some(&signed(&redirected, &device())), &key, &dir.0),
-        Err(BackupError::Forked(3))
-    ));
-    let rotated = SealingKey::generate();
-    assert!(raise(Some(&third), &rotated, &dir.0).is_err());
-    assert_eq!(read_held(&dir.0).unwrap().unwrap().generation, 3);
+    assert_eq!(floor(&dir.0).generation, 3);
 }
 
 #[tokio::test]
@@ -475,10 +488,10 @@ async fn a_cluster_re_adds_and_retries_its_own_bucket() {
 }
 
 async fn raised(local: &LocalMachine) -> Result<BucketApproval, Error> {
-    local
-        .raise_held_bucket()
-        .await
-        .map(|(opened, _)| opened.held.approval)
+    let buckets = local.raise_held_buckets().await?;
+    let [(_, opened)] =
+        <[_; 1]>::try_from(buckets.opened).map_err(|_| Error::from(BackupError::NoBucket))?;
+    opened.map(|opened| opened.held.approval)
 }
 
 async fn remove_device(local: &LocalMachine, by: &Signer) {
@@ -540,6 +553,280 @@ async fn a_server_keeps_the_bucket_it_installed_after_the_approving_device_is_re
     assert!(matches!(
         raised(&local).await,
         Err(Error::SettingConflict(_))
+    ));
+}
+
+fn cluster_of(dir: &TestDir, signers: &[&Signer]) -> LocalMachine {
+    let mut store = founder(&dir.0, "entry");
+    for signer in signers {
+        store.approve_device(signer.public().into()).unwrap();
+    }
+    LocalMachine::new(RecordOwner::spawn(store).unwrap()).without_docker_or_volume_plugin()
+}
+
+fn place(bucket: &str) -> BucketPlace {
+    BucketPlace {
+        endpoint: "https://account.r2.cloudflarestorage.com".parse().unwrap(),
+        bucket: bucket.into(),
+    }
+}
+
+async fn add_bucket(local: &LocalMachine, name: &str, by: &Signer, sealed_to: SealingPublicKey) {
+    let cluster = local.record().membership_cluster.unwrap();
+    let mut record = record(cluster, 1);
+    record.bucket = name.into();
+    record.credentials = credentials(sealed_to, PlatformPurpose::BackupBucket);
+    record.signer = SignerKey::Device(by.public().into());
+    local.publish_bucket(signed(&record, by)).await.unwrap();
+}
+
+fn origin(byte: u8) -> VolumeOrigin {
+    VolumeOrigin::from_bytes([byte; 32])
+}
+
+fn volumes(origins: &[u8], bucket: Option<&str>) -> BackupEdit {
+    BackupEdit::Volumes {
+        volumes: (origins.iter())
+            .map(|byte| NamedOrigin {
+                volume: origin(*byte),
+                namespace: ployz_core::Namespace::parse("app").unwrap(),
+                name: format!("data{byte}"),
+            })
+            .collect(),
+        bucket: bucket.map(place),
+    }
+}
+
+fn choice(local: &LocalMachine, generation: u64, edit: BackupEdit, by: &Signer) -> BackupApproval {
+    let change = ployz_core::authority::BackupChange {
+        cluster: local.record().membership_cluster.unwrap(),
+        generation,
+        edit,
+        issued_at: Timestamp::now(),
+        signer: SignerKey::Device(by.public().into()),
+    };
+    BackupApproval::Signed(Signed::sign(&change, by).unwrap())
+}
+
+async fn choose(local: &LocalMachine, approval: BackupApproval) -> Result<(), BackupError> {
+    let changed = local
+        .change_backups(ChangeBackupsRequest { approval })
+        .await;
+    changed.map(|_| ()).map_err(|error| {
+        let Error::Backup(refused) = error else {
+            panic!("{error}");
+        };
+        refused
+    })
+}
+
+async fn bucket_of(local: &LocalMachine, byte: u8) -> Option<BucketPlace> {
+    let buckets = local.raise_held_buckets().await.unwrap();
+    buckets.of(&origin(byte)).cloned()
+}
+
+#[tokio::test]
+async fn a_bucket_backs_up_only_the_volumes_a_trusted_person_put_there() {
+    let dir = TestDir::new("backup-choices");
+    let local = cluster_of(&dir, &[&device()]);
+    let key = local.sealing_for_backups().unwrap().public_key();
+    add_bucket(&local, "a", &device(), key).await;
+    add_bucket(&local, "b", &device(), key).await;
+    let by = &device();
+    assert_eq!(bucket_of(&local, 1).await, None);
+
+    let to_a = choice(&local, 5, volumes(&[1, 2], Some("a")), by);
+    choose(&local, to_a.clone()).await.unwrap();
+    choose(&local, to_a.clone()).await.unwrap();
+    assert_eq!(bucket_of(&local, 1).await, Some(place("a")));
+    assert_eq!(bucket_of(&local, 2).await, Some(place("a")));
+    assert_eq!(bucket_of(&local, 3).await, None);
+
+    let stranger = Signer::from_seed(&[42; 32]);
+    let elsewhere = choice(&local, 6, volumes(&[1], Some("b")), &stranger);
+    assert!(matches!(
+        choose(&local, elsewhere).await,
+        Err(BackupError::ChangeRefused(_))
+    ));
+    let nowhere = choice(&local, 6, volumes(&[1], Some("c")), by);
+    assert!(matches!(
+        choose(&local, nowhere).await,
+        Err(BackupError::UnknownBucket(_))
+    ));
+    let many: Vec<u8> = (1..=250).collect();
+    let mut sizeable = volumes(&many, Some("a"));
+    if let BackupEdit::Volumes { volumes, .. } = &mut sizeable {
+        for named in volumes {
+            named.name = "n".repeat(200);
+        }
+    }
+    assert!(matches!(
+        choose(&local, choice(&local, 6, sizeable, by)).await,
+        Err(BackupError::TooManyVolumes)
+    ));
+
+    choose(&local, choice(&local, 7, volumes(&[1], Some("b")), by))
+        .await
+        .unwrap();
+    choose(&local, choice(&local, 8, volumes(&[2], None), by))
+        .await
+        .unwrap();
+    for (generation, edit) in [(6, volumes(&[1], Some("a"))), (8, volumes(&[2], Some("a")))] {
+        assert!(matches!(
+            choose(&local, choice(&local, generation, edit, by)).await,
+            Err(BackupError::ChangeOlder)
+        ));
+    }
+    choose(&local, to_a).await.unwrap();
+    assert_eq!(bucket_of(&local, 1).await, Some(place("b")));
+    assert_eq!(bucket_of(&local, 2).await, None);
+}
+
+#[tokio::test]
+async fn a_bucket_in_use_stays_until_nothing_is_backed_up_to_it() {
+    let dir = TestDir::new("backup-remove-bucket");
+    let local = cluster_of(&dir, &[&device()]);
+    let key = local.sealing_for_backups().unwrap().public_key();
+    add_bucket(&local, "a", &device(), key).await;
+    let by = &device();
+    let remove = |generation| choice(&local, generation, BackupEdit::RemoveBucket(place("a")), by);
+    choose(&local, choice(&local, 2, volumes(&[1], Some("a")), by))
+        .await
+        .unwrap();
+    match choose(&local, remove(3)).await {
+        Err(BackupError::BucketInUse { volumes, .. }) => assert_eq!(volumes, ["data1 in app"]),
+        other => panic!("{other:?}"),
+    }
+    choose(&local, choice(&local, 4, volumes(&[1], None), by))
+        .await
+        .unwrap();
+    choose(&local, remove(5)).await.unwrap();
+    assert!(local.raise_held_buckets().await.unwrap().opened.is_empty());
+
+    let mut again = record(key, 6);
+    again.bucket = "a".into();
+    local.publish_bucket(signed(&again, by)).await.unwrap();
+    assert_eq!(local.raise_held_buckets().await.unwrap().opened.len(), 1);
+    assert_eq!(bucket_of(&local, 1).await, None);
+}
+
+#[tokio::test]
+async fn a_removal_signed_before_it_saw_a_new_backup_waits_until_that_backup_is_removed() {
+    let dir = TestDir::new("backup-remove-raced");
+    let local = cluster_of(&dir, &[&device()]);
+    let key = local.sealing_for_backups().unwrap().public_key();
+    add_bucket(&local, "a", &device(), key).await;
+    let by = &device();
+    choose(&local, choice(&local, 2, volumes(&[1], Some("a")), by))
+        .await
+        .unwrap();
+    local
+        .publish_backups(choice(&local, 3, BackupEdit::RemoveBucket(place("a")), by))
+        .await
+        .unwrap();
+    assert_eq!(bucket_of(&local, 1).await, Some(place("a")));
+
+    choose(&local, choice(&local, 4, volumes(&[1], None), by))
+        .await
+        .unwrap();
+    assert!(local.raise_held_buckets().await.unwrap().opened.is_empty());
+}
+
+#[tokio::test]
+async fn a_removed_bucket_is_never_written_to_again_by_its_old_approval() {
+    let dir = TestDir::new("backup-replayed-bucket");
+    let local = cluster_of(&dir, &[&device()]);
+    let key = local.sealing_for_backups().unwrap().public_key();
+    let by = &device();
+    let mut old = record(key, 1);
+    old.bucket = "a".into();
+    old.credentials = credentials(key, PlatformPurpose::BackupBucket);
+    let approval = signed(&old, by);
+    local.publish_bucket(approval.clone()).await.unwrap();
+    choose(
+        &local,
+        choice(&local, 2, BackupEdit::RemoveBucket(place("a")), by),
+    )
+    .await
+    .unwrap();
+    let replayed = local
+        .set_backup_bucket(SetBackupBucketRequest {
+            approval,
+            key_copy: KeyCopy::InBucket,
+        })
+        .await;
+    assert!(matches!(
+        replayed,
+        Err(Error::Backup(BackupError::Older { .. }))
+    ));
+}
+
+#[tokio::test]
+async fn a_bucket_this_server_never_took_can_be_removed_after_its_approver_leaves() {
+    let dir = TestDir::new("backup-remove-untaken");
+    let [approver, other] = [7, 8].map(|seed| Signer::from_seed(&[seed; 32]));
+    let local = cluster_of(&dir, &[&approver, &other]);
+    let key = local.sealing_for_backups().unwrap().public_key();
+    add_bucket(&local, "a", &approver, key).await;
+    remove_device(&local, &approver).await;
+    let untaken = local.raise_held_buckets().await.unwrap();
+    assert!(matches!(untaken.opened[..], [(_, Err(_))]));
+
+    let remove = choice(&local, 2, BackupEdit::RemoveBucket(place("a")), &other);
+    choose(&local, remove).await.unwrap();
+    assert!(local.raise_held_buckets().await.unwrap().opened.is_empty());
+}
+
+#[tokio::test]
+async fn volumes_stay_backed_up_after_the_device_that_chose_is_removed() {
+    let dir = TestDir::new("backup-chooser");
+    let [chooser, other] = [7, 8].map(|seed| Signer::from_seed(&[seed; 32]));
+    let local = cluster_of(&dir, &[&chooser, &other]);
+    let key = local.sealing_for_backups().unwrap().public_key();
+    add_bucket(&local, "a", &other, key).await;
+    choose(
+        &local,
+        choice(&local, 2, volumes(&[1], Some("a")), &chooser),
+    )
+    .await
+    .unwrap();
+    remove_device(&local, &chooser).await;
+    assert_eq!(bucket_of(&local, 1).await, Some(place("a")));
+    let late = choice(&local, 3, volumes(&[2], Some("a")), &chooser);
+    assert!(matches!(
+        choose(&local, late).await,
+        Err(BackupError::ChangeRefused(_))
+    ));
+}
+
+#[tokio::test]
+async fn one_bucket_that_cant_be_opened_leaves_the_others_in_use() {
+    let dir = TestDir::new("backup-bad-bucket");
+    let local = cluster_of(&dir, &[&device()]);
+    let key = local.sealing_for_backups().unwrap().public_key();
+    add_bucket(
+        &local,
+        "bad",
+        &device(),
+        SealingKey::generate().public_key(),
+    )
+    .await;
+    add_bucket(&local, "good", &device(), key).await;
+    let listed = local
+        .list_bucket_backups(ListBucketBackupsRequest {
+            without_backups: true,
+        })
+        .await
+        .unwrap();
+    let states: Vec<_> = (listed.buckets.iter())
+        .map(|bucket| (bucket.place.bucket.as_str(), &bucket.contents))
+        .collect();
+    assert!(matches!(
+        states[..],
+        [
+            ("bad", BucketContents::Unread { .. }),
+            ("good", BucketContents::NotAsked)
+        ]
     ));
 }
 

@@ -2,7 +2,10 @@ import "@tanstack/react-start/server-only";
 import type {
   BackupBucketSet,
   BackupNowDone,
-  BucketBackups,
+  BackupsChanged,
+  ChangeBackupsRequest,
+  ClusterBackups,
+  ListBucketBackupsRequest,
   SetBackupBucketRequest,
   RecoverWithCopyRequest,
   SealingKeyRecovered,
@@ -158,7 +161,8 @@ export interface PloyzSession {
   readonly removeKey: (step: Signed, machine: MachineId) => Effect.Effect<KeyTrustAnswer, PloyzSdkError>;
   readonly snapshotVolume: (machine: MachineTarget, dockerVolume: string, request: string) => Effect.Effect<VolumeSnapshotTaken, PloyzSdkError>;
   readonly listSnapshots: (machine: MachineTarget, dockerVolume: string) => Effect.Effect<VolumeSnapshots, PloyzSdkError>;
-  readonly listBucketBackups: (machine: MachineTarget) => Effect.Effect<BucketBackups, PloyzSdkError>;
+  readonly listBucketBackups: (machine: MachineTarget, request: ListBucketBackupsRequest) => Effect.Effect<ClusterBackups, PloyzSdkError>;
+  readonly changeBackups: (machine: MachineTarget, request: ChangeBackupsRequest) => Effect.Effect<BackupsChanged, PloyzSdkError>;
   readonly backupNow: (machine: MachineTarget, volume: string) => Effect.Effect<BackupNowDone, PloyzSdkError>;
   readonly setBackupBucket: (machine: MachineTarget, request: SetBackupBucketRequest) => Effect.Effect<BackupBucketSet, PloyzSdkError>;
   /** One Server's Trash as it lists it now. */
@@ -410,6 +414,12 @@ export function rpcErrorMessage(error: PloyzSdkError) {
   return Option.isSome(rpc) ? rpc.value.message : undefined;
 }
 
+const Conflict = Schema.Struct({ code: Schema.Literal("conflict") });
+
+export function refusedByClusterState(error: PloyzSdkError) {
+  return Schema.is(Conflict)("cause" in error ? error.cause : undefined);
+}
+
 /** What the Engine said when it refused. */
 export function refusalWords(error: PloyzSdkError) {
   const message = (rpcErrorMessage(error) ?? error.message).trim();
@@ -490,7 +500,8 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     snapshotVolume: (machine, name, request) =>
       sdkPromise("snapshot volume", () => client.snapshotVolume(machine, { name, ask: { kind: "manual", request } })),
     listSnapshots: (machine, dockerVolume) => sdkPromise("list snapshots", () => client.listSnapshots(machine, dockerVolume)),
-    listBucketBackups: (machine) => sdkPromise("list bucket backups", () => client.listBucketBackups(machine)),
+    listBucketBackups: (machine, request) => sdkPromise("list bucket backups", () => client.listBucketBackups(machine, request)),
+    changeBackups: (machine, request) => sdkPromise("change backups", () => client.changeBackups(machine, request)),
     backupNow: (machine, volume) => sdkPromise("back up now", () => client.backupNow(machine, { volume })),
     setBackupBucket: (machine, request) => sdkPromise("set backup bucket", () => client.setBackupBucket(machine, request)),
     listTrash: (machine) => sdkPromise("list trash", () => client.listTrash(machine)),

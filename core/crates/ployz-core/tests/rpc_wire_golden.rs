@@ -2,11 +2,11 @@
 //! is what a peer sends today, so moving a type between modules cannot change a byte.
 
 use ployz_core::{
-    BackupBucketSet, BackupNowDone, BackupNowRequest, ClusterNamed, ContainerNotFoundReason,
-    ContainerNow, ContainerRefusal, ContainerRefusalReason, ContainerWant, ContractDescription,
-    CreateVolumeRequest, DescribeContractRequest, DeviceKey, DeviceSet, DiskSpace, DoorChange,
-    EnsureImageIngestRequest, EnvironmentValues, ExposedPort, ForgetRequest, Forgotten,
-    HealthVerdict, ImageIngestReason, ImagePulled, ImageRemovalOutcome, ImageResolved,
+    BackupBucketSet, BackupNowDone, BackupNowRequest, BackupsChanged, ClusterNamed,
+    ContainerNotFoundReason, ContainerNow, ContainerRefusal, ContainerRefusalReason, ContainerWant,
+    ContractDescription, CreateVolumeRequest, DescribeContractRequest, DeviceKey, DeviceSet,
+    DiskSpace, DoorChange, EnsureImageIngestRequest, EnvironmentValues, ExposedPort, ForgetRequest,
+    Forgotten, HealthVerdict, ImageIngestReason, ImagePulled, ImageRemovalOutcome, ImageResolved,
     ImageSummary, ImagesRemoved, IngressDoors, IngressDoorsSet, IngressStage,
     InspectContainerRequest, InspectStorageRequest, JoinApproved, LeaveRequest, Left,
     LimitsRefusal, ListContainersRequest, ListImagesRequest, ListMachinesRequest,
@@ -182,6 +182,7 @@ fn ingress_and_volume_dtos_keep_their_wire_text() {
         PrivateAccessProblem => json!("key_refused");
         PrivateAccessSet => json!({});
         BackupBucketSet => json!({ "generation": 2, "digest": "ab".repeat(32) });
+        BackupsChanged => json!({ "generation": 2 });
         BackupNowRequest => json!({ "volume": "01".repeat(32) });
         BackupNowDone => json!({ "state": "started", "upload": 7 });
         PublishCertificateMaterialRequest => json!({

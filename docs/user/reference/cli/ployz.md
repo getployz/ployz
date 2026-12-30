@@ -22,7 +22,7 @@ Every command takes these flags:
 | [`ployz analytics`](analytics.md) | Commands: show, on, goal |
 | [`ployz apply`](apply.md) | Stage what makes an Environment run what ployz.ts declares; ployz deploy ships it |
 | [`ployz approval`](approval.md) | Follow requests waiting for a person's approval |
-| [`ployz backup`](backup.md) | Back up Volumes to an S3 bucket |
+| [`ployz backup`](backup.md) | Back up Volumes to your S3 buckets |
 | [`ployz build`](build.md) | Build one Git Service and push it to a Server that granted the build |
 | [`ployz cloud`](cloud.md) | Manage Cloud |
 | [`ployz cluster`](cluster.md) | Show the Cluster, and change its name, web traffic or Private Access |

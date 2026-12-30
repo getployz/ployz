@@ -5,7 +5,7 @@ use std::time::Duration;
 use ployz_core::{
     CertificateHost, ClusterName, HOSTNAME_VERIFY_PATH, ImageResolved, IngressDoors, MachineId,
     PortPublication, RegistryLoginChange, SetRegistryLoginRequest,
-    authority::{BucketApproval, bucket},
+    authority::{BackupApproval, BucketApproval, bucket},
 };
 
 use super::{Error, LocalMachine, backup::BackupError};
@@ -56,9 +56,10 @@ impl LocalMachine {
             },
         )
         .map_err(BackupError::Refused)?;
-        if let (Ok(Some(held)), Some(cluster)) =
-            (record.bucket_approval(None), record.membership_cluster)
-            && let Ok(held) = bucket::installed(&held, cluster)
+        if let (Ok(Some(held)), Some(cluster)) = (
+            record.bucket_approval(&verified.record.place(), None),
+            record.membership_cluster,
+        ) && let Ok(held) = bucket::installed(&held, cluster)
             && held.digest != verified.digest
             && held.record.generation >= verified.record.generation
         {
@@ -71,6 +72,13 @@ impl LocalMachine {
         // The caller already holds a turn. Take the record turn only.
         self.owner
             .mutate(move |store| store.write_setting(Value::Bucket(Box::new(approval))))
+            .await??;
+        Ok(())
+    }
+
+    pub(crate) async fn publish_backups(&self, approval: BackupApproval) -> Result<(), Error> {
+        self.owner
+            .mutate(move |store| store.write_setting(Value::Backups(Box::new(approval))))
             .await??;
         Ok(())
     }

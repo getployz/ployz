@@ -5,14 +5,14 @@
 use clap::ArgMatches;
 use ployz_client::patch::Observed;
 use ployz_core::{
-    DockerVolumeName, DockerVolumeStorageObservation, Hint, MachineId, Namespace, PartialResult,
-    ProvisionedVolumeMaximumBytes, RawVolumeSource, RpcError, ServiceName, VolumeInventory,
-    VolumeName, VolumeOrigin,
+    ClusterBackups, DockerVolumeName, DockerVolumeStorageObservation, Hint, MachineId, Namespace,
+    PartialResult, ProvisionedVolumeMaximumBytes, RawVolumeSource, RpcError, ServiceMode,
+    ServiceName, VolumeInventory, VolumeName, VolumeOrigin,
 };
 use serde::Serialize;
 
 use crate::connect::Client;
-use crate::handlers::{Error, leaf_matches, place, route};
+use crate::handlers::{Error, backup, leaf_matches, place, route};
 
 /// The Environment `--project` and `--env` name, as its Servers run it.
 pub(in crate::handlers) struct Environment {
@@ -47,28 +47,41 @@ pub(in crate::handlers) struct Mount {
     pub(in crate::handlers) maximum_bytes: Option<ProvisionedVolumeMaximumBytes>,
     #[serde(skip)]
     pub(in crate::handlers) origin: Option<VolumeOrigin>,
+    #[serde(skip)]
+    pub(in crate::handlers) global: bool,
 }
 
 impl Environment {
     pub(in crate::handlers) async fn open(root: &ArgMatches, reach: Reach) -> Result<Self, Error> {
-        let leaf = leaf_matches(root);
-        let context = leaf
-            .try_get_one::<String>("context")
-            .ok()
-            .flatten()
-            .map(String::as_str);
-        let mut client = match reach {
-            Reach::Read => route::connect(leaf, context).await?,
-            Reach::Change => route::connect_full(leaf, context).await?,
-        };
+        let client = reached(root, reach).await?;
+        Self::among(root, client, &[]).await
+    }
+
+    pub(in crate::handlers) async fn open_with_backups(
+        root: &ArgMatches,
+        verb: &str,
+    ) -> Result<(Self, ClusterBackups), Error> {
+        let mut client = reached(root, Reach::Change).await?;
+        let listed = backup::standing(&mut client, verb).await?;
+        let known: Vec<Namespace> = (listed.backed_up.iter())
+            .map(|backed_up| backed_up.of.namespace.clone())
+            .collect();
+        Ok((Self::among(root, client, &known).await?, listed))
+    }
+
+    async fn among(
+        root: &ArgMatches,
+        mut client: Client,
+        known: &[Namespace],
+    ) -> Result<Self, Error> {
         let (live, held) = read(&mut client).await?;
         // An Environment whose last Service was removed lives on in the Volumes it left.
         let holding: Vec<Namespace> = (held.successes.iter())
             .flat_map(|success| &success.value.volumes)
             .filter_map(|volume| Namespace::of_volume(&volume.id.name))
             .collect();
-        let scope = crate::scope::Scope::flags(leaf)?.at();
-        let namespace = place::resolve(&scope, live.namespaces().chain(&holding))?;
+        let scope = crate::scope::Scope::flags(leaf_matches(root))?.at();
+        let namespace = place::resolve(&scope, live.namespaces().chain(&holding).chain(known))?;
         Ok(Self {
             client,
             live,
@@ -110,6 +123,9 @@ impl Environment {
                     service: service.clone(),
                     maximum_bytes,
                     origin: VolumeOrigin::expected(volume.source.birth(), &docker).ok(),
+                    global: specs
+                        .iter()
+                        .any(|spec| matches!(spec.mode, ServiceMode::Global)),
                 });
             }
         }
@@ -172,6 +188,19 @@ impl Environment {
     }
 }
 
+async fn reached(root: &ArgMatches, reach: Reach) -> Result<Client, Error> {
+    let leaf = leaf_matches(root);
+    let context = leaf
+        .try_get_one::<String>("context")
+        .ok()
+        .flatten()
+        .map(String::as_str);
+    match reach {
+        Reach::Read => route::connect(leaf, context).await,
+        Reach::Change => route::connect_full(leaf, context).await,
+    }
+}
+
 /// What the Servers run, and the Docker Volumes each that answered holds.
 async fn read(
     client: &mut Client,
@@ -208,8 +237,11 @@ impl Located {
 
 /// The Volume `volume` names, parsed as a command takes it.
 pub(in crate::handlers) fn named(matches: &ArgMatches, id: &str) -> Result<VolumeName, Error> {
-    let typed = crate::handlers::required(matches, id)?;
-    VolumeName::parse(&typed).map_err(|_| {
+    parsed(&crate::handlers::required(matches, id)?)
+}
+
+pub(in crate::handlers) fn parsed(typed: &str) -> Result<VolumeName, Error> {
+    VolumeName::parse(typed).map_err(|_| {
         Error::usage(format!(
             "{typed} isn't a Volume name. Use lowercase letters, digits and '-', as `ployz volume ls` shows them."
         ))

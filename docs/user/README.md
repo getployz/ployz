@@ -40,7 +40,7 @@ New to Ployz? Follow these steps from a first deploy to real users.
 - [Volumes](services/volumes.md): files that survive deploys
 - [Configs](services/configs.md): text files mounted read-only into a service
 - [When a volume's server goes down](services/move-copy-or-restore-a-volume.md): what still works without mirrors or moves
-- [Back up volumes](services/backups.md): keep copies of every volume in your own S3 bucket
+- [Back up volumes](services/backups.md): keep copies of the volumes you choose in your own S3 bucket
 - [Domains](services/domains.md): generated addresses, custom domains, https
 - [Cloudflare Tunnel](services/cloudflare-tunnel.md): serve your apps through a tunnel instead of open ports
 - [Private networking](services/private-networking.md): how services reach each other

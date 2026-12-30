@@ -2,17 +2,18 @@
 //! Deploy, since a first copy needs every Server that could hold one to answer first.
 
 use clap::{ArgMatches, Command};
+use ployz_core::authority::BucketPlace;
 use ployz_core::cloud_contract::MIN_MANAGED_VOLUME_BYTES;
 use ployz_core::patch::Patch;
 use ployz_core::{
-    DeployOperation, DeployOutcome, DockerVolumeName, ExecutionError, FailedOperation, Hint,
-    MachineId, ProvisionedVolumeMaximumBytes, RawVolumeSource, RequestedServiceSpec, ServiceName,
-    VolumeBirth,
+    BackedUp, ClusterBackups, DeployOperation, DeployOutcome, DockerVolumeName, ExecutionError,
+    FailedOperation, Hint, MachineId, Namespace, ProvisionedVolumeMaximumBytes, RawVolumeSource,
+    RequestedServiceSpec, ServiceName, VolumeBirth,
 };
 use serde_json::json;
 
 use super::authoring::Authoring;
-use super::{Error, leaf_matches, place, runtime};
+use super::{Error, backup as buckets, leaf_matches, place, runtime};
 use crate::cli::{base, positional, value};
 use crate::cluster::{Call, Deadline};
 use crate::connect::TARGET_RPC_TIMEOUT;
@@ -500,22 +501,40 @@ fn gb_flag(size: ProvisionedVolumeMaximumBytes) -> String {
 
 pub(super) fn list(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
     let (namespace, listed) = runtime()?.block_on(async {
-        let environment = Environment::open(root, Reach::Read).await?;
+        let mut environment = Environment::open(root, Reach::Read).await?;
+        let backups = buckets::standing(&mut environment.client, "ployz volume ls").await;
         let volumes = environment.volumes();
         let rows = environment.client.runtime_rows().await?;
         let mut listed = Vec::with_capacity(volumes.len());
         for volume in volumes {
             let places =
                 mirror_places(&environment.client, &rows, &volume.name, &volume.docker).await;
-            listed.push(Listed { volume, places });
+            let backup = Backup::of(&environment.namespace, &volume, &backups);
+            listed.push(Listed {
+                volume,
+                places,
+                backup,
+            });
         }
         Ok::<_, Error>((environment.namespace, listed))
     })?;
     let mut table = Table::new(
-        ["VOLUME", "MOUNTED BY", "SERVER", "USED", "MIRRORS"],
+        [
+            "VOLUME",
+            "MOUNTED BY",
+            "SERVER",
+            "USED",
+            "MIRRORS",
+            "BACKUP",
+        ],
         format!("No Volumes in {namespace} yet."),
     );
-    for Listed { volume, places } in &listed {
+    for Listed {
+        volume,
+        places,
+        backup,
+    } in &listed
+    {
         let (protection, tone) = places.protection();
         table.row([
             Cell::from(volume.name.to_string()),
@@ -526,6 +545,7 @@ pub(super) fn list(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
                 None => Cell::from(places.used().unwrap_or_default()),
             },
             Cell::status(protection, tone),
+            Cell::from(backup.said()),
         ]);
     }
     Ok(out.list(
@@ -539,16 +559,55 @@ struct Listed {
     #[serde(flatten)]
     volume: Located,
     places: crate::volume::mirror::Places,
+    backup: Backup,
+}
+
+#[derive(serde::Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+enum Backup {
+    To { bucket: BucketPlace, name: String },
+    None,
+    Unknown,
+}
+
+impl Backup {
+    fn of(namespace: &Namespace, volume: &Located, listed: &Result<ClusterBackups, Error>) -> Self {
+        let Ok(listed) = listed else {
+            return Self::Unknown;
+        };
+        let origins = || volume.mounts.iter().filter_map(|mount| mount.origin);
+        let to = (listed.backed_up.iter()).find(|BackedUp { of, .. }| {
+            if volume.mounts.is_empty() {
+                of.namespace == *namespace && of.name == volume.name.as_str()
+            } else {
+                origins().any(|origin| origin == of.volume)
+            }
+        });
+        to.map_or(Self::None, |backed_up| Self::To {
+            bucket: backed_up.bucket.clone(),
+            name: buckets::label(listed, &backed_up.bucket),
+        })
+    }
+
+    fn said(&self) -> String {
+        match self {
+            Self::To { name, .. } => name.clone(),
+            Self::None => "none".to_owned(),
+            Self::Unknown => "unknown".to_owned(),
+        }
+    }
 }
 
 pub(super) fn inspect(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
     let name = located::named(leaf_matches(root), "volume")?;
-    let (namespace, volume, places) = runtime()?.block_on(async {
-        let environment = Environment::open(root, Reach::Read).await?;
+    let (namespace, volume, places, backup) = runtime()?.block_on(async {
+        let mut environment = Environment::open(root, Reach::Read).await?;
+        let backups = buckets::standing(&mut environment.client, "ployz volume inspect").await;
         let volume = environment.volume(&name);
         let rows = environment.client.runtime_rows().await?;
         let places = mirror_places(&environment.client, &rows, &name, &volume.docker).await;
-        Ok::<_, Error>((environment.namespace, volume, places))
+        let backup = Backup::of(&environment.namespace, &volume, &backups);
+        Ok::<_, Error>((environment.namespace, volume, places, backup))
     })?;
     if volume.mounts.is_empty() && places.server.is_none() && places.mirrors.is_empty() {
         return Err(
@@ -583,6 +642,15 @@ pub(super) fn inspect(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
         record.push("warning", warning);
     }
     record.push("protection", places.protection().0);
+    record.push(
+        "backup",
+        match &backup {
+            Backup::None if !volume.mounts.is_empty() => {
+                format!("none · add one with ployz backup add {name}")
+            }
+            Backup::To { .. } | Backup::None | Backup::Unknown => backup.said(),
+        },
+    );
     for mirror in &places.mirrors {
         let size = mirror.size_bytes.map_or_else(String::new, |bytes| {
             format!(" · {}", super::shared::disk::size(bytes))
@@ -605,7 +673,7 @@ pub(super) fn inspect(root: &ArgMatches, out: Answer) -> Result<Done, Error> {
         record.push("unknown", format_args!("{}: {}", silent.server, silent.why));
     }
     out.reply(
-        &json!({ "namespace": namespace, "volume": volume, "places": places }),
+        &json!({ "namespace": namespace, "volume": volume, "places": places, "backup": backup }),
         || {
             crate::ui::record(&record);
         },

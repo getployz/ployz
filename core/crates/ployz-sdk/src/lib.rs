@@ -1040,17 +1040,23 @@ impl Client {
         to_json(&taken)
     }
 
-    /// The Cluster's bucket and every backup in it, as `machine` reads them.
+    /// The Cluster's buckets, which Volumes each backs up, and the backups in them unless
+    /// `request` leaves those out, as `machine` reads them.
     ///
     /// # Errors
     ///
     /// Returns a generated [`RpcError`] JSON payload when the session is closed, `machine`
-    /// is not visible, or the Server refuses, as it does with no bucket.
-    #[napi(ts_return_type = "Promise<BucketBackups>")]
-    pub async fn list_bucket_backups(&self, machine: String) -> Result<serde_json::Value> {
+    /// is not visible, or the Server refuses.
+    #[napi(ts_return_type = "Promise<ClusterBackups>")]
+    pub async fn list_bucket_backups(
+        &self,
+        machine: String,
+        #[napi(ts_arg_type = "ListBucketBackupsRequest")] request: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let request = from_js(request).map_err(invalid_argument)?;
         let listed = self
             .inner
-            .list_bucket_backups(&machine)
+            .list_bucket_backups(&machine, request)
             .await
             .map_err(rpc_to_napi)?;
         to_json(&listed)
@@ -1075,6 +1081,27 @@ impl Client {
             .await
             .map_err(rpc_to_napi)?;
         to_json(&done)
+    }
+
+    /// Hand `machine` a signed change to which Volumes a bucket backs up, or to the buckets.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `request` is not a
+    /// `ChangeBackupsRequest`, the session is closed, or the Server refuses.
+    #[napi(ts_return_type = "Promise<BackupsChanged>")]
+    pub async fn change_backups(
+        &self,
+        machine: String,
+        #[napi(ts_arg_type = "ChangeBackupsRequest")] request: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let request = from_js(request).map_err(invalid_argument)?;
+        let changed = self
+            .inner
+            .change_backups(&machine, request)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&changed)
     }
 
     /// Hand `machine` a signed bucket record and the Recovery copy of the Sealing Key it

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::authority::{BucketApproval, RecordDigest};
+use crate::authority::{BackupApproval, BucketApproval, BucketPlace, NamedOrigin, RecordDigest};
 use crate::backup::{BucketCredentials, ManifestDigest, Tier};
 use crate::{SealingKeyBackup, SealingPublicKey, VolumeOrigin};
 
@@ -20,6 +20,8 @@ pub enum KeyCopy {
         generation: Option<u64>,
     },
     InBucket,
+    /// The copy another of the Cluster's buckets holds, so one Recovery code opens both.
+    OtherBucket,
 }
 
 /// A bucket reached with credentials the caller holds, not a signed record.
@@ -34,7 +36,7 @@ pub struct BucketAccess {
     pub credentials: BucketCredentials,
 }
 
-/// Rewrite the bucket's copy of the Sealing Key after the Recovery code changed.
+/// Rewrite every bucket's copy of the Sealing Key after the Recovery code changed.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct KeepKeyCopyRequest {
@@ -43,10 +45,11 @@ pub struct KeepKeyCopyRequest {
     pub generation: u64,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum KeyCopyKept {
     Written,
+    Partly { first_failure: String },
     NoBucket,
 }
 
@@ -80,7 +83,63 @@ pub struct BucketRecordRead {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-pub struct ListBucketBackupsRequest {}
+pub struct ListBucketBackupsRequest {
+    /// Answer which bucket backs each Volume up, without reading a bucket.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub without_backups: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct ClusterBackups {
+    pub buckets: Vec<ListedBucket>,
+    /// The Volumes with a backup, by the bucket a person chose.
+    pub backed_up: Vec<BackedUp>,
+    /// Each Volume whose last choice still counts, one to stop included, as the person who made it saw it.
+    pub named: Vec<NamedOrigin>,
+    /// The highest generation any bucket or change holds. The next one signed goes above it.
+    #[ts(type = "number")]
+    pub generation: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct BackedUp {
+    pub of: NamedOrigin,
+    pub bucket: BucketPlace,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct ListedBucket {
+    pub place: BucketPlace,
+    pub contents: BucketContents,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum BucketContents {
+    Read(BucketBackups),
+    NotAsked,
+    /// The bucket, or its record, can't be used now.
+    Unread {
+        why: String,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeBackupsRequest {
+    pub approval: BackupApproval,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct BackupsChanged {
+    #[ts(type = "number")]
+    pub generation: u64,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
