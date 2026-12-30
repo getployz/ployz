@@ -2,8 +2,8 @@ use std::fmt::Write as _;
 use std::time::{Duration, SystemTime};
 
 use ployz_decide::backup::{
-    Listed, Newest, Pending, Plan, Pruned, Schedule, Since, Tier, bases, due, plan,
-    plan_ignoring_newer, prune, prune_ignoring_dependents, publishes, swept, swept_by_listing,
+    Listed, Newest, Pending, Plan, Pruned, Schedule, Since, Tier, due, plan, plan_ignoring_newer,
+    prune, prune_ignoring_dependents, publishes, swept, swept_by_listing, uploads_to_hold,
 };
 use stateright::{Model, Property};
 
@@ -373,7 +373,7 @@ impl BackupChain {
             let newest = listed.iter().max_by_key(|listed| listed.snapped);
             newest.map(|listed| listed.backup).into_iter().collect()
         } else {
-            bases(&listed, &state.pending(&state.catalog))
+            uploads_to_hold(&listed, &state.pending(&state.catalog))
         };
         state.held.retain(|held| keep.contains(held));
     }

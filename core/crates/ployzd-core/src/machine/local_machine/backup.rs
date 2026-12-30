@@ -745,7 +745,7 @@ impl LocalMachine {
                 keys,
                 volume: *volume,
             };
-            let keep = match backups.base_uploads().await {
+            let keep = match backups.uploads_to_hold().await {
                 Ok(mut uploads) => {
                     if let Some(resumed) = kept(data_dir, *volume).map_err(BackupError::from)? {
                         uploads.push(resumed.upload);

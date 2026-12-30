@@ -166,20 +166,18 @@ fn plan_against_base<B: Copy>(
     }
 }
 
-/// The backups whose snapshots a later upload can build on or find unwritten: for each tier
-/// the newest [`plan`] would take as its base, the newest of all, and every pending one.
 #[must_use]
-pub fn bases<B: Copy + Eq>(listed: &[Listed<B>], pending: &[Pending<B>]) -> Vec<B> {
-    let mut bases: Vec<B> = pending.iter().map(|held| held.upload).collect();
+pub fn uploads_to_hold<B: Copy + Eq>(listed: &[Listed<B>], pending: &[Pending<B>]) -> Vec<B> {
+    let mut held: Vec<B> = pending.iter().map(|pending| pending.upload).collect();
     let leasts = Tier::ALL.into_iter().filter_map(Tier::least_base);
     for least in std::iter::once(Tier::Hourly).chain(leasts) {
         if let Some(newest) = newest_from(least, listed)
-            && !bases.contains(&newest.backup)
+            && !held.contains(&newest.backup)
         {
-            bases.push(newest.backup);
+            held.push(newest.backup);
         }
     }
-    bases
+    held
 }
 
 fn newest_from<B>(least: Tier, listed: &[Listed<B>]) -> Option<&Listed<B>> {
@@ -391,7 +389,7 @@ mod tests {
             upload: 6,
             started: start,
         }];
-        let mut held = bases(&listed, &pending);
+        let mut held = uploads_to_hold(&listed, &pending);
         held.sort_unstable();
         assert_eq!(held, [1, 3, 5, 6]);
         for since in [Since::Written, Since::Quiet] {
