@@ -1,6 +1,6 @@
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
 import type { HostPosture } from "#/modules/runtime/runtime.collection";
-import { size } from "#/modules/volumes/places";
+import { bytesText } from "#/lib/size";
 
 /** Under this much memory a build with no swap to fall back on can run the Server out of memory. */
 const LOW_MEMORY_BYTES = 4_000_000_000;
@@ -10,9 +10,9 @@ export function ServerHostSection({ posture, acceptsBuilds }: { posture: HostPos
   const { memoryTotalBytes, swapTotalBytes, swapFreeBytes, rebootRequired, automaticUpdates, sshPasswordAuth, publicListeners } = posture;
   const rows = [
     swapTotalBytes === null ? null : (
-      <SettingsRow key="swap" label="Swap" commit="none" hint={swapTotalBytes === 0 ? "None" : swapFreeBytes === null ? size(swapTotalBytes) : `${size(swapFreeBytes)} free of ${size(swapTotalBytes)}`}>
+      <SettingsRow key="swap" label="Swap" commit="none" hint={swapTotalBytes === 0 ? "None" : swapFreeBytes === null ? bytesText(swapTotalBytes) : `${bytesText(swapFreeBytes)} free of ${bytesText(swapTotalBytes)}`}>
         {swapTotalBytes === 0 && acceptsBuilds && memoryTotalBytes !== null && memoryTotalBytes < LOW_MEMORY_BYTES ? (
-          <p className="text-sm text-warning">Builds here can run out of memory with {size(memoryTotalBytes)} and no swap.</p>
+          <p className="text-sm text-warning">Builds here can run out of memory with {bytesText(memoryTotalBytes)} and no swap.</p>
         ) : null}
       </SettingsRow>
     ),

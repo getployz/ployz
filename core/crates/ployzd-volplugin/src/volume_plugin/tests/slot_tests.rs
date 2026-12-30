@@ -53,7 +53,7 @@ async fn mirror_admission_uses_ensure_capacity() {
         let response = post(&socket, route, request).await;
         match route {
             "/VolumeDriver.Create" => assert!(
-                error(&response).contains("cannot grow automatically"),
+                error(&response).contains("The storage pool has room for"),
                 "{response}"
             ),
             _ => assert_eq!(

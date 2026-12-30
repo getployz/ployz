@@ -5,6 +5,7 @@
 
 pub mod backup;
 pub mod baton;
+pub mod bytes;
 pub mod canonical;
 pub mod capability;
 pub mod config;
@@ -33,6 +34,7 @@ pub mod storage_capacity;
 pub mod userinfo;
 pub mod value;
 pub mod volume_switch;
+pub use bytes::Bytes;
 pub use capability::*;
 pub use container_metadata::*;
 pub use domain::*;

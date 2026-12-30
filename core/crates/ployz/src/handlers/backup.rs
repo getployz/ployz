@@ -435,7 +435,12 @@ pub(super) fn stdin_lines<const N: usize>(
                 error,
             )
         })?
-        .ok_or_else(|| Error::usage(format!("stdin holds more than {STDIN_LIMIT} bytes")))?;
+        .ok_or_else(|| {
+            Error::usage(format!(
+                "stdin holds more than {}",
+                ployz_core::Bytes(STDIN_LIMIT as u64).exact()
+            ))
+        })?;
     let text = String::from_utf8(bytes)
         .map_err(|_| Error::usage(format!("What {flag} read from stdin isn't UTF-8")))?;
     let lines = text

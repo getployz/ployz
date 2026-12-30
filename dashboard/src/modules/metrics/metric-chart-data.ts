@@ -1,6 +1,7 @@
 import { scaleLinear } from "@tanstack/charts/scales/linear";
 import { stepAt, steps, type TimeWindow } from "#/lib/time-range";
 import type { Sample } from "./metrics-model";
+import { bytesInUnitOf, bytesText } from "#/lib/size";
 
 export function onGrid(samples: readonly Sample[], window: TimeWindow): (number | null)[] {
   const buckets = new Map<number, { sum: number; count: number }>();
@@ -16,24 +17,10 @@ export function onGrid(samples: readonly Sample[], window: TimeWindow): (number 
   });
 }
 
-const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
-
-/**
- * Formats every value in the unit `top` reads in, so one axis never mixes MB and GB. Decimal units, as storage limits
- * are written, with at most one decimal: the CLI says bytes the same way.
- */
-export function bytesIn(top: number) {
-  let unit = 0;
-  while (Math.abs(top) >= 1000 ** (unit + 1) && unit < BYTE_UNITS.length - 1) unit += 1;
-  return (bytes: number) => `${Number((bytes / 1000 ** unit).toFixed(1))} ${BYTE_UNITS[unit]}`;
-}
-
-export const bytesText = (bytes: number) => bytesIn(bytes)(bytes);
-
 export const rateText = (bytesPerSecond: number) => `${bytesText(bytesPerSecond)}/s`;
 
 export const rateIn = (top: number) => {
-  const bytes = bytesIn(top);
+  const bytes = bytesInUnitOf(top);
   return (bytesPerSecond: number) => `${bytes(bytesPerSecond)}/s`;
 };
 

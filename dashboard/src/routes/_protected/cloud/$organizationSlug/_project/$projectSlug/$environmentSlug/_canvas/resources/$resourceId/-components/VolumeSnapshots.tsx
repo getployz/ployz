@@ -13,7 +13,7 @@ import type { RoleGate } from "#/modules/organization/members.queries";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { volumeProblem } from "#/modules/volumes/approval";
-import { size } from "#/modules/volumes/places";
+import { bytesText } from "#/lib/size";
 import type { VolumeSnapshots as SnapshotsRead } from "#/modules/volumes/volumes";
 import { lossMoment } from "#/utils/relative-time";
 
@@ -57,7 +57,7 @@ export function VolumeSnapshots({ organizationSlug, volumeName, service, sharedW
         : snapshots.snapshots.map((snapshot) => <SettingsRow key={snapshot.guid} commit="none"
           label={lossMoment(new Date(snapshot.created_unix_seconds * 1000), now)} hint={KIND[snapshot.kind]}
           control={<span className="flex items-center gap-2 text-sm text-muted-foreground">
-            {size(snapshot.used_bytes)}
+            {bytesText(snapshot.used_bytes)}
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`Snapshot ${snapshot.snapshot} actions`} />}>
                 <MoreHorizontalIcon />

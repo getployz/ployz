@@ -197,7 +197,8 @@ fn read_key(stdin: impl Read) -> Result<String, Error> {
         })?
         .ok_or_else(|| {
             Error::usage(format!(
-                "The key on stdin is over {KEY_LIMIT} bytes. Auth keys run about 100 characters."
+                "The key on stdin is over {}. Auth keys run about 100 characters.",
+                ployz_core::Bytes(KEY_LIMIT as u64).exact()
             ))
         })?;
     let key =
@@ -272,7 +273,7 @@ mod tests {
         let long = vec![b'a'; KEY_LIMIT + 1];
         let oversized = read_key(long.as_slice()).unwrap_err().report();
         assert!(
-            oversized.message.contains("over 4096 bytes"),
+            oversized.message.contains("over 4 KiB"),
             "{}",
             oversized.message
         );
