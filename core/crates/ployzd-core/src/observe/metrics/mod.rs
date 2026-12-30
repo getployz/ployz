@@ -1,5 +1,7 @@
-//! ployzd's own metrics, Volume IO and the disk breakdown, sent to the Collector.
+//! ployzd's own metrics, container use, Volume IO and the disk breakdown, sent to the
+//! Collector.
 
+mod containers;
 mod disk;
 pub(crate) mod emit;
 mod zfs_io;

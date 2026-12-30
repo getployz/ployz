@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use bollard::{
+    Docker,
     models::{ContainerMemoryStats, ContainerStatsResponse},
     query_parameters::StatsOptionsBuilder,
 };
@@ -63,28 +64,29 @@ impl LocalDocker {
         service: QualifiedService,
         machine_memory: Option<u64>,
     ) -> Option<LiveContainer> {
-        let before = self.sample(&id).await?;
+        let before = sample(&self.client, &id).await?;
         // real-wait: the CPU rate is the usage between two samples taken this far apart
         tokio::time::sleep(CPU_WINDOW).await;
-        let mut stats = self.sample(&id).await?;
+        let mut stats = sample(&self.client, &id).await?;
         stats.precpu_stats = before.cpu_stats;
         Some(live(id, service, &stats, machine_memory))
     }
+}
 
-    async fn sample(&self, id: &ContainerId) -> Option<ContainerStatsResponse> {
-        let options = StatsOptionsBuilder::default()
-            .stream(false)
-            .one_shot(true)
-            .build();
-        let mut stats = self.client.stats(id.as_str(), Some(options));
-        match tokio::time::timeout(STATS_TIMEOUT, stats.next()).await {
-            Ok(Some(Ok(stats))) => Some(stats),
-            Ok(Some(Err(error))) => {
-                tracing::debug!(container = %id, %error, "cannot read container stats");
-                None
-            }
-            Ok(None) | Err(_) => None,
+/// One reading by Docker, which takes no second one for a CPU rate.
+pub(crate) async fn sample(docker: &Docker, id: &ContainerId) -> Option<ContainerStatsResponse> {
+    let options = StatsOptionsBuilder::default()
+        .stream(false)
+        .one_shot(true)
+        .build();
+    let mut stats = docker.stats(id.as_str(), Some(options));
+    match tokio::time::timeout(STATS_TIMEOUT, stats.next()).await {
+        Ok(Some(Ok(stats))) => Some(stats),
+        Ok(Some(Err(error))) => {
+            tracing::debug!(container = %id, %error, "cannot read container stats");
+            None
         }
+        Ok(None) | Err(_) => None,
     }
 }
 
@@ -139,7 +141,7 @@ fn own_limit(limit: Option<u64>, machine_memory: Option<u64>) -> Option<u64> {
 
 /// Memory as `docker stats` shows it: page cache the kernel can drop is not in use. Its
 /// count is `total_inactive_file` under cgroup v1 and `inactive_file` under v2.
-fn in_use(memory: &ContainerMemoryStats) -> Option<u64> {
+pub(crate) fn in_use(memory: &ContainerMemoryStats) -> Option<u64> {
     let usage = memory.usage?;
     let stats = memory.stats.as_ref();
     let inactive = stats

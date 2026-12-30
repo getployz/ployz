@@ -18,7 +18,6 @@ const TOKEN_MOUNT: &str = "/etc/ployz/token";
 const STATE_MOUNT: &str = "/var/lib/otelcol";
 const REQUESTS_MOUNT: &str = super::requests::REQUESTS_MOUNT;
 const LOGS_MOUNT: &str = "/var/lib/docker/containers";
-const DOCKER_SOCKET_MOUNT: &str = "/var/run/docker.sock";
 const HOST_PROC_MOUNT: &str = "/hostfs/proc";
 const HOST_SYS_MOUNT: &str = "/hostfs/sys";
 const MEMORY_BYTES: i64 = 256 << 20;
@@ -29,7 +28,6 @@ pub(super) struct Paths {
     pub(super) token: PathBuf,
     pub(super) state: PathBuf,
     pub(super) logs: PathBuf,
-    pub(super) docker_socket: PathBuf,
     pub(super) proc: PathBuf,
     pub(super) sys: PathBuf,
     pub(super) requests: PathBuf,
@@ -48,7 +46,6 @@ impl Paths {
             token: run.join("token"),
             state: data_dir.join("collector"),
             logs: docker_root.join("containers"),
-            docker_socket: machine_root.join("var/run/docker.sock"),
             proc: machine_root.join("proc"),
             sys: machine_root.join("sys"),
         }
@@ -86,9 +83,7 @@ pub(super) fn endpoint(push_target: &Url) -> String {
     )
 }
 
-/// `docker_gid` owns the Docker socket. The read-only mount does not limit the Docker API: the
-/// Collector reads container stats through the socket, and anyone who controls it controls Docker.
-pub(super) fn body(paths: &Paths, endpoint: &str, docker_gid: u32) -> ContainerCreateBody {
+pub(super) fn body(paths: &Paths, endpoint: &str) -> ContainerCreateBody {
     let mount = |source: &Path, target: &str, read_only: bool| Mount {
         typ: Some(MountType::BIND),
         source: Some(source.to_string_lossy().into_owned()),
@@ -119,12 +114,10 @@ pub(super) fn body(paths: &Paths, endpoint: &str, docker_gid: u32) -> ContainerC
                 mount(&paths.token, TOKEN_MOUNT, true),
                 mount(&paths.state, STATE_MOUNT, false),
                 mount(&paths.logs, LOGS_MOUNT, true),
-                mount(&paths.docker_socket, DOCKER_SOCKET_MOUNT, true),
                 mount(&paths.proc, HOST_PROC_MOUNT, true),
                 mount(&paths.sys, HOST_SYS_MOUNT, true),
                 mount(&paths.requests, REQUESTS_MOUNT, true),
             ]),
-            group_add: Some(vec![docker_gid.to_string()]),
             memory: Some(MEMORY_BYTES),
             memory_swap: Some(MEMORY_BYTES),
             readonly_rootfs: Some(true),

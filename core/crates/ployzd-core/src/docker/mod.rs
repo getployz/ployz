@@ -21,7 +21,7 @@ mod lifecycle;
 pub(crate) use lifecycle::PreviewImage;
 pub use lifecycle::{Lifecycle, VolumeDisposal};
 mod limits;
-mod live_stats;
+pub(crate) mod live_stats;
 mod managed_service;
 mod observe;
 pub(crate) use observe::published_spec;
