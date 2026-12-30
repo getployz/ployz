@@ -268,9 +268,9 @@ pub(super) fn inspect(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
         crate::ui::record(&record);
         for file in &listing.config.files {
             crate::ui::stream(format_args!(
-                "\n{} ({} bytes, mode {}, uid {}, gid {})",
+                "\n{} ({}, mode {}, uid {}, gid {})",
                 crate::ui::escaped(&file.name.to_string()),
-                file.bytes,
+                ployz_core::Bytes(file.bytes as u64),
                 file.mode,
                 file.uid,
                 file.gid
@@ -402,9 +402,9 @@ fn staged(
     .reply_changes(out, || {
         for file in &result.config.files {
             crate::ui::stream(format_args!(
-                "  {} ({} bytes, mode {})",
+                "  {} ({}, mode {})",
                 crate::ui::escaped(&file.name.to_string()),
-                file.bytes,
+                ployz_core::Bytes(file.bytes as u64),
                 file.mode
             ));
         }

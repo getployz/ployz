@@ -822,7 +822,7 @@ fn words(value: &Value, unit: Unit) -> String {
     match (unit, number) {
         (Unit::Seconds, Some(seconds)) => return super::duration(seconds.saturating_mul(1000)),
         (Unit::Millis, Some(millis)) => return super::duration(millis),
-        (Unit::Bytes, Some(bytes)) => return bytes_words(bytes),
+        (Unit::Bytes, Some(bytes)) => return ployz_model::Bytes(bytes).exact().to_string(),
         (Unit::Cpus, Some(nanos)) => return cpus(nanos),
         (Unit::Argv, _) => {
             if let Some(argv) = value.as_array() {
@@ -854,20 +854,4 @@ fn words(value: &Value, unit: Unit) -> String {
 
 fn cpus(nanos: u64) -> String {
     format!("{} CPU", nanos as f64 / 1e9)
-}
-
-fn bytes_words(bytes: u64) -> String {
-    const UNITS: [(u64, &str); 4] = [
-        (1 << 40, "TiB"),
-        (1 << 30, "GiB"),
-        (1 << 20, "MiB"),
-        (1 << 10, "KiB"),
-    ];
-    UNITS
-        .iter()
-        .find(|(size, _)| bytes >= *size && bytes.is_multiple_of(*size))
-        .map_or_else(
-            || format!("{bytes} B"),
-            |(size, unit)| format!("{} {unit}", bytes / size),
-        )
 }

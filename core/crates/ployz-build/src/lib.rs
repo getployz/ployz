@@ -27,6 +27,7 @@ pub use fence::{CgroupPath, Fence, FenceInstaller};
 mod image_contexts;
 mod index;
 mod limits;
+mod memory;
 pub use limits::{LIMITS, Limits, TIMING, Timing};
 mod owner;
 mod policy;
@@ -329,6 +330,14 @@ pub enum BuildError {
     /// A build step failed. BuildKit names the step and gives its diagnosis.
     #[error("{step}: {error}")]
     Step { step: String, error: String },
+    /// The kernel killed part of the Build because its own limit or the host ran out of memory.
+    #[error("{}", memory::describe(*.limit, *.host_ran_out, .cause))]
+    OutOfMemory {
+        /// The most memory in bytes the Build could use, `None` without a limit.
+        limit: Option<u64>,
+        host_ran_out: bool,
+        cause: Box<BuildError>,
+    },
     /// The attempt exceeded its bounded execution time and was terminated.
     #[error("the build exceeded its {0}s execution timeout and was terminated")]
     TimedOut(u64),
@@ -355,6 +364,7 @@ impl BuildError {
     pub fn stage(&self) -> Stage {
         match self {
             Self::AtStage { stage, .. } => *stage,
+            Self::OutOfMemory { cause, .. } => cause.stage(),
             Self::Busy => Stage::Admission,
             Self::Prerequisite(_) | Self::Request(_) | Self::Unsupported { .. } => {
                 Stage::Preparation
@@ -371,6 +381,7 @@ impl BuildError {
     pub fn is_unknown(&self) -> bool {
         match self {
             Self::AtStage { failure, .. } => failure.is_unknown(),
+            Self::OutOfMemory { cause, .. } => cause.is_unknown(),
             Self::UncertainTermination(_) | Self::Quarantined(_) => true,
             Self::Busy
             | Self::Cancelled
@@ -404,6 +415,7 @@ impl BuildError {
             | Self::Request(_)
             | Self::Docker { .. }
             | Self::Step { .. }
+            | Self::OutOfMemory { .. }
             | Self::TimedOut(_)
             | Self::UncertainTermination(_)
             | Self::Result(_) => None,
@@ -958,7 +970,7 @@ fn verify(
         )
         .map_err(|error| match error {
             BuildError::Cancelled | BuildError::TimedOut(_) | BuildError::UncertainTermination(_) | BuildError::Quarantined(_) => error,
-            error @ (BuildError::AtStage { .. } | BuildError::Busy | BuildError::Prerequisite(_) | BuildError::Unsupported { .. } | BuildError::Request(_) | BuildError::Docker { .. } | BuildError::Step { .. } | BuildError::Result(_)) => BuildError::Result(format!(
+            error @ (BuildError::AtStage { .. } | BuildError::Busy | BuildError::Prerequisite(_) | BuildError::Unsupported { .. } | BuildError::Request(_) | BuildError::Docker { .. } | BuildError::Step { .. } | BuildError::OutOfMemory { .. } | BuildError::Result(_)) => BuildError::Result(format!(
                 "the completed image {reference} is not in the local image store, which Ployz Builds require Docker's containerd image store to provide: {error}"
             ))
         })?;

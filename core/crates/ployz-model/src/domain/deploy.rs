@@ -1569,7 +1569,7 @@ impl Display for DeployWarning {
             Self::OldCopy { service, on, unanswered: true, .. } => write!(f, "An old {service} may still be running on {on}. Retire it there once {on} answers."),
             Self::OldCopy { service, on, held_back: true, .. } => write!(f, "An old {service} on {on} is kept stopped. Retire it there so it never starts again."),
             Self::OldCopy { service, on, .. } => write!(f, "In use by an old {service} on {on}. Retire it there to stop it for good."),
-            Self::StorageHeadroom { machine_id, remaining_bytes } => write!(f, "Machine {machine_id} has only {remaining_bytes} bytes of disk headroom after storage preparation and the OS reserve"),
+            Self::StorageHeadroom { machine_id, remaining_bytes } => write!(f, "Machine {machine_id} has only {} of disk headroom after storage preparation and the OS reserve", crate::Bytes(*remaining_bytes)),
             Self::RetiredDiskDisclaimer => f.write_str("Storage admission covers provisioned Volumes; image pulls and application writes may need additional disk space."),
             Self::ObservationFailed { kind, machine_id, machine_name, message, gap } => match (gap, machine_name) {
                 (Some(gap), _) => write!(f, "Could not fully observe {kind}s on Server {}: {message}", gap.machine_name),

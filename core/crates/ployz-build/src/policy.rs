@@ -7,6 +7,8 @@ use std::{collections::BTreeMap, fs, path::Path};
 /// Without a configured GC target, keep this share of the Docker root free.
 const DEFAULT_MIN_FREE_PERCENT: u64 = 20;
 
+const DEFAULT_MEMORY_PERCENT: u64 = 75;
+
 /// Cache cap when none is configured. BuildKit evicts one record whenever a
 /// free-space target alone is already met (its keep target equals the cache
 /// size, which is not "under" it); any cap above the cache size avoids that.
@@ -21,6 +23,8 @@ pub(crate) struct Resources {
     memory_bytes: Option<u64>,
     cache_bytes: Option<u64>,
     min_free_bytes: Option<u64>,
+    #[serde(skip)]
+    default_memory_bytes: Option<u64>,
     #[serde(skip)]
     pub(crate) eviction: CacheEviction,
 }
@@ -86,6 +90,14 @@ impl Resources {
         Ok(policy)
     }
 
+    pub(crate) fn default_memory(&mut self, machine_bytes: u64) {
+        self.default_memory_bytes = Some(machine_bytes / 100 * DEFAULT_MEMORY_PERCENT);
+    }
+
+    pub(crate) fn memory_limit_bytes(&self) -> Option<u64> {
+        self.memory_bytes.or(self.default_memory_bytes)
+    }
+
     pub(crate) fn check_support(&self, info: &serde_json::Value) -> Result<(), BuildError> {
         for (required, capabilities) in [
             (self.cpu_cores.is_some(), ["CpuCfsPeriod", "CpuCfsQuota"]),
@@ -115,7 +127,7 @@ impl Resources {
                 format!("cpu-quota={:.0}", cores * 100_000.0),
             ]);
         }
-        if let Some(bytes) = self.memory_bytes {
+        if let Some(bytes) = self.memory_limit_bytes() {
             arguments.extend([
                 "--driver-opt".into(),
                 format!("memory={bytes}"),
@@ -136,7 +148,7 @@ impl Resources {
                 format!("{:.0}", cores * 100_000.0),
             ]);
         }
-        if let Some(bytes) = self.memory_bytes {
+        if let Some(bytes) = self.memory_limit_bytes() {
             arguments.extend([
                 "--memory".into(),
                 bytes.to_string(),
@@ -447,6 +459,17 @@ mod tests {
             assert!(Resources::parse(invalid.as_bytes()).is_err(), "{invalid}");
         }
         assert!(Resources::parse(b"cpu_cores: 0.5\nmemory_bytes: 536870912\ncache_bytes: 1073741824\nmin_free_bytes: 2147483648").is_ok());
+    }
+
+    #[test]
+    fn a_configured_memory_limit_wins_over_the_machines_default() {
+        let limit = |yaml: &[u8]| {
+            let mut resources = Resources::parse(yaml).unwrap();
+            resources.default_memory(8_000_000_000);
+            resources.memory_limit_bytes()
+        };
+        assert_eq!(limit(b"{}"), Some(6_000_000_000));
+        assert_eq!(limit(b"memory_bytes: 7000000000"), Some(7_000_000_000));
     }
 
     #[test]

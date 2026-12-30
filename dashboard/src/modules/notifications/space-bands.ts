@@ -1,4 +1,5 @@
 import type { NotificationSeverity } from "#/modules/notifications/notification-types";
+import { bytesText } from "#/lib/size";
 
 export const SPACE_OPEN_PERCENT = 90;
 export const SPACE_RESOLVE_PERCENT = 80;
@@ -20,9 +21,4 @@ export const spacePercent = (usedBytes: number, totalBytes: number) => Math.min(
 export const spaceSeverity = (usedBytes: number, totalBytes: number): NotificationSeverity =>
   usedBytes * 100 >= totalBytes * SPACE_DESTRUCTIVE_PERCENT ? "destructive" : "warning";
 
-const gigabytes = (bytes: number): string => {
-  const gb = bytes / 1_000_000_000;
-  return gb >= 10 ? gb.toFixed(1).replace(/\.0$/u, "") : gb.toFixed(2).replace(/\.?0+$/u, "");
-};
-
-export const spaceUsage = (usedBytes: number, totalBytes: number) => `${gigabytes(usedBytes)} GB of ${gigabytes(totalBytes)} GB used.`;
+export const spaceUsage = (usedBytes: number, totalBytes: number) => `${bytesText(usedBytes)} of ${bytesText(totalBytes)} used.`;

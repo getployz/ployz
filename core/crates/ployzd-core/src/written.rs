@@ -54,7 +54,10 @@ pub(crate) fn to_json<T: Serialize>(value: &T, widest: Widest) -> io::Result<Vec
     if json.len() + growth > WRITE_CAP {
         return Err(io::Error::new(
             io::ErrorKind::FileTooLarge,
-            format!("past the {WRITE_CAP} bytes Ployz keeps in one file"),
+            format!(
+                "past the {} Ployz keeps in one file",
+                ployz_core::Bytes(WRITE_CAP as u64).exact()
+            ),
         ));
     }
     Ok(json)

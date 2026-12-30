@@ -786,7 +786,8 @@ impl VolumeStorage {
                         }
                         Err(_) => {
                             return Err(ReceiveFailure::Failed(format!(
-                                "zfs receive into {fs} stalled writing after {received} bytes"
+                                "zfs receive into {fs} stalled writing after {received}",
+                                received = ployz_core::Bytes(received)
                             )));
                         }
                     }
@@ -810,7 +811,8 @@ impl VolumeStorage {
             .await
             .map_err(|_| {
                 ReceiveFailure::Failed(format!(
-                    "zfs receive into {fs} stalled finishing after {received} bytes"
+                    "zfs receive into {fs} stalled finishing after {received}",
+                    received = ployz_core::Bytes(received)
                 ))
             })?
             .map_err(|error| {
@@ -818,14 +820,16 @@ impl VolumeStorage {
             })?;
         if !status.success() {
             return Err(ReceiveFailure::Failed(format!(
-                "zfs receive into {fs} failed after {received} bytes: {}{}",
+                "zfs receive into {fs} failed after {received}: {}{}",
                 without_resume_token(stderr.trim()),
-                broke.map_or(String::new(), |error| format!(" (stream: {error})"))
+                broke.map_or(String::new(), |error| format!(" (stream: {error})")),
+                received = ployz_core::Bytes(received),
             )));
         }
         if let Some(error) = broke {
             return Err(ReceiveFailure::Failed(format!(
-                "stream from {shown} broke after {received} bytes: {error}"
+                "stream from {shown} broke after {received}: {error}",
+                received = ployz_core::Bytes(received)
             )));
         }
         Ok(())

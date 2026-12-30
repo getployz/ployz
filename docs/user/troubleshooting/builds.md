@@ -68,16 +68,19 @@ address that resolves publicly instead.
 See
 [What a build can reach](../builds/railpack-and-dockerfiles.md#what-a-build-can-reach).
 
-## A build step fails with exit code 137
+## A build runs out of memory
 
-The build ran out of memory.
+You'll see `The build ran out of memory. It could use up to 6 GB.` or
+`The server ran out of memory during this build`. A build can use up to three quarters of its
+server's memory unless you set another limit.
 
+- Run fewer parallel jobs in the build, such as `cargo build --jobs 2`.
 - Build on a bigger server, set as the service's
   [Preferred Builder](../builds/where-builds-run.md#prefer-a-builder-for-one-service), or on
   [GitHub Actions](../builds/where-builds-run.md#build-on-github-actions).
 - Lower the server's **Builds at once**, so fewer builds share its memory.
-- If the server caps build memory, raise `memory_bytes`. See
-  [Build resources and cache](../builds/build-resources-and-cache.md#cap-cpu-memory-and-cache).
+- To let a build use more, set a higher `memory_bytes` on the server. See
+  [Memory a build can use](../builds/build-resources-and-cache.md#memory-a-build-can-use).
 - For Node, add a variable like `NODE_OPTIONS=--max-old-space-size=2048`.
 
 ## My build is waiting its turn

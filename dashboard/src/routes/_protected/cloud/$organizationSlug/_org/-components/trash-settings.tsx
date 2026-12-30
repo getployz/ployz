@@ -13,7 +13,7 @@ import { TRASH_DAYS } from "#/modules/config-store/store-trash";
 import { trashQuery, useStoreView } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import { OPERATE_REFUSED } from "#/modules/machines/server-policy.hooks";
-import { bytesText } from "#/modules/metrics/metric-chart-data";
+import { bytesText } from "#/lib/size";
 import { useRoleGate } from "#/modules/organization/members.queries";
 import { refusalFor } from "#/modules/organization/permissions";
 import { serverDistrust } from "#/modules/passkeys/kept-answer";

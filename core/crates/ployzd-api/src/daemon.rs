@@ -176,6 +176,9 @@ impl Daemon {
                 .map_err(io::Error::other)?;
             let build_policy = ployz_build::HostPolicy {
                 fence: Some(ployzd_core::network::fence_builder),
+                memory_total_bytes: ployzd_core::host_capacity::memory_capacity()
+                    .ok()
+                    .map(|(total, _)| total),
                 ..ployz_build::HostPolicy::from_environment()
                     .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?
             };

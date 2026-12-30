@@ -19,6 +19,7 @@ import type { Caller } from "#/modules/identity/actor";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
 import { NotFound, Validation } from "#/server/public-error";
+import { bytesText } from "#/lib/size";
 
 /**
  * `ployz github` (`GET /api/cli/github`): where to connect GitHub, and the Organization's GitHub accounts and the
@@ -148,7 +149,7 @@ export const repositoryFile = Effect.fn("GithubCli.repositoryFile")(function* (
   const withheld = (note: string): GithubFileView => ({ ...read, note });
   if (contents.type !== "file") return withheld(`${file} is a ${contents.type}, not a file.`);
   if (contents.size > FILE_BYTES || contents.encoding !== "base64" || contents.content === undefined) {
-    return withheld(`${file} is ${contents.size} bytes, over the ${FILE_BYTES / 1024} KiB github cat reads.`);
+    return withheld(`${file} is over the ${bytesText(FILE_BYTES)} github cat reads.`);
   }
   const bytes = Buffer.from(contents.content, "base64");
   const decoded = bytes.includes(0) ? null : decode(bytes);

@@ -47,16 +47,8 @@ fn bytes(size: &str, field: &str) -> Result<VolumeKind, Stop> {
     Ok(VolumeKind::Provisioned { maximum_bytes })
 }
 
-/// `maximum_bytes` in the unit it was most likely given in: `1 GiB`, `2 TiB`, `1.5 GB`.
 fn size(maximum_bytes: ProvisionedVolumeMaximumBytes) -> String {
-    let bytes = maximum_bytes.get();
-    match [(1_u64 << 40, "TiB"), (1 << 30, "GiB")]
-        .into_iter()
-        .find(|(unit, _)| bytes.is_multiple_of(*unit))
-    {
-        Some((unit, name)) => format!("{} {name}", bytes / unit),
-        None => maximum_bytes.to_string(),
-    }
+    ployz_core::Bytes(maximum_bytes.get()).exact().to_string()
 }
 
 /// A Volume as a result shows it.

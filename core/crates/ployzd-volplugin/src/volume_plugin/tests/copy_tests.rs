@@ -1759,7 +1759,7 @@ async fn a_full_send_the_pool_cannot_hold_beside_the_old_copy_keeps_it() {
         .and_then(Value::as_str)
         .unwrap_or_default();
     assert!(
-        failure.contains("0.5 GB is in this Server's Trash until")
+        failure.contains("500 MB is in this Server's Trash until")
             && failure.contains("sudo ployz volume trash empty"),
         "{copy}"
     );

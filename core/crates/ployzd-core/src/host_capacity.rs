@@ -26,7 +26,11 @@ fn observe_at(meminfo: &Path, disk: &Path) -> HostCapacity {
 
 pub use ployz_host::filesystem_space;
 
-pub(crate) fn memory_capacity() -> io::Result<(u64, u64)> {
+/// The host's total and available memory in bytes.
+///
+/// # Errors
+/// Fails when `/proc/meminfo` is unreadable.
+pub fn memory_capacity() -> io::Result<(u64, u64)> {
     memory_capacity_at(Path::new("/proc/meminfo"))
 }
 

@@ -89,6 +89,8 @@ impl VolumeStorage {
             ployz_core::StorageCapacityError::PoolCannotGrow {
                 required_bytes: required,
                 capacity_bytes: size,
+                committed_bytes: commitment.bytes,
+                requested_bytes: commitment.requested,
             }
             .into()
         };
@@ -717,6 +719,8 @@ impl PoolStorage {
             return Err(ployz_core::StorageCapacityError::PoolCannotGrow {
                 required_bytes: minimum,
                 capacity_bytes: pool.size_bytes().get(),
+                committed_bytes: commitment,
+                requested_bytes: 0,
             }
             .into());
         }
@@ -764,8 +768,10 @@ impl PoolStorage {
             }
             if expanded_size < observed || (expanded_size == observed && newly_allocated) {
                 return Err(format!(
-                    "Machine Pool {} made no usable-capacity progress after growth; ZFS still reports {expanded_size} bytes, below the required {minimum} bytes including headroom",
-                    pool.name()
+                    "Machine Pool {} made no usable-capacity progress after growth; ZFS still reports {}, below the required {} including headroom",
+                    pool.name(),
+                    ployz_core::Bytes(expanded_size),
+                    ployz_core::Bytes(minimum)
                 )
                 .into());
             }
@@ -971,13 +977,17 @@ impl PoolStorage {
         let (length, allocated) = self.backing_allocation(backing).await?;
         if length < expected {
             return Err(format!(
-                "Machine Pool backing file {backing} is only {length} of {expected} bytes long"
+                "Machine Pool backing file {backing} is only {} of {} long",
+                ployz_core::Bytes(length),
+                ployz_core::Bytes(expected)
             )
             .into());
         }
         if allocated < expected {
             return Err(format!(
-                "Machine Pool backing file {backing} is sparse: {allocated} of {expected} bytes are allocated"
+                "Machine Pool backing file {backing} is sparse: {} of {} are allocated",
+                ployz_core::Bytes(allocated),
+                ployz_core::Bytes(expected)
             )
             .into());
         }

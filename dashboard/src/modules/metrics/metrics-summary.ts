@@ -1,5 +1,5 @@
 import type { MetricRow, MetricUnit, NamespaceOwner, ServiceUse } from "@ployz/sdk";
-import { bytesText } from "./metric-chart-data";
+import { bytesText } from "#/lib/size";
 import { servicePoints, type MetricRow as StoreRow } from "./metrics-history";
 import type { Gap, Sample, ServerMetrics, ServiceMetrics } from "./metrics-model";
 import type { SeriesWindow } from "./metrics-series";
