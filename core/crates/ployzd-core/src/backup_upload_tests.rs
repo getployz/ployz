@@ -215,3 +215,65 @@ async fn a_diff_built_on_another_snapshot_than_its_base_stores_nothing() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn a_volume_with_no_origin_mark_backs_up_only_under_its_own_name() {
+    for (marked, of, listed) in [
+        (None, "app_data", true),
+        (None, "app_other", false),
+        (Some(VolumeOrigin::from_bytes([1; 32])), "app_data", false),
+    ] {
+        let zfs = FakeZfs::new();
+        let mut stream = record(TARGET, 0);
+        stream.extend_from_slice(b"data");
+        zfs.sends(&stream, 0);
+        let dir = tempfile::tempdir().unwrap();
+        let fake = crate::storage::test_support::FakePlugin::default();
+        fake.reply(
+            BACKUP_SINCE_ROUTE,
+            serde_json::json!({"Ok": BackupSince { since: Vec::new() }}),
+        );
+        fake.reply(
+            BACKUP_SNAP_ROUTE,
+            serde_json::json!({"Ok": BackupSnapped {
+                dataset: "tank/v".into(),
+                guid: Some(SnapshotGuid::new(TARGET)),
+                origin: marked,
+                bound: 1 << 30,
+            }}),
+        );
+        let (plugin, server) = fake.serve(dir.path());
+        let bucket = Bucket::in_memory();
+        let keys = BackupKeys::derive(&[7; 32]);
+        let name = DockerVolumeName::parse("app_data").unwrap();
+        let upload = Upload {
+            backups: VolumeBackups {
+                bucket: &bucket,
+                keys: &keys,
+                volume: VolumeOrigin::legacy(&DockerVolumeName::parse(of).unwrap()),
+            },
+            plugin: &plugin,
+            zfs: &zfs.path(),
+            data_dir: dir.path(),
+            name: &name,
+            record: RecordDigest::of_body("{}"),
+        };
+        let start = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_765_000_000);
+
+        let ran = upload.run(&Schedule::FIXED, start).await;
+
+        if listed {
+            assert!(
+                matches!(ran, Ok(Uploaded::Published(Published::Listed))),
+                "{ran:?}"
+            );
+        } else {
+            assert!(matches!(ran, Err(UploadError::Misplaced)), "{ran:?}");
+        }
+        assert_eq!(
+            upload.backups.listed().await.unwrap().len(),
+            usize::from(listed)
+        );
+        server.abort();
+    }
+}

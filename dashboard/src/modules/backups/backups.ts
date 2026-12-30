@@ -31,7 +31,10 @@ export type BackedUpVolume = {
   readonly environment: BackupEnvironment | null;
   readonly volume: { readonly environment: { readonly project: string; readonly environment: string }; readonly id: string; readonly name: string } | null;
   readonly backups: readonly Backup[];
+  readonly failure: BackupFailure | null;
 };
+
+export type BackupFailure = { readonly at: number; readonly reason: string };
 
 export type EligibleVolume = { readonly origin: string; readonly environment: BackupEnvironment; readonly id: string; readonly name: string };
 
@@ -43,11 +46,11 @@ export function eligibleVolumes(namespace: string, environment: BackupEnvironmen
     : [{ origin: volume.origin, environment, id: volume.id, name: volume.name }]);
 }
 
-export function withUnprotected(listed: readonly BackedUpVolume[], eligible: readonly EligibleVolume[]): BackedUpVolume[] {
+export function withUnprotected(listed: readonly BackedUpVolume[], eligible: readonly EligibleVolume[], failed?: BucketBackups["failed"]): BackedUpVolume[] {
   const known = new Set(listed.map((volume) => volume.origin));
   return [...listed, ...eligible.filter((volume) => !known.has(volume.origin)).map((volume): BackedUpVolume => ({
     origin: volume.origin, name: volume.name, environment: volume.environment,
-    volume: { environment: volume.environment, id: volume.id, name: volume.name }, backups: [],
+    volume: { environment: volume.environment, id: volume.id, name: volume.name }, backups: [], failure: failureOf(failed, volume.origin),
   }))];
 }
 
@@ -59,7 +62,7 @@ export type BackupsOverview =
 export type VolumeBackups =
   | { readonly state: "no_bucket" }
   | { readonly state: "unreachable" }
-  | { readonly state: "ready"; readonly bucket: BackupBucket; readonly origin: string | null; readonly backups: readonly Backup[] };
+  | { readonly state: "ready"; readonly bucket: BackupBucket; readonly origin: string | null; readonly backups: readonly Backup[]; readonly failure: BackupFailure | null };
 
 export type PasskeyBucketApproval = Extract<BucketApproval, { readonly passkey: unknown }>;
 
@@ -82,6 +85,11 @@ export const backupOf = (listed: ListedBackup): Backup => ({
   sizeLimit: listed.bound,
   guid: listed.guid,
 });
+
+export function failureOf(failed: BucketBackups["failed"], origin: string | undefined): BackupFailure | null {
+  const found = failed?.find((failure) => failure.volume === origin);
+  return found === undefined ? null : { at: found.at * 1000, reason: found.reason };
+}
 
 export const bucketOf = (listed: BucketBackups): BackupBucket => ({
   url: `${listed.bucket.endpoint.replace(/\/+$/, "")}/${listed.bucket.bucket}`,

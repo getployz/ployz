@@ -26,11 +26,12 @@ it("lists every Volume a Server backs up, with no backups until its first one ru
 
   const backedUp: BackedUpVolume = {
     origin: "origin-pg-data", name: "pg-data", environment,
-    volume: { environment, id: "1", name: "pg-data" }, backups: [{ manifest: "m", tier: "hourly", snappedAt: 1, keptUntil: 2, sizeLimit: 3, guid: "g" }],
+    volume: { environment, id: "1", name: "pg-data" }, backups: [{ manifest: "m", tier: "hourly", snappedAt: 1, keptUntil: 2, sizeLimit: 3, guid: "g" }], failure: null,
   };
-  expect(withUnprotected([backedUp], eligible)).toEqual([
+  const failed = [{ volume: "origin-pg-clean", name: "shop-production_vol-2", at: 5, reason: "no" }];
+  expect(withUnprotected([backedUp], eligible, failed)).toEqual([
     backedUp,
-    { origin: "origin-pg-clean", name: "pg-clean", environment, volume: { environment, id: "2", name: "pg-clean" }, backups: [] },
+    { origin: "origin-pg-clean", name: "pg-clean", environment, volume: { environment, id: "2", name: "pg-clean" }, backups: [], failure: { at: 5000, reason: "no" } },
   ]);
 });
 

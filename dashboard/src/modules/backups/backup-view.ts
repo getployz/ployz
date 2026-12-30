@@ -1,5 +1,5 @@
 import { formatRelativeTime } from "#/utils/relative-time";
-import type { Backup, BackupBucket, BackupNowDone, BackupTier, BackedUpVolume } from "./backups";
+import type { Backup, BackupBucket, BackupNowDone, BackupFailure, BackupTier, BackedUpVolume } from "./backups";
 
 const TIERS = ["hourly", "daily", "weekly", "monthly"] as const satisfies readonly BackupTier[];
 
@@ -31,6 +31,9 @@ export const lastBackupText = (backups: readonly Backup[], now: Date) => {
   return latest === undefined ? null : `Last backup ${formatRelativeTime(new Date(latest.snappedAt), now)}`;
 };
 
+export const failureText = (failure: BackupFailure, now: Date) =>
+  `Last try failed ${formatRelativeTime(new Date(failure.at), now)}: ${failure.reason}`;
+
 export function bucketName(bucket: BackupBucket) {
   const url = new URL(bucket.url);
   const name = url.pathname.replace(/^\/+|\/+$/g, "");
@@ -52,6 +55,7 @@ export function volumeStatus(volume: BackedUpVolume): VolumeStatus {
     const last = Math.max(...volume.backups.map((backup) => backup.keptUntil));
     return { label: `Deleted · ${keptUntil(last)}`, tone: "outline" };
   }
+  if (volume.failure !== null) return { label: "Last backup failed", tone: "warning" };
   return volume.backups.length === 0 ? { label: "Not protected yet", tone: "warning" } : { label: "Backed up", tone: "success" };
 }
 

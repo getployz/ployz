@@ -156,11 +156,7 @@ fn plan_against_base<B: Copy>(
     let Some(least) = tier.least_base() else {
         return Plan::Full;
     };
-    let Some(base) = listed
-        .iter()
-        .filter(|candidate| candidate.tier >= least)
-        .max_by_key(|candidate| candidate.snapped)
-    else {
+    let Some(base) = newest_from(least, listed) else {
         return Plan::Full;
     };
     match since(&base.backup) {
@@ -168,6 +164,27 @@ fn plan_against_base<B: Copy>(
         Since::Quiet => Plan::Skip { holds: base.backup },
         Since::Elsewhere => Plan::Full,
     }
+}
+
+#[must_use]
+pub fn uploads_to_hold<B: Copy + Eq>(listed: &[Listed<B>], pending: &[Pending<B>]) -> Vec<B> {
+    let mut held: Vec<B> = pending.iter().map(|pending| pending.upload).collect();
+    let leasts = Tier::ALL.into_iter().filter_map(Tier::least_base);
+    for least in std::iter::once(Tier::Hourly).chain(leasts) {
+        if let Some(newest) = newest_from(least, listed)
+            && !held.contains(&newest.backup)
+        {
+            held.push(newest.backup);
+        }
+    }
+    held
+}
+
+fn newest_from<B>(least: Tier, listed: &[Listed<B>]) -> Option<&Listed<B>> {
+    listed
+        .iter()
+        .filter(|candidate| candidate.tier >= least)
+        .max_by_key(|candidate| candidate.snapped)
 }
 
 #[must_use]
@@ -349,6 +366,45 @@ mod tests {
             ),
             Ok(Accept::Take)
         );
+    }
+
+    #[test]
+    fn holds_only_what_the_next_upload_of_each_tier_reads() {
+        let start = SystemTime::UNIX_EPOCH + DAY * 100;
+        let entry = |backup: u32, tier| Listed {
+            backup,
+            tier,
+            snapped: start + HOUR * backup,
+            base: None,
+        };
+        let listed = [
+            entry(0, Tier::Monthly),
+            entry(1, Tier::Weekly),
+            entry(2, Tier::Daily),
+            entry(3, Tier::Daily),
+            entry(4, Tier::Hourly),
+            entry(5, Tier::Hourly),
+        ];
+        let pending = [Pending {
+            upload: 6,
+            started: start,
+        }];
+        let mut held = uploads_to_hold(&listed, &pending);
+        held.sort_unstable();
+        assert_eq!(held, [1, 3, 5, 6]);
+        for since in [Since::Written, Since::Quiet] {
+            for tier in Tier::ALL {
+                let all = plan(tier, &listed, |_| since);
+                let only_held = plan(tier, &listed, |backup| {
+                    if held.contains(backup) {
+                        since
+                    } else {
+                        Since::Elsewhere
+                    }
+                });
+                assert_eq!(only_held, all, "{tier:?} {since:?}");
+            }
+        }
     }
 
     #[test]

@@ -348,31 +348,34 @@ fn listed_with(
         .cloned()
         .chain(removed)
         .map(|node| {
+            let deployed = (review.head.applied.volumes.iter())
+                .any(|applied| applied.resource_id == node.resource_id);
+            let birth = born.get(&node.resource_id).or_else(|| {
+                node.restored_from
+                    .as_ref()
+                    .and_then(|from| from.birth.as_ref())
+            });
+            let origin = match birth {
+                Some(birth) => Some(
+                    ployz_core::VolumeOrigin::of(birth)
+                        .map_err(|error| error::internal(error.to_string()))?,
+                ),
+                None if deployed && matches!(node.storage, VolumeKind::Provisioned { .. }) => {
+                    physical(&node.resource_id)?.map(|name| ployz_core::VolumeOrigin::legacy(&name))
+                }
+                None => None,
+            };
             let listing = VolumeListing {
                 volume: volume_summary(&node)?,
                 storage_locked: locked.contains_key(&node.resource_id),
                 born: born.contains_key(&node.resource_id),
-                origin: born
-                    .get(&node.resource_id)
-                    .or_else(|| {
-                        node.restored_from
-                            .as_ref()
-                            .and_then(|from| from.birth.as_ref())
-                    })
-                    .map(ployz_core::VolumeOrigin::of)
-                    .transpose()
-                    .map_err(|error| error::internal(error.to_string()))?,
+                origin,
                 recorded_storage: match locked.get(&node.resource_id) {
                     Some(VolumeKind::Provisioned { maximum_bytes }) => Some(*maximum_bytes),
                     Some(VolumeKind::Docker {}) | None => None,
                 },
                 mounts: mounts(working, &node.resource_id)?,
-                deployed: review
-                    .head
-                    .applied
-                    .volumes
-                    .iter()
-                    .any(|applied| applied.resource_id == node.resource_id),
+                deployed,
                 change: review
                     .view
                     .changes

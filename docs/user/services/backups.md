@@ -65,6 +65,9 @@ A volume with no backup yet shows **Not protected yet**. A backup still uploadin
 may be dropped, and the volume can stay unprotected. Use a faster link or a bucket closer to the
 server.
 
+When a volume's last backup failed, `ployz backup list` and its **Backups** tab say when and why.
+Ployz tries again every hour.
+
 ## Back up now
 
 To take a backup before a risky change, open the volume's **Backups** tab and click **Back up

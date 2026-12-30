@@ -127,15 +127,19 @@ impl VolumeBackups<'_> {
                     guid: entry.guid,
                 }),
             };
+            let upload = match held.etag {
+                Some(_) => held.catalog.next,
+                None => seconds(now),
+            };
             let reserved = Reserved {
-                upload: held.catalog.next,
+                upload,
                 attempt,
                 tier,
                 snapped: seconds(now),
                 base,
             };
             let mut catalog = held.catalog.clone();
-            catalog.next += 1;
+            catalog.next = upload + 1;
             catalog.pending.push(PendingUpload {
                 upload: reserved.upload,
                 started: reserved.snapped,
@@ -220,14 +224,12 @@ impl VolumeBackups<'_> {
         Ok(self.read().await?.catalog.listed)
     }
 
-    pub(crate) async fn base_uploads(&self) -> Result<Vec<u64>, CatalogError> {
+    pub(crate) async fn uploads_to_hold(&self) -> Result<Vec<u64>, CatalogError> {
         let catalog = self.read().await?.catalog;
-        Ok(catalog
-            .listed
-            .iter()
-            .map(|entry| entry.upload)
-            .chain(catalog.pending.iter().map(|entry| entry.upload))
-            .collect())
+        Ok(decide::uploads_to_hold(
+            &listed(&catalog),
+            &pending(&catalog),
+        ))
     }
 
     pub(crate) async fn standing(&self, attempt: Uuid) -> Result<Standing, CatalogError> {

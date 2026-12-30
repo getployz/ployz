@@ -88,6 +88,20 @@ pub struct BucketBackups {
     pub record: RecordDigest,
     pub bucket: BackupBucket,
     pub volumes: Vec<BucketVolume>,
+    /// The Volumes the asked Server writes and couldn't back up on its last try.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<FailedBackup>>", optional)]
+    pub failed: Vec<FailedBackup>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct FailedBackup {
+    pub volume: VolumeOrigin,
+    pub name: crate::DockerVolumeName,
+    #[ts(type = "number")]
+    pub at: u64,
+    pub reason: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
