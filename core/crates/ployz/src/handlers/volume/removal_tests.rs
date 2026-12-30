@@ -19,6 +19,7 @@ fn data(mounted_by: &[&str]) -> Located {
                 service: ServiceName::parse(*service).unwrap(),
                 maximum_bytes: Some(ProvisionedVolumeMaximumBytes::parse_gb("5GB").unwrap()),
                 origin: None,
+                global: false,
             })
             .collect(),
     }

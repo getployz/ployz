@@ -5,6 +5,7 @@
 export type {
   ApprovedChange,
   AutoDeployRule,
+  BackupChange,
   BucketRecord,
   BuildPolicy,
   CommitApproval,
@@ -65,6 +66,7 @@ export type {
 } from "./generated/payloads";
 
 import type {
+  BackupChange,
   BucketRecord,
   ClientSealedValue,
   CommitApproval,
@@ -146,6 +148,9 @@ export function recoveryDeclarationBody(declaration: RecoveryDeclaration): strin
 
 /** `recover` in the canonical form a trusted key signs and a Server checks. Throws an Error for a malformed one. */
 export function recoverBody(recover: Recover): string;
+
+/** A backup `change` in the canonical form a passkey answers and a Server checks. Throws an Error for a malformed one. */
+export function backupChangeBody(change: BackupChange): string;
 
 /** A bucket `record` in the canonical form a passkey answers and a Server checks. Throws an Error for a malformed one. */
 export function bucketRecordBody(record: BucketRecord): string;

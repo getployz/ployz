@@ -133,6 +133,8 @@ async fn a_refused_key_shows_one_sentence_and_none_of_the_provider_body() {
     let refused = bucket.read(&key_copy_key()).await.unwrap_err();
     assert!(matches!(refused, BucketError::Refused));
     assert_eq!(refused.to_string(), "The bucket refused this key.");
+    let refused = bucket.volumes().await.unwrap_err();
+    assert!(matches!(refused, BucketError::Refused), "{refused}");
 }
 
 #[test]

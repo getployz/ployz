@@ -284,11 +284,11 @@ impl LocalMachine {
         let source = step
             .backup
             .ok_or_else(|| Retry::Never("the step copies no backup".to_owned()))?;
-        let (opened, key) = self.raise_held_bucket().await.map_err(Retry::from)?;
-        if opened.digest() != source.record {
-            return Err(Retry::Never(BackupError::OtherRecord.to_string()));
-        }
-        let keys = Arc::new(key.backup_keys());
+        let buckets = self.raise_held_buckets().await.map_err(Retry::from)?;
+        let opened = buckets
+            .recorded(source.record)
+            .ok_or_else(|| Retry::Never(BackupError::OtherRecord.to_string()))?;
+        let keys = Arc::new(buckets.key.backup_keys());
         let volume: VolumeOrigin = step.origin;
         let backups = VolumeBackups {
             bucket: &opened.bucket,

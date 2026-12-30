@@ -913,6 +913,13 @@ pub(crate) const BACKUP_NOW: Verb = Verb::cloud(
     Run::Result(volume::backup::now),
 )
 .docs("reference/cli/backup.md");
+pub(crate) const BACKUP_RM: Verb = Verb::cloud(
+    "backup rm",
+    Always,
+    backup::remove_command,
+    Run::Result(backup::remove),
+)
+.docs("services/backups.md");
 pub(crate) const RECOVER: Verb = Verb::local(
     "recover",
     Never,
@@ -1315,6 +1322,7 @@ pub(crate) const VERBS: &[Verb] = &[
     BACKUP_ADOPT,
     BACKUP_LIST,
     BACKUP_NOW,
+    BACKUP_RM,
     BUILD,
     CLOUD_RESET,
     CLUSTER_NAME,

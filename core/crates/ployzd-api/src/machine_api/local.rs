@@ -375,6 +375,7 @@ impl MachineRpc for MachineService {
             set_ingress_doors,
             set_private_access,
             set_backup_bucket,
+            change_backups,
             backup_now,
             keep_key_copy,
             read_bucket_key_copy,
@@ -1982,7 +1983,15 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             &Gate::new(ployz_core::SET_BACKUP_BUCKET_CAPABILITY)
                 .next("add the backup bucket in the dashboard as an owner or admin"),
         )),
-        LocalMachineError::Backup(BackupError::Insecure(_) | BackupError::Credentials) => {
+        LocalMachineError::Backup(BackupError::ChangeRefused(_)) => Err(gated(
+            tonic::Code::PermissionDenied,
+            &error,
+            &Gate::new(ployz_core::CHANGE_BACKUPS_CAPABILITY)
+                .next("change backups in the dashboard as an owner or admin"),
+        )),
+        LocalMachineError::Backup(
+            BackupError::Insecure(_) | BackupError::Credentials | BackupError::TooManyVolumes,
+        ) => {
             Ok(RpcError::invalid_argument(error.to_string()))
         }
         LocalMachineError::Backup(
@@ -1995,10 +2004,18 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             | BackupError::RestoreRunning
             | BackupError::Restore(_)
             | BackupError::KeyCopyNewer
+            | BackupError::BucketInUse { .. }
+            | BackupError::ChangeOlder
+            | BackupError::KeyCopyMissed { .. }
             | BackupError::NoKeyCopyInBucket
             | BackupError::NotThisCluster,
         ) => Ok(RpcError::caused(RpcErrorCode::Conflict, &error)),
-        LocalMachineError::Backup(BackupError::NoBucket) => {
+        LocalMachineError::Backup(
+            BackupError::NoBucket
+            | BackupError::NoBackup
+            | BackupError::UnknownBucket(_)
+            | BackupError::NoOtherKeyCopy,
+        ) => {
             Ok(RpcError::caused(RpcErrorCode::NotFound, &error))
         }
         LocalMachineError::Backup(BackupError::CloudRouted) => {

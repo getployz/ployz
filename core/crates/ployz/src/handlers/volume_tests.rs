@@ -1,11 +1,11 @@
 use ployz_core::{
-    DeployOperation, DockerVolumeName, ExecutionError, FailedOperation, Hint, MachineAction,
-    MachineId, ProvisionedVolumeMaximumBytes, RpcError, RpcErrorCode, ServiceName,
-    SetVolumeSizeRefused, SizeRefusal, VolumeName,
+    ClusterBackups, DeployOperation, DockerVolumeName, ExecutionError, FailedOperation, Hint,
+    MachineAction, MachineId, Namespace, ProvisionedVolumeMaximumBytes, RpcError, RpcErrorCode,
+    ServiceName, SetVolumeSizeRefused, SizeRefusal, VolumeName,
 };
 
 use super::located::{Located, Mount};
-use super::{first_copy_refused, size_refusal, size_refused};
+use super::{Backup, first_copy_refused, size_refusal, size_refused};
 
 fn gb(size: &str) -> ProvisionedVolumeMaximumBytes {
     ProvisionedVolumeMaximumBytes::parse_gb(size).unwrap()
@@ -20,9 +20,30 @@ fn data(mounted_by: &[(&str, &str)]) -> Located {
                 service: ServiceName::parse(*service).unwrap(),
                 maximum_bytes: Some(gb(size)),
                 origin: None,
+                global: false,
             })
             .collect(),
     }
+}
+
+#[test]
+fn a_volume_no_service_mounts_still_shows_the_bucket_chosen_for_it() {
+    let listed: ClusterBackups = serde_json::from_value(serde_json::json!({
+        "buckets": [],
+        "backed_up": [{
+            "of": { "volume": "ab".repeat(32), "namespace": "shop--production", "name": "data" },
+            "bucket": { "endpoint": "https://s3.example.com/", "bucket": "archive" },
+        }],
+        "named": [],
+        "generation": 1,
+    }))
+    .unwrap();
+    let said = |namespace: &str| {
+        let namespace = Namespace::parse(namespace).unwrap();
+        Backup::of(&namespace, &data(&[]), &Ok(listed.clone())).said()
+    };
+    assert_eq!(said("shop--production"), "archive");
+    assert_eq!(said("shop--staging"), "none");
 }
 
 #[test]

@@ -363,7 +363,7 @@ Ployz does not provide an authoritative Cluster view, a central scheduler or
 quorum, Cluster-wide atomic operations or general rollback, automatic
 correction of every difference between observations, a single writer inside
 the Cluster, an abstraction over container runtimes, or continuously
-replicated storage. Point-in-time Mirrors and one backup bucket per Cluster are
-in scope. A feature that needs a boundary is
+replicated storage. Point-in-time Mirrors and backups of the Volumes a person
+picks, each to one bucket, are in scope. A feature that needs a boundary is
 fighting the design, not filling a gap. Add a stronger guarantee only when the product needs it and the
 system can prove it.

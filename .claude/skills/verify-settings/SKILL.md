@@ -73,4 +73,6 @@ Each line is one action, then what every live Server reads after it. `writes #n`
 
 Bounds: three settings signed (two in TwoRemovals), two to four Servers, at most two withdrawals, one Device losing trust.
 
+A Volume's backup (`Value::Backups`) is left out: every change held is read rather than the heads, and `ployz_decide::backup::stands` picks the highest generation, so arrival order can't matter. `backup_tests.rs` covers it. Each bucket's address is a setting of its own, and the `Bucket` slices model one.
+
 The module doc lists what it leaves out: the settings budget and the Directory's room, witness parts, a removed Server that keeps writing, removal by anything but a Deny, and the installed generation floor. Also out: what a value means. A kind's own validity check in `admit_setting` (Doors it knows, a rule that `fits` and `supersedes` its heads, an ingress role only from its own Member) is decided per change and taken as passed.

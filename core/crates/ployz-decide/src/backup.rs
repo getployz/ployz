@@ -316,6 +316,13 @@ pub fn accept<D: PartialEq>(
     }
 }
 
+pub fn stands<D: Ord, C>(changes: impl IntoIterator<Item = (Record<D>, C)>) -> Option<C> {
+    changes
+        .into_iter()
+        .max_by(|(a, _), (b, _)| (a.generation, &a.digest).cmp(&(b.generation, &b.digest)))
+        .map(|(_, change)| change)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -61,6 +61,10 @@ enum ConfigRequest {
     EnvironmentId {
         namespace: String,
     },
+    VolumeOrigin {
+        volume: ployz_core::DockerVolumeName,
+        birth: Option<ployz_core::VolumeBirth>,
+    },
 }
 
 /// A Server's Machine Subnet, when its join was approved and its `region` label value, as a
@@ -171,6 +175,11 @@ fn answer(input: serde_json::Value) -> Result<serde_json::Value, ConfigError> {
         ConfigRequest::EnvironmentId { namespace } => Ok(serde_json::Value::String(
             parse_namespace(namespace)?.environment_id().to_string(),
         )),
+        ConfigRequest::VolumeOrigin { volume, birth } => {
+            let origin = ployz_core::VolumeOrigin::expected(birth.as_ref(), &volume)
+                .map_err(|_| refused("birth", "Expected a Volume's birth."))?;
+            Ok(serde_json::Value::String(origin.to_string()))
+        }
     }
 }
 
@@ -373,6 +382,11 @@ pub fn recovery_declaration_body(declaration: &str) -> Result<String, JsError> {
 #[wasm_bindgen]
 pub fn recover_body(recover: &str) -> Result<String, JsError> {
     canonical_body::<Recover>(recover)
+}
+
+#[wasm_bindgen]
+pub fn backup_change_body(change: &str) -> Result<String, JsError> {
+    canonical_body::<ployz_core::authority::BackupChange>(change)
 }
 
 #[wasm_bindgen]

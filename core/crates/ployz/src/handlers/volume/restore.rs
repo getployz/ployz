@@ -13,11 +13,12 @@ use ployz_client::patch::{Beside, Deployed, PatchDeployError, Stand};
 use ployz_core::authority::copy::BackupSource;
 use ployz_core::authority::fill_mount::{FillMount, FillMountTerms};
 use ployz_core::authority::validity::MAX_LIFETIME_MILLIS;
+use ployz_core::authority::{BackupEdit, BucketPlace, NamedOrigin};
 use ployz_core::authority::{CopyStep, CopyTerms, Signed, Signer, SignerKey, Timestamp};
 use ployz_core::mirror::ListSnapshotsRequest;
 use ployz_core::patch::{MountedVolume, Patch};
 use ployz_core::{
-    BirthNonce, BucketBackups, DockerVolumeName, Hint, MachineId, MachineName, MachineTarget,
+    BirthNonce, ClusterBackups, DockerVolumeName, Hint, MachineId, MachineName, MachineTarget,
     Namespace, OperationId, PartialResult, ProvisionedVolumeMaximumBytes, RequestedServiceSpec,
     RpcError, RpcErrorCode, SnapshotGuid, StorageCapacity, VolumeBirth, VolumeInventory,
     VolumeName, VolumeOrigin, op,
@@ -183,6 +184,7 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
             taken(&listed, &stored, &docker) || lost_mounts(name)
         })?;
         let begun = begun.filter(|begun| begun.copy.birth == birth);
+        let chosen = old_bucket(&mut authoring, point.origin.as_ref()).await;
         let patch = switch::patch(&namespace, &services, (&into, point.size, &birth));
         let (issued_at, expires_at) = window();
         let terms = CopyTerms {
@@ -243,6 +245,35 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
             "Nothing changed.",
         )?;
         let signer = switch::signer(&authoring)?;
+        let kept_up = match chosen {
+            Ok(Some((bucket, listed))) => {
+                let label = backup::label(&listed, &bucket);
+                let edit = BackupEdit::Volumes {
+                    volumes: vec![NamedOrigin {
+                        volume: VolumeOrigin::of(&birth).map_err(Error::command)?,
+                        namespace: namespace.clone(),
+                        name: into.to_string(),
+                    }],
+                    bucket: Some(bucket),
+                };
+                match backup::change(&mut authoring.client, &signer, &listed, edit).await {
+                    Ok(_) => Some(label),
+                    Err(error) => {
+                        ui::warn(format!(
+                            "{into} has no backup yet: {error} Once it runs, add one: ployz backup add {into}"
+                        ));
+                        None
+                    }
+                }
+            }
+            Ok(None) => None,
+            Err(error) => {
+                ui::warn(format!(
+                    "Couldn't read whether {volume} is backed up: {error} If it is, add a backup to {into} once it runs: ployz backup add {into}"
+                ));
+                None
+            }
+        };
         ui::note(format!("Copying {volume} into {into}."));
         let signing = (&signer, begun);
         let cancellation = cancellation_on_ctrl_c();
@@ -270,18 +301,33 @@ pub(in crate::handlers) fn run(root: &ArgMatches, out: Answer) -> Result<Done, E
             return Err(out.failed_after(answer, error));
         }
         let services = names(&services);
-        let said = match kept_old {
-            true => {
-                format!("Switched {services} to {into}. {old} is kept, but no longer backed up.")
-            }
+        let mut said = match kept_old {
+            true => format!("Switched {services} to {into}. {old} is kept."),
             false => format!("Started {services} on {server}, on {into}."),
         };
+        if let Some(bucket) = &kept_up {
+            said.push_str(&format!(" {into} is backed up to {bucket} from now on."));
+        }
         let done = out.done(&answer, said)?;
         for undo in undo {
             ui::hint(&Hint::Undo(undo));
         }
         Ok(done)
     })
+}
+
+async fn old_bucket(
+    authoring: &mut Authoring,
+    origin: Option<&VolumeOrigin>,
+) -> Result<Option<(BucketPlace, ClusterBackups)>, Error> {
+    let Some(origin) = origin else {
+        return Ok(None);
+    };
+    let listed = backup::standing(&mut authoring.client, "ployz volume restore").await?;
+    let bucket = (listed.backed_up.iter())
+        .find(|backed_up| backed_up.of.volume == *origin)
+        .map(|backed_up| backed_up.bucket.clone());
+    Ok(bucket.map(|bucket| (bucket, listed)))
 }
 
 /// What the same restore run again does with the copy the last run began.
@@ -565,18 +611,23 @@ fn origin(
 /// The backup whose digest is `digest`, restored on `home`'s Server. One of another Volume is
 /// refused when `volume`'s own data still says which it is.
 fn backed_up(
-    backups: &BucketBackups,
+    listed: &ClusterBackups,
     digest: &str,
     volume: &VolumeName,
     home: MachineId,
     source: Option<&VolumeOrigin>,
 ) -> Result<Point, Error> {
-    let (of, found) = (backups.volumes.iter())
-        .flat_map(|of| of.backups.iter().map(move |backup| (of.volume, backup)))
-        .find(|(_, backup)| backup.manifest.to_string() == digest.to_ascii_lowercase())
-        .ok_or_else(|| {
-            Error::not_found(format!("The bucket holds no backup {digest}."))
-                .hint(Hint::Inspect("ployz backup list".into()))
+    let (record, of, found) = backup::read(listed)
+        .flat_map(|(_, held)| held.volumes.iter().map(move |of| (held.record, of)))
+        .flat_map(|(record, of)| (of.backups.iter()).map(move |backup| (record, of.volume, backup)))
+        .find(|(_, _, backup)| backup.manifest.to_string() == digest.to_ascii_lowercase())
+        .ok_or_else(|| match backup::unread(listed).next() {
+            Some((place, why)) => Error::unavailable(format!(
+                "No bucket Ployz could read holds backup {digest}. {} couldn't be read: {why}",
+                backup::label(listed, place)
+            )),
+            None => Error::not_found(format!("No bucket holds a backup {digest}."))
+                .hint(Hint::Inspect("ployz backup list".into())),
         })?;
     if source.is_some_and(|source| *source != of) {
         return Err(of_another(volume));
@@ -588,7 +639,7 @@ fn backed_up(
         origin: Some(of),
         backup: Some(BackupSource {
             manifest: found.manifest,
-            record: backups.record,
+            record,
         }),
         size: ProvisionedVolumeMaximumBytes::try_from(found.bound).map_err(Error::command)?,
         unproven: source.is_none(),

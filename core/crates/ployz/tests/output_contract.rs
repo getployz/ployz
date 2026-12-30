@@ -39,6 +39,7 @@ const CALLS: &[Call] = &[
     ),
     call("backup list", &["backup", "list"]),
     call("backup now", &["backup", "now", "data"]),
+    call("backup rm", &["backup", "rm", "data"]),
     call("build", &["build"]),
     call("cloud reset", &["cloud", "reset", "--yes"]),
     call("cluster name", &["cluster", "name"]),

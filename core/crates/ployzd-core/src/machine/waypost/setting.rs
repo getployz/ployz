@@ -11,7 +11,8 @@ use ployz_core::{
     CertificateHost, ClusterName, IngressDoors, MachineId, RegistryLoginChange,
     RequestedServiceSpec, RuleId, SealedLogin, SealingPublicKey, ServiceName,
     authority::{
-        AutoDeployRule, BucketApproval, Member, RecordDigest, Signed,
+        AutoDeployRule, BackupApproval, BucketApproval, BucketPlace, Member, ReadChange,
+        RecordDigest, Signed, backups,
         bucket::{self, BucketFacts},
         rule::template,
     },
@@ -41,6 +42,12 @@ const WITNESS_PARTS: usize = MAX_SETTINGS.div_ceil(WITNESS_PART);
 /// Largest registry login the history takes, as JSON: it keeps every one ever saved.
 const MAX_REGISTRY_LOGIN: usize = 8 * 1024;
 
+const MAX_BACKUP_CHANGE: usize = 32 * 1024;
+
+pub(crate) fn fits_backups(approval: &BackupApproval) -> bool {
+    serde_json::to_vec(approval).is_ok_and(|bytes| bytes.len() <= MAX_BACKUP_CHANGE)
+}
+
 /// SHA-256 of a manual certificate's leaf in DER. Never key material.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 pub(crate) struct CertificateFingerprint(pub [u8; 32]);
@@ -52,6 +59,7 @@ pub(crate) enum Value {
     /// `None` clears the declaration.
     Doors(Option<IngressDoors>),
     Bucket(Box<BucketApproval>),
+    Backups(Box<BackupApproval>),
     /// `None` hands the hostname back to ACME.
     Certificate {
         host: CertificateHost,
@@ -185,11 +193,12 @@ impl HeldRule {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 enum Subject<'a> {
     Name,
     Doors,
-    Bucket,
+    Bucket(Option<BucketPlace>),
+    Backups,
     Certificate(&'a CertificateHost),
     Ingress(&'a Member),
     Rule(RuleId),
@@ -210,7 +219,8 @@ impl Value {
         match self {
             Self::Name(_) => Subject::Name,
             Self::Doors(_) => Subject::Doors,
-            Self::Bucket(_) => Subject::Bucket,
+            Self::Bucket(approval) => Subject::Bucket(bucket::place(approval)),
+            Self::Backups(_) => Subject::Backups,
             Self::Certificate { host, .. } => Subject::Certificate(host),
             Self::Ingress { member, .. } => Subject::Ingress(member),
             Self::Rule(held) => Subject::Rule(held.rule),
@@ -369,6 +379,7 @@ fn named(item: &Setting) -> Option<&BTreeSet<Id>> {
         Value::Name(_)
         | Value::Doors(_)
         | Value::Bucket(_)
+        | Value::Backups(_)
         | Value::Certificate { .. }
         | Value::Ingress { .. }
         | Value::RegistryLogin(_)
@@ -452,9 +463,9 @@ impl Directory {
         };
         match &item.value {
             Value::Witness { .. } => Share::Witness,
-            Value::Bucket(_) | Value::Rule(_) if restated() => Share::Unsigned,
+            Value::Bucket(_) | Value::Backups(_) | Value::Rule(_) if restated() => Share::Unsigned,
             Value::Rule(held) if held.body().is_ok_and(|body| body.ended) => Share::End,
-            Value::Bucket(_) | Value::Rule(_) => Share::Signed,
+            Value::Bucket(_) | Value::Backups(_) | Value::Rule(_) => Share::Signed,
             Value::Name(_)
             | Value::Doors(_)
             | Value::Certificate { .. }
@@ -527,6 +538,9 @@ impl LocalMachineRecord {
                 bucket::installed(approval, cluster)
                     .is_ok_and(|held| held.record.generation > floor)
             }),
+            Value::Backups(approval) => self.membership_cluster.is_some_and(|cluster| {
+                backups::read_unverified(approval, cluster).is_ok() && fits_backups(approval)
+            }),
             Value::Ingress { member, .. } => *member == item.author,
             // Current trust decides whether it counts when read, as a bucket's does.
             Value::Rule(held) => self.membership_cluster.is_some_and(|cluster| {
@@ -541,6 +555,7 @@ impl LocalMachineRecord {
                                 Value::Name(_)
                                 | Value::Doors(_)
                                 | Value::Bucket(_)
+                                | Value::Backups(_)
                                 | Value::Certificate { .. }
                                 | Value::Ingress { .. }
                                 | Value::RegistryLogin(_)
@@ -738,6 +753,7 @@ impl LocalMachineRecord {
             Value::Name(name) => Some(name.clone()),
             Value::Doors(_)
             | Value::Bucket(_)
+            | Value::Backups(_)
             | Value::Certificate { .. }
             | Value::Ingress { .. }
             | Value::RegistryLogin(_)
@@ -755,6 +771,7 @@ impl LocalMachineRecord {
             | Value::Name(_)
             | Value::Doors(_)
             | Value::Bucket(_)
+            | Value::Backups(_)
             | Value::Certificate { .. }
             | Value::Ingress { .. }
             | Value::Rule(_)
@@ -785,7 +802,8 @@ impl LocalMachineRecord {
                 Subject::RegistryLogin(host) => Some(host),
                 Subject::Name
                 | Subject::Doors
-                | Subject::Bucket
+                | Subject::Bucket(_)
+                | Subject::Backups
                 | Subject::Certificate(_)
                 | Subject::Ingress(_)
                 | Subject::Rule(_)
@@ -806,6 +824,7 @@ impl LocalMachineRecord {
                 Some(
                     Value::Name(_)
                     | Value::Bucket(_)
+                    | Value::Backups(_)
                     | Value::Certificate { .. }
                     | Value::Ingress { .. }
                     | Value::RegistryLogin(_)
@@ -818,13 +837,77 @@ impl LocalMachineRecord {
         )
     }
 
-    /// The original customer approval of the backup destination. `installed` is the
-    /// digest of the record this Server already took after checking it against the
-    /// trust of that moment. That exact record still counts once its signer is gone,
-    /// so removing a Device leaves the bucket in use here. Any other record counts only
-    /// while current trust approves it.
+    pub(crate) fn bucket_places(&self) -> BTreeSet<BucketPlace> {
+        settings(&self.history)
+            .filter_map(|(_, item)| match item.value.subject() {
+                Subject::Bucket(place) => place,
+                Subject::Name
+                | Subject::Doors
+                | Subject::Backups
+                | Subject::Certificate(_)
+                | Subject::Ingress(_)
+                | Subject::Rule(_)
+                | Subject::RegistryLogin(_)
+                | Subject::Witness => None,
+            })
+            .collect()
+    }
+
+    pub(crate) fn backup_changes(
+        &self,
+        installed: &BTreeSet<RecordDigest>,
+    ) -> Vec<(ReadChange, bool)> {
+        let Some(cluster) = self.membership_cluster else {
+            return Vec::new();
+        };
+        let trusted = self.trusted_keys();
+        let facts = BucketFacts {
+            cluster: Some(cluster),
+            trusted: &trusted,
+        };
+        settings(&self.history)
+            .filter_map(|(_, item)| match &item.value {
+                Value::Backups(approval) => {
+                    let read = backups::read_unverified(approval, cluster).ok()?;
+                    let counts = installed.contains(&read.digest)
+                        || backups::verify(approval, &facts).is_ok();
+                    Some((read, counts))
+                }
+                Value::Name(_)
+                | Value::Doors(_)
+                | Value::Bucket(_)
+                | Value::Certificate { .. }
+                | Value::Ingress { .. }
+                | Value::RegistryLogin(_)
+                | Value::Rule(_)
+                | Value::Witness { .. } => None,
+            })
+            .collect()
+    }
+
+    pub(crate) fn highest_signed_bucket_generation(&self, place: &BucketPlace) -> Option<u64> {
+        let cluster = self.membership_cluster?;
+        heads(&self.history, Subject::Bucket(Some(place.clone())))
+            .into_iter()
+            .filter_map(|(_, item)| match &item.value {
+                Value::Bucket(approval) => {
+                    Some(bucket::installed(approval, cluster).ok()?.record.generation)
+                }
+                Value::Name(_)
+                | Value::Doors(_)
+                | Value::Backups(_)
+                | Value::Certificate { .. }
+                | Value::Ingress { .. }
+                | Value::RegistryLogin(_)
+                | Value::Rule(_)
+                | Value::Witness { .. } => None,
+            })
+            .max()
+    }
+
     pub(crate) fn bucket_approval(
         &self,
+        place: &BucketPlace,
         installed: Option<RecordDigest>,
     ) -> Result<Option<BucketApproval>, SettingConflict> {
         let counts = Counts {
@@ -833,7 +916,7 @@ impl LocalMachineRecord {
         };
         match self.one_counted(
             &counts,
-            &heads(&self.history, Subject::Bucket),
+            &heads(&self.history, Subject::Bucket(Some(place.clone()))),
             "backup bucket",
         )? {
             None => Ok(None),
@@ -841,6 +924,7 @@ impl LocalMachineRecord {
             Some(
                 Value::Name(_)
                 | Value::Doors(_)
+                | Value::Backups(_)
                 | Value::Certificate { .. }
                 | Value::Ingress { .. }
                 | Value::RegistryLogin(_)
@@ -886,6 +970,7 @@ impl LocalMachineRecord {
                 Value::Name(_)
                 | Value::Doors(_)
                 | Value::Bucket(_)
+                | Value::Backups(_)
                 | Value::Certificate { .. }
                 | Value::Ingress { .. }
                 | Value::RegistryLogin(_)
@@ -902,6 +987,7 @@ impl LocalMachineRecord {
                 Value::Name(_)
                 | Value::Doors(_)
                 | Value::Bucket(_)
+                | Value::Backups(_)
                 | Value::Certificate { .. }
                 | Value::Ingress { .. }
                 | Value::RegistryLogin(_)
@@ -932,6 +1018,7 @@ impl LocalMachineRecord {
                 Value::Name(_)
                 | Value::Doors(_)
                 | Value::Bucket(_)
+                | Value::Backups(_)
                 | Value::Ingress { .. }
                 | Value::RegistryLogin(_)
                 | Value::Rule(_)
@@ -1001,6 +1088,7 @@ impl Counts<'_> {
                 }),
                 Value::Name(_)
                 | Value::Doors(_)
+                | Value::Backups(_)
                 | Value::Certificate { .. }
                 | Value::Ingress { .. }
                 | Value::RegistryLogin(_)

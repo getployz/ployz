@@ -12,6 +12,7 @@ export const templateTokens = text => request({ operation: 'template_tokens', te
 export const namespaceForPlace = (project, environment) => request({ operation: 'namespace_for_place', project, environment });
 export const placeOf = namespace => request({ operation: 'place_of', namespace });
 export const environmentId = namespace => request({ operation: 'environment_id', namespace });
+export const volumeOrigin = (volume, birth) => request({ operation: 'volume_origin', volume, birth });
 export const overlayPatch = (patch, installed, complete, copies, lastRan = null, handed = []) => JSON.parse(overlay_patch(JSON.stringify(patch), JSON.stringify(installed), complete, JSON.stringify(copies), JSON.stringify(lastRan), JSON.stringify(handed)));
 export const alreadyRuns = (patch, installed, complete, copies) => JSON.parse(already_runs(JSON.stringify(patch), JSON.stringify(installed), complete, JSON.stringify(copies)));
 export const lastRan = (changes, silent, namespace) => JSON.parse(last_ran(JSON.stringify(changes), JSON.stringify(silent), namespace));

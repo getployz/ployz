@@ -10,6 +10,7 @@
 //! of steps once, and each step travels unsigned with the bundle in its envelope.
 
 pub mod admission;
+pub mod backups;
 pub mod birth;
 pub mod bucket;
 pub mod copy;
@@ -46,6 +47,7 @@ pub use crate::backup::RecordDigest;
 use crate::canonical;
 pub use crate::canonical::{CanonicalError, StepDigest, Timestamp};
 pub use admission::{DataReach, admit_preview, needs_signature, reach};
+pub use backups::{BackupApproval, BackupChange, BackupEdit, BucketPlace, NamedOrigin, ReadChange};
 pub use birth::{
     Against, Approved, Before, BirthError, Births, Held, HeldContainer, MountLines, Mounts,
     PlannedVolume, PlannedVolumes, StorageView, Unknown,

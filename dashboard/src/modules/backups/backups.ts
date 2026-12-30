@@ -1,5 +1,4 @@
-import type { BucketApproval, BucketBackups, ListedBackup } from "@ployz/sdk";
-
+import type { BackupApproval, BucketApproval, BucketContents, BucketPlace, ClusterBackups, ListedBackup, NamedOrigin } from "@ployz/sdk";
 
 export type BackupTier = "hourly" | "daily" | "weekly" | "monthly";
 
@@ -8,62 +7,76 @@ export type Backup = {
   readonly tier: BackupTier;
   readonly snappedAt: number;
   readonly keptUntil: number;
-  readonly sizeLimit: number;
-  readonly guid: string;
+  readonly bucket: BucketPlace;
 };
 
 export type BackupBucket = {
-  readonly url: string;
-  readonly region: string;
-  readonly generation: number;
-  readonly record: string;
+  readonly place: BucketPlace;
+  readonly region: string | null;
+  readonly problem: string | null;
+  readonly backsUp: readonly string[];
 };
 
-export type BackupEnvironment = { readonly project: string; readonly environment: string };
-
-export type BackedUpVolume = {
+export type BackupVolume = {
   readonly origin: string;
-  readonly name: string | null;
-  readonly environment: BackupEnvironment | null;
-  readonly volume: { readonly environment: { readonly project: string; readonly environment: string }; readonly id: string; readonly name: string } | null;
+  readonly of: NamedOrigin | null;
+  readonly bucket: BucketPlace | null;
+  readonly unread: boolean;
   readonly backups: readonly Backup[];
 };
 
-export type BackupsOverview =
-  | { readonly state: "no_bucket"; readonly recoveryCode: boolean }
-  | { readonly state: "unreachable" }
-  | { readonly state: "ready"; readonly bucket: BackupBucket; readonly volumes: readonly BackedUpVolume[] };
-
-export type VolumeBackups =
-  | { readonly state: "no_bucket" }
-  | { readonly state: "unreachable" }
-  | { readonly state: "ready"; readonly bucket: BackupBucket; readonly origin: string | null; readonly backups: readonly Backup[] };
-
-export type PasskeyBucketApproval = Extract<BucketApproval, { readonly passkey: unknown }>;
-
-export type BucketTerms = {
+export type BackupTerms = {
   readonly cluster: string;
   readonly generation: number;
-  readonly recoveryCode: boolean;
+  readonly buckets: readonly BucketPlace[];
+  readonly backedUp: ReadonlyArray<{ readonly of: NamedOrigin; readonly bucket: BucketPlace }>;
 };
 
-export type BackupNowDone =
-  | { readonly state: "started"; readonly upload: number }
-  | { readonly state: "already_running" }
-  | { readonly state: "up_to_date"; readonly snapped: number };
+export type BackupsOverview =
+  | { readonly state: "unreachable" }
+  | { readonly state: "ready"; readonly buckets: readonly BackupBucket[]; readonly volumes: readonly BackupVolume[] };
 
-export const backupOf = (listed: ListedBackup): Backup => ({
+export type PasskeyBucketApproval = Extract<BucketApproval, { readonly passkey: unknown }>;
+export type PasskeyBackupApproval = Extract<BackupApproval, { readonly passkey: unknown }>;
+
+const backupOf = (bucket: BucketPlace, listed: ListedBackup): Backup => ({
+  bucket,
   manifest: listed.manifest,
   tier: listed.tier,
   snappedAt: listed.snapped * 1000,
   keptUntil: listed.kept_until * 1000,
-  sizeLimit: listed.bound,
-  guid: listed.guid,
 });
 
-export const bucketOf = (listed: BucketBackups): BackupBucket => ({
-  url: `${listed.bucket.endpoint.replace(/\/+$/, "")}/${listed.bucket.bucket}`,
-  region: listed.bucket.region,
-  generation: listed.bucket.generation,
-  record: listed.record,
-});
+export const samePlace = (left: BucketPlace, right: BucketPlace) => left.endpoint === right.endpoint && left.bucket === right.bucket;
+
+export const placeKey = (place: BucketPlace) => `${place.endpoint}${place.bucket}`;
+
+const held = (contents: BucketContents) => contents.state === "read" ? contents.volumes : [];
+
+export function overviewOf(listed: ClusterBackups): BackupsOverview {
+  const origins = new Set([
+    ...listed.backed_up.map(({ of }) => of.volume),
+    ...listed.buckets.flatMap(({ contents }) => held(contents).filter(({ backups }) => backups.length > 0).map(({ volume }) => volume)),
+  ]);
+  return {
+    state: "ready",
+    buckets: listed.buckets.map(({ place, contents }) => ({
+      place,
+      region: contents.state === "read" ? contents.bucket.region : null,
+      problem: contents.state === "unread" ? contents.why : null,
+      backsUp: listed.backed_up.filter(({ bucket }) => samePlace(bucket, place)).map(({ of }) => of.name),
+    })),
+    volumes: [...origins].map((origin) => {
+      const bucket = listed.backed_up.find(({ of }) => of.volume === origin)?.bucket ?? null;
+      return {
+        origin,
+        of: listed.named.find(({ volume }) => volume === origin) ?? null,
+        bucket,
+        unread: bucket !== null && listed.buckets.some(({ place, contents }) => samePlace(place, bucket) && contents.state === "unread"),
+        backups: listed.buckets.flatMap(({ place, contents }) => held(contents).filter(({ volume }) => volume === origin)
+          .flatMap(({ backups }) => backups.map((backup) => backupOf(place, backup))))
+          .sort((left, right) => right.snappedAt - left.snappedAt),
+      };
+    }),
+  };
+}

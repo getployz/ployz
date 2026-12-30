@@ -423,6 +423,37 @@ export async function readNamespace(fleet: Fleet, namespace: string): Promise<Li
   };
 }
 
+export type LiveVolume = {
+  readonly namespace: string;
+  readonly name: string;
+  readonly docker: string;
+  readonly origin: string;
+  readonly backable: boolean;
+};
+
+export async function readVolumes(fleet: Fleet): Promise<{ fleet: Fleet; volumes: LiveVolume[] }> {
+  const [{ volumeOrigin }, answers] = await Promise.all([import("@ployz/sdk/config"), Promise.allSettled(fleet.reached.map((server) =>
+    within(ask<{ containers: ContainerObservation[] }>(server.machine, "list_containers", {}), ANSWER_MS)))]);
+  const read = answers.filter((answer) => answer.status === "fulfilled");
+  if (read.length === 0) throw new Error("Your servers didn't answer. Try again.");
+  const volumes = new Map<string, LiveVolume>();
+  for (const { namespace, resolved_spec: spec } of read.flatMap((answer) => answer.value.containers)) {
+    for (const { source } of spec.volumes ?? []) {
+      if (source.kind !== "provisioned") continue;
+      const origin = volumeOrigin(source.name, source.birth ?? null);
+      const prefix = `${namespace}_`;
+      volumes.set(origin, {
+        namespace,
+        name: source.name.startsWith(prefix) ? source.name.slice(prefix.length) : source.name,
+        docker: source.name,
+        origin,
+        backable: spec.mode.mode !== "global" && (volumes.get(origin)?.backable ?? true),
+      });
+    }
+  }
+  return { fleet, volumes: [...volumes.values()].sort((left, right) => left.name.localeCompare(right.name) || left.namespace.localeCompare(right.namespace)) };
+}
+
 /** One Service by name, in the Namespace it runs in and the place that Namespace is. */
 export type NamedService = { readonly namespace: string; readonly place: Place; readonly name: string };
 

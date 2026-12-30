@@ -585,11 +585,12 @@ define_responses! {
     IngressDoorsSet(IngressDoorsSet) => "ingress_doors_set";
     PrivateAccessSet(PrivateAccessSet) => "private_access_set";
     BackupBucketSet(BackupBucketSet) => "backup_bucket_set";
+    BackupsChanged(BackupsChanged) => "backups_changed";
     BackupNowDone(BackupNowDone) => "backup_now_done";
     KeyCopyKept(KeyCopyKept) => "key_copy_kept";
     BucketKeyCopyRead(BucketKeyCopyRead) => "bucket_key_copy_read";
     BucketRecordRead(BucketRecordRead) => "bucket_record_read";
-    BucketBackups(BucketBackups) => "bucket_backups";
+    ClusterBackups(ClusterBackups) => "cluster_backups";
     ClusterNamed(ClusterNamed) => "cluster_named";
     ClusterDoorsDeclared(ClusterDoorsDeclared) => "cluster_doors_declared";
     RegistryLoginSet(RegistryLoginSet) => "registry_login_set";

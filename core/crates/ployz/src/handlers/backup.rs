@@ -4,19 +4,24 @@ use std::io::Read;
 use clap::{ArgMatches, Command};
 use ployz_client::lost::Copies;
 use ployz_core::{
-    BucketAccess, BucketBackups, InspectRequest, KeyCopy, LIST_BUCKET_BACKUPS_CAPABILITY,
-    ListBucketBackupsRequest, Namespace, PlatformPurpose, READ_BUCKET_RECORD_CAPABILITY,
-    ReadBucketRecordRequest, RecoveryCode, RpcErrorCode, SET_BACKUP_BUCKET_CAPABILITY,
-    SealingKeyBackup, SealingPublicKey, ServiceName, SetBackupBucketRequest, VolumeBirth,
-    VolumeOrigin, WRAP_SEALING_KEY_CAPABILITY,
-    authority::{BucketApproval, BucketRecord, Signed, Signer, SignerKey, Timestamp, bucket},
+    BackupsChanged, BucketAccess, BucketBackups, BucketContents, CHANGE_BACKUPS_CAPABILITY,
+    ChangeBackupsRequest, ClusterBackups, Hint, InspectRequest, KeyCopy,
+    LIST_BUCKET_BACKUPS_CAPABILITY, ListBucketBackupsRequest, Namespace, PlatformPurpose,
+    READ_BUCKET_RECORD_CAPABILITY, ReadBucketRecordRequest, RecoveryCode, RpcErrorCode,
+    SET_BACKUP_BUCKET_CAPABILITY, SealingKeyBackup, SealingPublicKey, ServiceName,
+    SetBackupBucketRequest, VolumeBirth, VolumeOrigin, WRAP_SEALING_KEY_CAPABILITY,
+    authority::{
+        BackupApproval, BackupChange, BackupEdit, BucketApproval, BucketPlace, BucketRecord,
+        Signed, Signer, SignerKey, Timestamp, bucket,
+    },
     backup::{BucketCredentials, Tier},
     op,
 };
 use serde_json::{Value, json};
 
+use super::authoring::acting_as_agent;
 use super::volume::switch::mounted;
-use super::{Error, joined, leaf_matches, recovery, route, runtime};
+use super::{Error, joined, leaf_matches, place, recovery, route, runtime, volume};
 use crate::cli::{base, positional, switch, value};
 use crate::cloud::account::Credential;
 use crate::cluster::{Call, Wait};
@@ -24,17 +29,17 @@ use crate::connect::Client;
 use crate::enrollment::recovery::{KEEP_THE_CODE, shows_code, wrap_sealing_key};
 use crate::ui::{self, Cell, Fields, Table};
 
+const ADD_BUCKET: &str = "ployz backup add https://<endpoint>/<bucket>";
 const STDIN_LIMIT: usize = 2048;
 const NO_ONE_SEES_THE_CODE: &str = "No terminal to show the new recovery code; no bucket was \
      added. Run it in a terminal, or pass --json --show-recovery-code.";
 
 pub(super) fn group(command: Command) -> Command {
-    base(command, "Back up Volumes to an S3 bucket")
+    base(command, "Back up Volumes to your S3 buckets")
 }
 
 fn bucket_args(command: Command) -> Command {
     command
-        .arg(positional("url", true).help("The bucket, as https://<endpoint>/<bucket>"))
         .arg(
             value("bucket-region", None)
                 .default_value("auto")
@@ -47,35 +52,64 @@ fn bucket_args(command: Command) -> Command {
 }
 
 pub(super) fn add_command(command: Command) -> Command {
-    bucket_args(
-        base(command, "Back up this Cluster's Volumes to an S3 bucket").long_about(
-            "Signs a bucket record with this computer's Device key and hands it to the Server, \
-             which keeps the credentials sealed to the Sealing Key. The bucket also gets a copy \
-             of the Sealing Key under your recovery code; a Cluster without one gets a new \
-             recovery code, printed once. Runs on the Server or over --connect; never through \
-             Cloud.",
-        ),
-    )
+    bucket_args(place::scoped(
+        base(command, "Add a bucket, or add a backup to a Volume")
+            .long_about(
+                "With a bucket's URL, adds it to this Cluster. Its credentials are sealed to the \
+                 Sealing Key, and it gets a copy of that key under your recovery code; a Cluster \
+                 without one gets a new recovery code, printed once. This runs on the Server or \
+                 over --connect; never through Cloud. With Volume names, backs those up to a \
+                 bucket from then on. Nothing restarts.",
+            )
+            .arg(
+                positional("target", true)
+                    .num_args(1..)
+                    .help("A bucket, as https://<endpoint>/<bucket>, or the Volumes to back up"),
+            )
+            .arg(
+                value("bucket", None)
+                    .value_name("BUCKET")
+                    .help("The bucket to back the Volumes up to [default: the only one]"),
+            ),
+    ))
     .arg(switch("show-recovery-code", None).help("Print a new recovery code under --json"))
+}
+
+pub(super) fn remove_command(command: Command) -> Command {
+    place::scoped(
+        base(command, "Remove a Volume's backup, or a bucket")
+            .long_about(
+                "With Volume names, stops backing those up. Their backups can still be restored \
+                 until each one's kept-until date. With a bucket's URL, stops using a bucket no \
+                 Volume is backed up to; what it holds stays in it.",
+            )
+            .arg(
+                positional("target", true)
+                    .num_args(1..)
+                    .help("The Volumes, or a bucket as https://<endpoint>/<bucket>"),
+            ),
+    )
 }
 
 pub(super) fn adopt_command(command: Command) -> Command {
     bucket_args(
-        base(command, "Use a bucket another Cluster backed up to").long_about(
-            "After ployz recover --bucket, signs the bucket's record again for this Cluster so \
-             its Servers back up to it and restore from it. Runs on the Server or over \
-             --connect; never through Cloud.",
-        ),
+        base(command, "Use a bucket another Cluster backed up to")
+            .long_about(
+                "After ployz recover --bucket, signs the bucket's record again for this Cluster \
+                 so its Servers restore from it and can back up to it. Runs on the Server or \
+                 over --connect; never through Cloud.",
+            )
+            .arg(positional("url", true).help("The bucket, as https://<endpoint>/<bucket>")),
     )
 }
 
 pub(super) fn list_command(command: Command) -> Command {
     base(
         command,
-        "List the backups in this Cluster's bucket, newest first",
+        "List the backups in this Cluster's buckets, newest first",
     )
     .long_about(
-        "Lists every backup the bucket holds, including those of deleted Volumes, until Ployz \
+        "Lists every backup the buckets hold, including those of deleted Volumes, until Ployz \
          prunes them. Restore one with ployz volume restore VOLUME --from BACKUP.",
     )
 }
@@ -91,8 +125,25 @@ fn add_from(
     out: ui::Answer,
 ) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
+    let targets = targets(matches);
+    let url = match targets.as_slice() {
+        [url] if names_bucket(url) => url,
+        _ if targets.iter().any(|target| names_bucket(target)) => {
+            return Err(Error::usage("Add one bucket at a time, without Volumes."));
+        }
+        _ => return volume::backup::add(root, &targets, out),
+    };
+    if matches.contains_id("bucket") {
+        return Err(Error::usage(
+            "--bucket picks a bucket for Volumes. Leave it out to add this one.",
+        ));
+    }
     let signer = device_signer(root)?;
-    let access = access(matches, stdin)?;
+    let access = access_at(matches, url, stdin)?;
+    let place = BucketPlace {
+        endpoint: access.endpoint.clone(),
+        bucket: access.bucket.clone(),
+    };
     let runtime = runtime()?;
     let credential = route::signed_in(&runtime, matches).ok().flatten();
     let mut client = runtime.block_on(recovery::dial(matches, "ployz backup add"))?;
@@ -107,6 +158,30 @@ fn add_from(
             Some(credential) => cloud_copy(credential, cluster).await?,
             None => None,
         };
+        let listed = standing(&mut client, "ployz backup add").await?;
+        let sealed = serde_json::to_vec(&access.credentials).map_err(Error::command)?;
+        let record = BucketRecord {
+            cluster,
+            generation: next_generation(&listed),
+            endpoint: access.endpoint,
+            bucket: access.bucket,
+            region: access.region,
+            credentials: ployz_core::seal_platform(
+                &cluster,
+                PlatformPurpose::BackupBucket,
+                &sealed,
+            )
+            .map_err(Error::command)?,
+            issued_at: Timestamp::now(),
+            signer: SignerKey::Device(signer.public().into()),
+        };
+        let another = listed.buckets.iter().any(|bucket| bucket.place != place);
+        if from_cloud.is_none() && another {
+            match set_bucket(&mut client, &signer, &record, KeyCopy::OtherBucket).await {
+                Err(error) if error.report().code == RpcErrorCode::NotFound => {}
+                set => return Ok((set?, None)),
+            }
+        }
         let (backup, generation, made) = match from_cloud {
             Some((backup, generation)) => (backup, Some(generation), None),
             None => {
@@ -129,26 +204,9 @@ fn add_from(
                 (wrapped.backup, None, Some(code))
             }
         };
-        let sealed = serde_json::to_vec(&access.credentials).map_err(Error::command)?;
-        let record = BucketRecord {
-            cluster,
-            generation: now_secs(),
-            endpoint: access.endpoint,
-            bucket: access.bucket,
-            region: access.region,
-            credentials: ployz_core::seal_platform(
-                &cluster,
-                PlatformPurpose::BackupBucket,
-                &sealed,
-            )
-            .map_err(Error::command)?,
-            issued_at: Timestamp::now(),
-            signer: SignerKey::Device(signer.public().into()),
-        };
         let set = set_bucket(&mut client, &signer, &record, KeyCopy::Wrapped { backup, generation }).await?;
         Ok::<_, Error>((set, made))
     })?;
-    let url = url(matches);
     let revealed = made.as_ref().map(RecoveryCode::reveal);
     let code = revealed.as_ref().map(|code| code.as_str());
     let body = json!({
@@ -167,7 +225,126 @@ fn add_from(
     if revealed.is_some() && !ui::json() {
         ui::note(KEEP_THE_CODE);
     }
+    ui::hint(&Hint::Next("ployz backup add VOLUME".to_owned()));
     Ok(done)
+}
+
+pub(super) fn remove(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
+    let matches = leaf_matches(root);
+    let targets = targets(matches);
+    let url = match targets.as_slice() {
+        [url] if names_bucket(url) => url,
+        _ if targets.iter().any(|target| names_bucket(target)) => {
+            return Err(Error::usage(
+                "Remove one bucket at a time, without Volumes.",
+            ));
+        }
+        _ => return volume::backup::remove(root, &targets, out),
+    };
+    person_only()?;
+    let typed = place_at(url)?;
+    let signer = device_signer(root)?;
+    let changed = runtime()?.block_on(async {
+        let context = matches.get_one::<String>("context").map(String::as_str);
+        let mut client = route::connect_full(matches, context).await?;
+        let listed = standing(&mut client, "ployz backup rm").await?;
+        let place = picked(&listed, Some(url))?;
+        change(
+            &mut client,
+            &signer,
+            &listed,
+            BackupEdit::RemoveBucket(place),
+        )
+        .await
+    })?;
+    Ok(out.done(
+        &json!({ "removed": typed, "generation": changed.generation }),
+        format!(
+            "Removed {}. Its backups stay in it, but Ployz no longer lists or restores them.",
+            typed.bucket
+        ),
+    )?)
+}
+
+fn targets(matches: &ArgMatches) -> Vec<String> {
+    (matches.get_many::<String>("target").into_iter().flatten())
+        .cloned()
+        .collect()
+}
+
+fn names_bucket(target: &str) -> bool {
+    target.contains('/')
+}
+
+pub(super) fn person_only() -> Result<(), Error> {
+    match acting_as_agent() {
+        true => Err(Error::from(ployz_core::RpcError::approval_required(
+            "Changing backups needs a person to run it. Nothing changed.",
+        ))),
+        false => Ok(()),
+    }
+}
+
+pub(super) fn picked(listed: &ClusterBackups, typed: Option<&str>) -> Result<BucketPlace, Error> {
+    let places: Vec<_> = listed.buckets.iter().map(|bucket| &bucket.place).collect();
+    let valid = || Hint::Valid(places.iter().map(|place| label(listed, place)).collect());
+    if places.is_empty() {
+        return Err(Error::conflict("This Cluster has no backup bucket yet.")
+            .hint(Hint::Next(ADD_BUCKET.to_owned())));
+    }
+    let Some(typed) = typed else {
+        return match places.as_slice() {
+            [only] => Ok((*only).clone()),
+            _ => Err(Error::choice_required("Name the bucket with --bucket.").hint(valid())),
+        };
+    };
+    let at = place_at(typed).ok();
+    let named: Vec<_> = (places.iter())
+        .filter(|place| place.bucket == typed || at.as_ref() == Some(**place))
+        .collect();
+    match named.as_slice() {
+        [only] => Ok((**only).clone()),
+        [] => Err(Error::not_found(format!("This Cluster has no bucket {typed}.")).hint(valid())),
+        _ => Err(Error::choice_required(format!(
+            "More than one bucket is named {typed}. Name it by its URL."
+        ))
+        .hint(valid())),
+    }
+}
+
+pub(super) fn label(listed: &ClusterBackups, place: &BucketPlace) -> String {
+    let same = (listed.buckets.iter()).filter(|other| other.place.bucket == place.bucket);
+    match same.count() > 1 {
+        true => format!("{}{}", place.endpoint, place.bucket),
+        false => place.bucket.clone(),
+    }
+}
+
+fn next_generation(listed: &ClusterBackups) -> u64 {
+    now_secs().max(listed.generation + 1)
+}
+
+pub(super) async fn change(
+    client: &mut Client,
+    signer: &Signer,
+    listed: &ClusterBackups,
+    edit: BackupEdit,
+) -> Result<BackupsChanged, Error> {
+    recovery::require(client, CHANGE_BACKUPS_CAPABILITY, "ployz backup").await?;
+    let change = BackupChange {
+        cluster: cluster_key(client).await?,
+        generation: next_generation(listed),
+        edit,
+        issued_at: Timestamp::now(),
+        signer: SignerKey::Device(signer.public().into()),
+    };
+    let approval = BackupApproval::Signed(Signed::sign(&change, signer).map_err(Error::command)?);
+    Ok(client
+        .call::<op::ChangeBackups>(
+            ChangeBackupsRequest { approval },
+            Call::converging().waiting(Wait::standard()),
+        )
+        .await?)
 }
 
 pub(super) fn adopt(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
@@ -200,7 +377,8 @@ fn adopt_from(root: &ArgMatches, stdin: impl Read, out: ui::Answer) -> Result<ui
                 ))
             })?
             .record;
-        record.generation = (record.generation + 1).max(now_secs());
+        let listed = standing(&mut client, "ployz backup adopt").await?;
+        record.generation = (record.generation + 1).max(next_generation(&listed));
         record.issued_at = Timestamp::now();
         record.signer = SignerKey::Device(signer.public().into());
         set_bucket(&mut client, &signer, &record, KeyCopy::InBucket).await
@@ -228,10 +406,17 @@ pub(super) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
     ))?;
     let (listed, named) = runtime.block_on(async {
         let listed = listed(&mut client, "ployz backup list").await?;
-        let named = match listed.volumes.is_empty() {
+        let mut named = match read(&listed).all(|(_, held)| held.volumes.is_empty()) {
             true => BTreeMap::new(),
             false => named(&mut client).await,
         };
+        for of in &listed.named {
+            named.entry(of.volume).or_insert_with(|| Of {
+                namespace: of.namespace.clone(),
+                name: of.name.clone(),
+                services: BTreeSet::new(),
+            });
+        }
         Ok::<_, Error>((listed, named))
     })?;
     let now = chrono::Utc::now();
@@ -240,20 +425,27 @@ pub(super) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
             "VOLUME",
             "MOUNTED BY",
             "ENVIRONMENT",
+            "BUCKET",
             "TIER",
             "TAKEN",
             "KEPT UNTIL",
             "SIZE LIMIT",
             "DIGEST",
         ],
-        "No backups in the bucket yet.".to_owned(),
+        match listed.buckets.is_empty() {
+            true => format!("No backup bucket yet. Add one: {ADD_BUCKET}"),
+            false => "No backups yet. Add one to a Volume: ployz backup add VOLUME".to_owned(),
+        },
     );
     let at = |seconds: u64| {
         i64::try_from(seconds)
             .ok()
             .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
     };
-    for volume in &listed.volumes {
+    let held = read(&listed)
+        .flat_map(|(place, held)| held.volumes.iter().map(move |volume| (place, volume)));
+    for (place, volume) in held {
+        let bucket = label(&listed, place);
         let origin = volume.volume.to_string();
         let (name, services, environment) = match named.get(&volume.volume) {
             Some(of) => {
@@ -275,6 +467,7 @@ pub(super) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
                 Cell::from(name.to_owned()),
                 Cell::from(services.clone()),
                 Cell::from(environment.clone()),
+                Cell::from(bucket.clone()),
                 Cell::from(tier(backup.tier)),
                 Cell::from(at(backup.snapped).map_or_else(String::new, |at| ui::ago(at, now))),
                 Cell::from(
@@ -287,13 +480,47 @@ pub(super) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
         }
     }
     let mut body = json!(listed);
-    let volumes = body.get_mut("volumes").and_then(Value::as_array_mut);
-    for (shown, volume) in volumes.into_iter().flatten().zip(&listed.volumes) {
-        if let Some(shown) = shown.as_object_mut() {
-            shown.insert("of".to_owned(), json!(named.get(&volume.volume)));
+    let buckets = body.get_mut("buckets").and_then(Value::as_array_mut);
+    for (shown, bucket) in buckets.into_iter().flatten().zip(&listed.buckets) {
+        let BucketContents::Read(held) = &bucket.contents else {
+            continue;
+        };
+        let volumes = shown
+            .pointer_mut("/contents/volumes")
+            .and_then(Value::as_array_mut);
+        for (shown, volume) in volumes.into_iter().flatten().zip(&held.volumes) {
+            if let Some(shown) = shown.as_object_mut() {
+                shown.insert("of".to_owned(), json!(named.get(&volume.volume)));
+            }
         }
     }
-    out.list(&body, &table).map_err(Into::into)
+    let done = out.list(&body, &table)?;
+    for (place, why) in unread(&listed) {
+        ui::warn(format!("{} couldn't be read: {why}", label(&listed, place)));
+    }
+    Ok(done)
+}
+
+pub(super) fn read(
+    listed: &ClusterBackups,
+) -> impl Iterator<Item = (&BucketPlace, &BucketBackups)> {
+    listed
+        .buckets
+        .iter()
+        .filter_map(|bucket| match &bucket.contents {
+            BucketContents::Read(held) => Some((&bucket.place, held)),
+            BucketContents::NotAsked | BucketContents::Unread { .. } => None,
+        })
+}
+
+pub(super) fn unread(listed: &ClusterBackups) -> impl Iterator<Item = (&BucketPlace, &str)> {
+    listed
+        .buckets
+        .iter()
+        .filter_map(|bucket| match &bucket.contents {
+            BucketContents::Unread { why } => Some((&bucket.place, why.as_str())),
+            BucketContents::NotAsked | BucketContents::Read(_) => None,
+        })
 }
 
 /// The Volume a backup is of, by name, and the Services that mount it.
@@ -349,11 +576,23 @@ fn by_origin(
     named
 }
 
-pub(crate) async fn listed(client: &mut Client, verb: &str) -> Result<BucketBackups, Error> {
+pub(super) async fn listed(client: &mut Client, verb: &str) -> Result<ClusterBackups, Error> {
+    ask(client, verb, false).await
+}
+
+pub(super) async fn standing(client: &mut Client, verb: &str) -> Result<ClusterBackups, Error> {
+    ask(client, verb, true).await
+}
+
+async fn ask(
+    client: &mut Client,
+    verb: &str,
+    without_backups: bool,
+) -> Result<ClusterBackups, Error> {
     recovery::require(client, LIST_BUCKET_BACKUPS_CAPABILITY, verb).await?;
     Ok(client
         .call::<op::ListBucketBackups>(
-            ListBucketBackupsRequest {},
+            ListBucketBackupsRequest { without_backups },
             Call::read().waiting(Wait::standard()),
         )
         .await?)
@@ -416,13 +655,13 @@ async fn cloud_copy(
     Ok(row.backup.map(|backup| (backup, row.generation)))
 }
 
-fn device_signer(root: &ArgMatches) -> Result<Signer, Error> {
+pub(super) fn device_signer(root: &ArgMatches) -> Result<Signer, Error> {
     let key = crate::device::key::path(&super::config_path(root)?);
     match crate::device::key::load(&key)? {
         Some(secret) => Ok(Signer::from_seed(&secret)),
         None => Err(Error::coded(
             RpcErrorCode::Unauthenticated,
-            "This CLI has no device key, so it can't sign a backup bucket.",
+            "This CLI has no device key, so it can't sign a change to your backups.",
         )),
     }
 }
@@ -470,6 +709,16 @@ pub(super) fn bucket_at(
     region: &str,
     credentials: BucketCredentials,
 ) -> Result<BucketAccess, Error> {
+    let BucketPlace { endpoint, bucket } = place_at(url)?;
+    Ok(BucketAccess {
+        endpoint,
+        bucket,
+        region: region.to_owned(),
+        credentials,
+    })
+}
+
+fn place_at(url: &str) -> Result<BucketPlace, Error> {
     let parsed = url::Url::parse(url)
         .map_err(|_| Error::usage("Name the bucket as https://<endpoint>/<bucket>."))?;
     if parsed.scheme() != "https" {
@@ -488,11 +737,9 @@ pub(super) fn bucket_at(
     endpoint.set_path("");
     endpoint.set_query(None);
     endpoint.set_fragment(None);
-    Ok(BucketAccess {
+    Ok(BucketPlace {
         endpoint,
         bucket: (*bucket).to_owned(),
-        region: region.to_owned(),
-        credentials,
     })
 }
 

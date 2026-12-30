@@ -1,4 +1,5 @@
 import type { DockerVolume } from "@ployz/sdk";
+import { VolumeBackup } from "#/modules/backups/volume-backup";
 import { CanvasInspectorHeader } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorHeader";
 import { volumeName } from "../environment-model";
 import type { LiveService } from "../live-cluster";
@@ -27,6 +28,8 @@ export function VolumeInspector({ params, volume, services }: {
         <dd>{storage.kind === "provisioned" ? `Managed, ${(storage.used_bytes / GIB).toFixed(1)} of ${Math.round(storage.bound_bytes / GIB)} GB used` : "Plain Docker volume"}</dd>
         <dt className="text-muted-foreground">Mounted by</dt>
         <dd>{mounting.length === 0 ? "No service here" : mounting.map((service) => service.name).join(", ")}</dd>
+        <dt className="text-muted-foreground">Backup</dt>
+        <dd><VolumeBackup organizationSlug={params.organizationSlug} docker={volume.id.name} /></dd>
       </dl>
     </div>
   );

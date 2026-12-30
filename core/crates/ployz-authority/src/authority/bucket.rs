@@ -51,6 +51,12 @@ impl BucketApproval {
     }
 }
 
+/// Where the bucket `approval` names is, with its signature unchecked.
+#[must_use]
+pub fn place(approval: &BucketApproval) -> Option<super::BucketPlace> {
+    parse(approval.body()).ok().map(|record| record.place())
+}
+
 #[must_use]
 pub fn bucket_challenge(body: &str) -> [u8; 32] {
     sha2::Sha256::digest(signing_input(Purpose::Workflow, body)).into()
@@ -80,28 +86,14 @@ pub fn verify(
     let text = approval.body();
     let record = parse(text)?;
     let by = match approval {
-        BucketApproval::Passkey { assertion, .. } => {
-            let passkey = facts
-                .trusted
-                .passkey_approval(assertion, &bucket_challenge(text))?;
-            Approver::Passkey(passkey.passkey.code())
-        }
-        BucketApproval::Signed(signed) => {
-            let approvers = signed.approvers(facts.trusted)?;
-            if signed.proposal.is_some() {
-                return Err(AuthorityRefusal::Mismatch {
-                    field: MismatchField::Proposal,
-                });
-            }
-            the_signer(approvers, record.signer)?
-        }
+        BucketApproval::Passkey { assertion, .. } => answered_by(
+            assertion,
+            &bucket_challenge(text),
+            record.signer,
+            facts.trusted,
+        )?,
+        BucketApproval::Signed(signed) => signed_by(signed, record.signer, facts.trusted)?,
     };
-    if !by.signs_as(record.signer) {
-        return Err(AuthorityRefusal::Mismatch {
-            field: MismatchField::Signer,
-        });
-    }
-    facts.trusted.covers(&by, Ask::Backups)?;
     let cluster = facts.cluster.ok_or(AuthorityRefusal::NoClusterIdentity)?;
     first_mismatch([(MismatchField::Cluster, record.cluster == cluster)])?;
     Ok(VerifiedBucket {
@@ -109,6 +101,44 @@ pub fn verify(
         record,
         by,
     })
+}
+
+pub(super) fn signed_by<T: Statement>(
+    signed: &Signed<T>,
+    signer: SignerKey,
+    trusted: &TrustedKeys,
+) -> Result<Approver, AuthorityRefusal> {
+    let approvers = signed.approvers(trusted)?;
+    if signed.proposal.is_some() {
+        return Err(AuthorityRefusal::Mismatch {
+            field: MismatchField::Proposal,
+        });
+    }
+    covering(the_signer(approvers, signer)?, signer, trusted)
+}
+
+pub(super) fn answered_by(
+    assertion: &PasskeyAssertion,
+    challenge: &[u8; 32],
+    signer: SignerKey,
+    trusted: &TrustedKeys,
+) -> Result<Approver, AuthorityRefusal> {
+    let passkey = trusted.passkey_approval(assertion, challenge)?;
+    covering(Approver::Passkey(passkey.passkey.code()), signer, trusted)
+}
+
+fn covering(
+    by: Approver,
+    signer: SignerKey,
+    trusted: &TrustedKeys,
+) -> Result<Approver, AuthorityRefusal> {
+    if !by.signs_as(signer) {
+        return Err(AuthorityRefusal::Mismatch {
+            field: MismatchField::Signer,
+        });
+    }
+    trusted.covers(&by, Ask::Backups)?;
+    Ok(by)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

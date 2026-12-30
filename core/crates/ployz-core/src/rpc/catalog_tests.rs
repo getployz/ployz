@@ -599,6 +599,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
+        "ChangeBackups",
+        "change_backups",
+        "ployz.backup.change.v1",
+        "Cluster",
+        "Operator",
+        "Unary",
+    ),
+    (
         "BackupNow",
         "backup_now",
         "ployz.backup.now.v1",

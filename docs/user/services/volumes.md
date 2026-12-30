@@ -29,7 +29,7 @@ service that already exists isn't available in this release.
 
 Click a volume on the canvas, or run `ployz volume ls` or `ployz volume inspect data`, to see the
 services that mount it, the server that holds it, and how much of its storage it uses, like
-**Managed, 1.2 of 10 GB used**.
+**Managed, 1.2 of 10 GB used**. They also show its [backup](backups.md).
 Once a volume's data passes 90% of its limit, its server logs a warning every hour until it drops
 below.
 
@@ -159,5 +159,5 @@ trash too.
 - **A new environment gets empty volumes.** An environment you create starts each volume with no
   data, not a copy of another environment's.
 - **Deleting a service keeps its volumes.**
-- **A volume lives on one server.** Snapshots and mirrors stay on your servers. For a copy that
-  survives losing them, [back up your volumes](backups.md) to your own bucket.
+- **A volume lives on one server.** Snapshots and mirrors stay on your servers. To survive
+  losing them, [add a backup](backups.md).

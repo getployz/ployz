@@ -162,10 +162,15 @@ impl Bucket {
     }
 
     pub(crate) async fn volumes(&self) -> Result<Vec<VolumeOrigin>, BucketError> {
-        let listed = self
-            .store
-            .list_with_delimiter(Some(&Path::from(VOLUMES_PREFIX)))
-            .await?;
+        let prefix = Path::from(VOLUMES_PREFIX);
+        let listed = match self.store.list_with_delimiter(Some(&prefix)).await {
+            Ok(listed) => listed,
+            // object_store reports a refused key as a generic error on a list, but not on a read.
+            Err(error) => {
+                self.read(&key_copy_key()).await?;
+                return Err(error.into());
+            }
+        };
         Ok(listed
             .common_prefixes
             .iter()

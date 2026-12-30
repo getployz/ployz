@@ -8,7 +8,7 @@ use crate::machine::{
 use ployz_core::{
     CertificateHost, ClusterName, IngressDoors, MachineUpdate, PlatformPurpose,
     RegistryLoginChange, SealedLogin, SetRegistryLoginRequest,
-    authority::{BucketApproval, BucketRecord, Member, SignerKey, Timestamp},
+    authority::{BucketApproval, BucketPlace, BucketRecord, Member, SignerKey, Timestamp},
 };
 
 struct Three {
@@ -325,6 +325,10 @@ fn bucket(local: &LocalMachine, generation: u64, name: &str) -> BucketApproval {
     BucketApproval::Signed(Signed::sign(&record, &signer).unwrap())
 }
 
+fn place(approval: &BucketApproval) -> BucketPlace {
+    ployz_core::authority::bucket::place(approval).unwrap()
+}
+
 #[tokio::test]
 async fn a_bucket_keeps_the_customer_approval_and_refuses_a_rollback() {
     let Three { a, b, c, _dir } = Three::new().await;
@@ -332,18 +336,18 @@ async fn a_bucket_keeps_the_customer_approval_and_refuses_a_rollback() {
     a.local.publish_bucket(first.clone()).await.unwrap();
     a.local.publish_bucket(first.clone()).await.unwrap();
     assert_eq!(
-        a.local.record().bucket_approval(None),
+        a.local.record().bucket_approval(&place(&first), None),
         Ok(Some(first.clone()))
     );
     assert!(matches!(
-        a.local.publish_bucket(bucket(&a.local, 1, "other")).await,
+        a.local.publish_bucket(bucket(&a.local, 1, "backups")).await,
         Err(crate::machine::LocalMachineError::Backup(_))
     ));
     let second = bucket(&a.local, 2, "backups");
     a.local.publish_bucket(second.clone()).await.unwrap();
     assert!(pull(&b, &a, None).await.unwrap());
     assert_eq!(
-        b.local.record().bucket_approval(None),
+        b.local.record().bucket_approval(&place(&first), None),
         Ok(Some(second.clone()))
     );
     // A Server cannot replay an older customer approval over a newer one.
@@ -358,11 +362,14 @@ async fn a_bucket_keeps_the_customer_approval_and_refuses_a_rollback() {
         &a.local.record(),
         3,
         BTreeSet::from([head]),
-        Value::Bucket(Box::new(first)),
+        Value::Bucket(Box::new(first.clone())),
     )
     .unwrap();
     deliver(&b.local, &a.local, vec![Fact::Setting(Box::new(rollback))]).await;
-    assert_eq!(b.local.record().bucket_approval(None), Ok(Some(second)));
+    assert_eq!(
+        b.local.record().bucket_approval(&place(&first), None),
+        Ok(Some(second))
+    );
     let stored = fs::read(b.local.owner().data_dir().join(FILE)).unwrap();
     assert!(!stored.windows(12).any(|w| w == b"plain-secret"));
     for site in [a, b, c] {
@@ -470,7 +477,10 @@ async fn a_witnessed_removal_carries_settings_to_lagging_and_new_servers() {
             Ok(Declared::Set(IngressDoors::both()))
         );
         assert_eq!(record.cluster_name(), Some(name("late")));
-        assert_eq!(record.bucket_approval(None), Ok(Some(first.clone())));
+        assert_eq!(
+            record.bucket_approval(&place(&first), None),
+            Ok(Some(first.clone()))
+        );
     }
     // A change signed after the withdrawal is refused, and so is A's own witness.
     let held = d.local.record();

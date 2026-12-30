@@ -461,8 +461,8 @@ pub struct PlacedMirror {
     pub newest_at: Option<Timestamp>,
 }
 
-/// The answer to `CloudQuery::Backups`: one Volume's backups in the Cluster's bucket,
-/// newest first, or none when no bucket is set.
+/// The answer to `CloudQuery::Backups`: one Volume's backups, newest first, and the bucket
+/// that backs it up, if any.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 pub struct BackupsAnswer {
     pub bucket: Option<String>,

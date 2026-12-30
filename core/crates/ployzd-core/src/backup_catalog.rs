@@ -127,15 +127,16 @@ impl VolumeBackups<'_> {
                     guid: entry.guid,
                 }),
             };
+            let upload = next_unused_in_any_bucket(&held.catalog, now);
             let reserved = Reserved {
-                upload: held.catalog.next,
+                upload,
                 attempt,
                 tier,
                 snapped: seconds(now),
                 base,
             };
             let mut catalog = held.catalog.clone();
-            catalog.next += 1;
+            catalog.next = upload + 1;
             catalog.pending.push(PendingUpload {
                 upload: reserved.upload,
                 started: reserved.snapped,
@@ -421,6 +422,15 @@ fn at(seconds: u64) -> SystemTime {
 fn seconds(time: SystemTime) -> u64 {
     time.duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())
+}
+
+fn next_unused_in_any_bucket(catalog: &Catalog, now: SystemTime) -> u64 {
+    let milliseconds = now
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        });
+    catalog.next.max(milliseconds)
 }
 
 fn listed(catalog: &Catalog) -> Vec<Listed<u64>> {

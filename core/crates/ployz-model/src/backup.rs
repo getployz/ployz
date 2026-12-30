@@ -610,7 +610,7 @@ mod keys {
     }
 }
 
-#[derive(Clone, Copy, Eq, Hash, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize, TS)]
 #[serde(try_from = "String", into = "String")]
 #[ts(type = "string")]
 pub struct RecordDigest([u8; 32]);

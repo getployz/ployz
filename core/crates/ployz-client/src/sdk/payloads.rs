@@ -209,7 +209,11 @@ fn typescript_declarations() -> String {
     declarations.add::<super::MirrorRemoved>();
     declarations.add::<ployz_core::mirror::SnapshotVolumeRequest>();
     declarations.add::<ployz_core::mirror::VolumeSnapshotTaken>();
-    declarations.add::<ployz_core::BucketBackups>();
+    declarations.add::<ployz_core::ClusterBackups>();
+    declarations.add::<ployz_core::ListBucketBackupsRequest>();
+    declarations.add::<ployz_core::ChangeBackupsRequest>();
+    declarations.add::<ployz_core::BackupsChanged>();
+    declarations.add::<ployz_core::authority::BackupChange>();
     declarations.add::<ployz_core::BackupNowRequest>();
     declarations.add::<ployz_core::BackupNowDone>();
     declarations.add::<ployz_core::SetBackupBucketRequest>();
