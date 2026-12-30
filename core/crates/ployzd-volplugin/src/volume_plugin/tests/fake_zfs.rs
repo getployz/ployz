@@ -9,8 +9,7 @@
 //! a ZFS that does not keep `readonly=on` on the received copy, however it is set, and
 //! `props/receive-fails` a receive that fails outright. `props/late`, holding a marker and
 //! a count, makes that marker's dataset appear once the count of dataset listings has run,
-//! as a dataset made between a read and an act. `props/unsynced` holds properties that show
-//! only after a `zpool sync`. Like ZFS,
+//! as a dataset made between a read and an act. Like ZFS,
 //! a command naming a dataset no marker stands for fails with `dataset does not exist`.
 //!
 //! The Trash is the `trash` directory: it stands for `tank/ployz-trash`, and each
