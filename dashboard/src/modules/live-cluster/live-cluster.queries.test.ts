@@ -41,5 +41,5 @@ it("reads what the other Servers know while the first one hangs", async () => {
   const answered = vi.fn();
   void read.then(answered);
   await vi.advanceTimersByTimeAsync(15_000);
-  expect(answered).toHaveBeenCalledWith(["shop", { deploys: [{ at: 1, outcome: { outcome: "started", container_id: "c" }, server: "up" }], silent: ["hung"] }]);
+  expect(answered).toHaveBeenCalledWith(["shop", { deploys: [{ at: 1, outcome: { outcome: "started", container_id: "c" }, server: "up" }], unread: ["hung"] }]);
 });

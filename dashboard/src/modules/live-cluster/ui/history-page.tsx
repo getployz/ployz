@@ -107,7 +107,7 @@ function ServiceHistory({ namespace, place, service, fleet }: { namespace: strin
       <div className="flex flex-col gap-1">
         <h3 className="text-sm font-semibold">Deploys</h3>
         {history.data === undefined ? <Skeleton className="h-12" /> : history.data.deploys.length === 0
-          ? history.data.silent.length > 0 ? null : <p className="text-sm text-muted-foreground">No Server recorded a copy yet.</p>
+          ? history.data.unread.length > 0 ? null : <p className="text-sm text-muted-foreground">No Server recorded a copy yet.</p>
           : (
             <ul className="flex flex-col gap-1 text-sm">
               {history.data.deploys.slice(0, 20).map((record, index) => (
@@ -121,8 +121,8 @@ function ServiceHistory({ namespace, place, service, fleet }: { namespace: strin
               ))}
             </ul>
           )}
-        {fleet.settled && history.data !== undefined && history.data.silent.length > 0
-          ? <p className="text-sm text-muted-foreground">{history.data.silent.join(", ")} didn't answer, so deploys there aren't listed.</p> : null}
+        {fleet.settled && history.data !== undefined && history.data.unread.length > 0
+          ? <p className="text-sm text-muted-foreground">Couldn't read {history.data.unread.join(", ")}, so deploys there aren't listed.</p> : null}
       </div>
     </section>
   );

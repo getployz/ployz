@@ -16,7 +16,6 @@ new RuleTester().run("servers-answer-in-time", serversAnswerInTimeRule, {
   invalid: [
     { code: `const rules = await server.machine.call("list_rules", {});`, errors: [{ messageId: "noLimit" }] },
     { code: `const changes = machine.stream("runtime_changes", {});`, errors: [{ messageId: "noSignal" }] },
-    // readClusterName before this rule: a hung first Server kept the name from every other.
     {
       code: `for (const server of fleet.reached) {
         try {

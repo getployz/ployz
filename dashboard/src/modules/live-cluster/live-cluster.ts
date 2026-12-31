@@ -66,11 +66,9 @@ export async function approveVisit(terms: Terms): Promise<{ readonly step: Signe
   return { step, until: now + VISIT_MS };
 }
 
-/** `work`'s answer, or a refusal once `ms` passed without one. */
 export const within = <T,>(work: Promise<T>, ms: number) =>
   Promise.race([work, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("The Server didn't answer in time.")), ms))]);
 
-/** A Machine RPC's answer within `ms`, typed as the Machine's RPC catalog names it for `command`. */
 export async function ask<Answer>(machine: Pick<Machine, "call">, command: string, payload: Parameters<Machine["call"]>[1], ms = ANSWER_MS): Promise<Answer> {
   // SAFETY: the daemon answers each command with the payload its catalog entry names; callers name that type.
   return (await within(machine.call(command, payload), ms)) as Answer;
@@ -266,14 +264,13 @@ export async function openFleet(
   return new Fleet(links.map((link) => ({ ...link, machine: null, problem })), null, true, visit);
 }
 
-/** What every Server of `fleet` answers `command` with, asked at once, and the names of those without an answer. */
 export async function askAll<Answer>(fleet: Fleet, command: string, payload: Readonly<Record<string, string>>) {
   const asked = await Promise.all(fleet.servers.map(async ({ name, machine }) => ({
     server: name, answer: machine === null ? null : await ask<Answer>(machine, command, payload).catch(() => null),
   })));
   return {
     answers: asked.flatMap(({ server, answer }) => answer === null ? [] : [{ server, answer }]),
-    silent: asked.flatMap(({ server, answer }) => answer === null ? [server] : []),
+    unread: asked.flatMap(({ server, answer }) => answer === null ? [server] : []),
   };
 }
 
@@ -473,7 +470,7 @@ export type NamedService = { readonly namespace: string; readonly place: Place; 
 
 /** Every Service the Servers that answered run, by name in its Namespace, read redacted. */
 export async function readNamespaces(fleet: Fleet): Promise<{ fleet: Fleet; services: NamedService[]; complete: boolean }> {
-  const [{ placeOf }, { answers, silent }] = await Promise.all([import("@ployz/sdk/config"), askAll<{ containers: ContainerObservation[] }>(fleet, "list_containers", {})]);
+  const [{ placeOf }, { answers, unread }] = await Promise.all([import("@ployz/sdk/config"), askAll<{ containers: ContainerObservation[] }>(fleet, "list_containers", {})]);
   const services = new Map<string, NamedService>();
   for (const { answer } of answers) {
     for (const copy of answer.containers) {
@@ -487,6 +484,6 @@ export async function readNamespaces(fleet: Fleet): Promise<{ fleet: Fleet; serv
   return {
     fleet,
     services: named,
-    complete: silent.length === 0,
+    complete: unread.length === 0,
   };
 }

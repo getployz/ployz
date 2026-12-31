@@ -66,11 +66,10 @@ export type DeployRecord = {
   readonly outcome: { outcome: "started" | "unhealthy"; container_id: string } | { outcome: "refused"; reason: unknown } | { outcome: "failed"; message: string };
 };
 
-/** Every answering Server's record of the copies of `serviceId` it made, newest first, and the Servers whose record is missing. */
-async function readHistory(fleet: Fleet, serviceId: string): Promise<{ deploys: DeployRecord[]; silent: string[] }> {
-  const { answers, silent } = await askAll<{ deploys: Array<Omit<DeployRecord, "server">> }>(fleet, "list_deploy_history", { service_id: serviceId });
+async function readHistory(fleet: Fleet, serviceId: string): Promise<{ deploys: DeployRecord[]; unread: string[] }> {
+  const { answers, unread } = await askAll<{ deploys: Array<Omit<DeployRecord, "server">> }>(fleet, "list_deploy_history", { service_id: serviceId });
   const deploys = answers.flatMap(({ server, answer }) => answer.deploys.map((deploy) => ({ ...deploy, server })));
-  return { deploys: deploys.sort((left, right) => right.at - left.at), silent };
+  return { deploys: deploys.sort((left, right) => right.at - left.at), unread };
 }
 
 export const deployHistoryQuery = (fleet: Fleet | null, serviceId: string) => queryOptions({
@@ -79,7 +78,6 @@ export const deployHistoryQuery = (fleet: Fleet | null, serviceId: string) => qu
   staleTime: 10_000,
 });
 
-/** The Cluster's name as the first Server to answer says it, or null while it has none or none answers. */
 const readClusterName = (fleet: Fleet): Promise<string | null> =>
   Promise.any(fleet.reached.map(async ({ machine }) => (await ask<{ name?: string | null }>(machine, "read_cluster_name", {})).name ?? null)).catch(() => null);
 
