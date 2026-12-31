@@ -4,27 +4,27 @@ description: Model-check when a signed version stops counting: a Service's floor
 covers:
   - core/crates/ployz-authority/src/authority/scope.rs: allows
   - core/crates/ployz-authority/src/authority/trusted_key.rs: TrustedKeys, TrustedKeys::covers_kept
-  - core/crates/ployz-authority/src/authority/version.rs: verify_forget
+  - core/crates/ployz-authority/src/authority/version.rs: verify_forget, verify_applied, VersionAdmitted::without_replaced
   - core/crates/ployz-decide/src/replaced_version.rs: standing, repeats
   - core/crates/ployz-decide/src/service_floor.rs: admit, admits, keys_stand, raise, Raise, Signature
   - core/crates/ployzd-core/src/docker/lifecycle.rs: Lifecycle::create_admitted, Lifecycle::admitted_by
-  - core/crates/ployzd-core/src/docker/spec_store.rs: admitted_by, put_created, set_rotation_from
-  - core/crates/ployzd-core/src/docker/service_versions.rs: rewrite
-  - core/crates/ployzd-core/src/docker/version_ledger.rs: made, applied, went_in, recall, catch_up
-  - core/crates/ployzd-core/src/machine/local_machine/admission.rs: AdmittedBy, AdmittedSpec, AdmittedSpec::still_holds, KeptSelected, Standing, Standing::admits, approved_versions, versions_admit, operator_start_refusal, full_access, Checked::start_checked
+  - core/crates/ployzd-core/src/docker/spec_store.rs: admitted_by, put_created, set_rotation_from, apply_version
+  - core/crates/ployzd-core/src/docker/service_versions.rs: rewrite, keep, KeptVersion::of, KeptVersion::pushed
+  - core/crates/ployzd-core/src/docker/version_ledger.rs: signing, made, ran, applied, went_in, runs, serving_copies, recall, catch_up
+  - core/crates/ployzd-core/src/machine/local_machine/admission.rs: AdmittedBy, AdmittedSpec, AdmittedSpec::still_holds, KeptSelected, Standing, Standing::admits, approved_versions, versions_admit, approved_spec, operator_start_refusal, full_access, Checked::start_checked
   - core/crates/ployzd-core/src/machine/local_machine/consumption.rs: ConsumptionLog, ConsumptionLog::raise_floors, ConsumptionLog::admit_versions, floor_key
-  - core/crates/ployzd-core/src/machine/local_machine/container.rs
+  - core/crates/ployzd-core/src/machine/local_machine/container.rs: start_container, create_and_start, create_container_admitted, recall_versions
   - core/crates/ployzd-core/src/machine/local_machine/forget.rs: forget_versions
   - core/crates/ployzd-core/src/machine/local_machine/replaced.rs: without_replaced, repeats_serving, apply_versions, kept_with
-  - core/crates/ployzd-core/src/machine/local_machine/rotation.rs
-  - core/crates/ployzd-core/src/mesh_peer.rs: peer_version_memories
+  - core/crates/ployzd-core/src/machine/local_machine/rotation.rs: unrestartable, start_fenced
+  - core/crates/ployzd-core/src/mesh_peer.rs: peer_version_memories, peers_recall
   - core/crates/ployzd-core/src/machine/local_machine/rule_deploy.rs: rule_deploy_admitted, rule_floor, issued_floor
   - core/crates/ployzd-core/src/machine/local_machine/rule_grant.rs: admit_rule_grant
 removed:
   - core/crates/ployz-decide/src/session_version.rs
   - core/crates/ployz-authority/src/authority/session.rs
   - core/crates/ployzd-core/src/machine/local_machine/consumption.rs: SessionAdmit, session_clock, floor_and_read_session_clock
-sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
+sync: bb9a2f35c20eb6237dc8833356ffedf2853ef2be
 ---
 
 # Verify the service floor
@@ -55,7 +55,7 @@ The model in `core/crates/ployz-verify/src/service_floor/replaced.rs` explores e
 - A version whose Deploy failed can be deployed again.
 - The version that went In last still makes copies, even from none.
 
-`each_part_of_the_decision_is_needed` breaks one of them by asking no peer, ignoring held copies, taking one that is Out for held, counting a creation or the time a copy went In as the takeover, not counting a Restore as a run, taking a Server that is off for one that remembers nothing, waiting for it whatever the approval, taking a version nobody who answers remembers for new whatever its age, not recording a version that made no copy, counting it again each time it is sent, ending it while the copy it changed is still there, recording it while a Server is off, or counting another copy of the one version that serves as a takeover. Out of scope: a version that changed a copy while a Server was off, which none records, one replaced while it still counts as new, clocks that differ between Servers and signers, and a Server that is gone or runs an earlier release and so remembers nothing.
+`each_part_of_the_decision_is_needed` breaks one of them by asking no peer, ignoring held copies, taking one that is Out for held, counting a creation or the time a copy went In as the takeover, not counting a Restore as a run, taking a Server that is off for one that remembers nothing, waiting for it whatever the approval, taking a version nobody who answers remembers for new whatever its age, not recording a version that made no copy, counting it again each time it is sent, ending it while the copy it changed is still there, recording it while a Server is off, or counting another copy of the one version that serves as a takeover. Out of scope: two versions of the same spec, as a rollback to what a push ran signs (`verify-selected-commit` covers it against that push's build), a version that changed a copy while a Server was off, which none records, one replaced while it still counts as new, clocks that differ between Servers and signers, and a Server that is gone or runs an earlier release and so remembers nothing.
 
 ## Run it
 
