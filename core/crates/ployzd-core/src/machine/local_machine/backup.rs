@@ -109,7 +109,7 @@ fn schedule() -> Schedule {
             day: fixed.day / scale,
             week: fixed.week / scale,
             month: fixed.month / scale,
-            early: fixed.early / scale,
+            check_jitter: fixed.check_jitter / scale,
             hourly_kept: fixed.hourly_kept / scale,
             daily_kept: fixed.daily_kept / scale,
             weekly_kept: fixed.weekly_kept / scale,
