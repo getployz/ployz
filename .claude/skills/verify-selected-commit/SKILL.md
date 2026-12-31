@@ -106,7 +106,7 @@ Each test sets one `Broken` flag and expects the checker to find a counterexampl
 | `ReplacedIgnored` | The question whether a later copy took over | `ROLLBACK_STANDS` |
 | `EachReadIsABuild` | One name for a commit however often it is read as the head | `ROLLBACK_STANDS` |
 | `SameBuildWhenBack` | A new name once the branch left the commit and came back | `NEWEST_SHIPS` |
-| `PushNamesNothing` | The build a push's copy names, though the push keeps what it ran with no signature to name it by (`KeptVersion::pushed`) | `ROLLBACK_STANDS` |
+| `PushedCopyOmitsBuild` | The build a push's copy names, though the push keeps what it ran with no signature to name it by (`KeptVersion::pushed`) | `ROLLBACK_STANDS` |
 | `RepeatNamesNothing` | The build a repeated copy names, so a drained push looks replaced by its own copy | `NEWEST_SHIPS` |
 | `RepeatIsNewer` | When the copy it repeats was made, so moving the old copy after a push failed holds that push up | `NEWEST_SHIPS`, with a push that fails |
 | `SignedRepeatIsNewer` | The same, for a copy of a person's signed version | `NEWEST_SHIPS`, with a push that fails |
@@ -129,4 +129,4 @@ Not covered: a copy that was made and never ran, which `verify-rule-end` holds t
 
 ## Keep the model in step
 
-When a gate changes, change its restatement in the same PR: `admit_rule_grant` and `admit_rule_deploy` (with `verify_creation`) for their namesakes, `admit_kept` and `stands` for `Standing::admits`, `admit_repeat` for `repeated` and `find_rule_copy`, `verify_selected` for `verify_selected`, `admit_server_build` for `check_rule_build` and build/source.rs's head check, `Newest::admits` for `newest_commit`, `Newest::made` for `repeats_serving` and `put_created`, `State::targets` for what `KeptVersion::pushed` keeps, `mark_rule` for `check_mark`. A new guard gets a `Broken` flag and a test that names the property it keeps.
+When a gate changes, change its restatement in the same PR: `admit_rule_grant` and `admit_rule_deploy` (with `verify_creation`) for their namesakes, `admit_kept` and `stands` for `Standing::admits`, `admit_repeat` for `repeated` and `find_rule_copy`, `verify_selected` for `verify_selected`, `admit_server_build` for `check_rule_build` and build/source.rs's head check, `Newest::admits` for `newest_commit`, `Newest::made` for `repeats_serving` and `put_created`, `State::rollback_targets` for what `KeptVersion::pushed` keeps, `mark_rule` for `check_mark`. A new guard gets a `Broken` flag and a test that names the property it keeps.

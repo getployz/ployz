@@ -103,13 +103,19 @@ fn sha(commit: usize) -> CommitSha {
     .expect("a commit")
 }
 
-/// What a copy runs under: a build of a commit, by the time it became the head and the
-/// Service it is for, that Service's one signed version, by the commit whose build it runs
-/// again, or nothing this memory names.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
+enum RollbackTarget {
+    Pushed { commit: usize },
+    NeverPushed,
+}
+
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
 enum Ran {
     Build(CommitSha, Option<Timestamp>, Option<usize>),
-    Signed(usize, Option<usize>),
+    Signed {
+        service: usize,
+        runs: RollbackTarget,
+    },
     Unnamed(usize),
 }
 
@@ -117,9 +123,19 @@ enum Ran {
 fn digest(ran: Ran) -> PayloadDigest {
     PayloadDigest::from_bytes(match ran {
         Ran::Build(commit, ..) if commit == sha(0) => [0; 32],
-        Ran::Signed(_, Some(0)) => [0; 32],
-        Ran::Build(..) | Ran::Signed(_, Some(_)) => [1; 32],
-        Ran::Signed(_, None) => [2; 32],
+        Ran::Signed {
+            runs: RollbackTarget::Pushed { commit: 0 },
+            ..
+        } => [0; 32],
+        Ran::Build(..)
+        | Ran::Signed {
+            runs: RollbackTarget::Pushed { .. },
+            ..
+        } => [1; 32],
+        Ran::Signed {
+            runs: RollbackTarget::NeverPushed,
+            ..
+        } => [2; 32],
         Ran::Unnamed(_) => [3; 32],
     })
 }
@@ -149,7 +165,7 @@ struct State {
     pushes: u8,
     builds: u8,
     deploys: u8,
-    signed: [Signed; 2],
+    rollbacks: [RollbackProgress; 2],
     repeated: bool,
     servers: [Server; 2],
     /// Ghost: when each commit was last read as the head, and in which stretch.
@@ -165,21 +181,23 @@ struct State {
     presented: Option<Presented>,
 }
 
-/// How far a person's deploy of a Service's signed version got, and the commit whose build
-/// it runs again.
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
-enum Signed {
+enum RollbackProgress {
     #[default]
     Never,
-    Halfway(Option<usize>),
-    Everywhere(Option<usize>),
+    Halfway {
+        target: RollbackTarget,
+    },
+    Everywhere {
+        target: RollbackTarget,
+    },
 }
 
-impl Signed {
-    const fn to(self) -> Option<usize> {
+impl RollbackProgress {
+    const fn target(self) -> Option<RollbackTarget> {
         match self {
             Self::Never => None,
-            Self::Halfway(to) | Self::Everywhere(to) => to,
+            Self::Halfway { target } | Self::Everywhere { target } => Some(target),
         }
     }
 }
@@ -195,8 +213,7 @@ struct Presented {
     age: Hour,
     older_than_known: bool,
     rolled_back: bool,
-    /// It runs what the person rolled back to.
-    rolled_to: bool,
+    is_rollback_target: bool,
     apart: bool,
     /// It ran before, and its copy is gone.
     again: bool,
@@ -217,12 +234,11 @@ enum Action {
         off: bool,
         fails: bool,
     },
-    /// To what a push of the commit `to` ran, or to a version no push ran. `halfway` leaves
-    /// the other Server's copy.
+    /// `halfway` leaves the other Server's copy.
     Rollback {
         service: usize,
         server: usize,
-        to: Option<usize>,
+        target: RollbackTarget,
         halfway: bool,
     },
     /// The copy on `from` moves to `server`, or is made again there.
@@ -250,8 +266,7 @@ enum Mutation {
     EachReadIsABuild,
     /// Services of one rule name the same build, as before the ID named one.
     ServicesShareABuild,
-    /// A push that keeps what it ran, with no signature to name it by, names no build.
-    PushNamesNothing,
+    PushedCopyOmitsBuild,
     /// A repeated copy is any new one: it says neither which build it runs nor since when.
     RepeatNamesNothing,
     /// A repeated copy of a build names it, and counts as made now.
@@ -313,9 +328,7 @@ impl State {
         }
     }
 
-    /// What a person may roll `service` back to: each commit a push ran, kept however it
-    /// ended, and a version no push ran.
-    fn targets(&self, service: usize) -> Vec<Option<usize>> {
+    fn rollback_targets(&self, service: usize) -> Vec<RollbackTarget> {
         let pushed = COMMITS.into_iter().filter(|commit| {
             self.servers
                 .iter()
@@ -325,11 +338,13 @@ impl State {
                         && matches!(row.ran, Ran::Build(ran, ..) if ran == sha(*commit))
                 })
         });
-        pushed.map(Some).chain([None]).collect()
+        pushed
+            .map(|commit| RollbackTarget::Pushed { commit })
+            .chain([RollbackTarget::NeverPushed])
+            .collect()
     }
 
-    /// Whether every copy of `service` that serves runs `ran`, so another changes nothing.
-    fn serves_alone(&self, service: usize, ran: Ran) -> bool {
+    fn all_serving_copies_match(&self, service: usize, ran: Ran) -> bool {
         let mut copies = (SERVERS.into_iter())
             .filter_map(|server| self.copy(service, server).first())
             .peekable();
@@ -370,7 +385,7 @@ impl Newest {
             .collect();
         let as_new = match ran {
             Ran::Build(..) => self.has(Mutation::RepeatIsNewer),
-            Ran::Signed(..) => self.has(Mutation::SignedRepeatIsNewer),
+            Ran::Signed { .. } => self.has(Mutation::SignedRepeatIsNewer),
             Ran::Unnamed(_) => true,
         };
         let repeated = replaced_version::repeats(digest(ran), &serving);
@@ -467,17 +482,17 @@ impl Model for Newest {
                 actions.push(Action::Build { server });
             }
             for &service in self.bounds.services {
-                let signed = state.signed.get(service).copied().unwrap_or_default();
-                let targets = match signed {
-                    Signed::Never => state.targets(service),
-                    Signed::Halfway(to) => vec![to],
-                    Signed::Everywhere(_) => Vec::new(),
+                let rollback = state.rollbacks.get(service).copied().unwrap_or_default();
+                let targets = match rollback {
+                    RollbackProgress::Never => state.rollback_targets(service),
+                    RollbackProgress::Halfway { target } => vec![target],
+                    RollbackProgress::Everywhere { .. } => Vec::new(),
                 };
                 if state.deploys > 0 {
-                    actions.extend(targets.iter().map(|&to| Action::Rollback {
+                    actions.extend(targets.iter().map(|&target| Action::Rollback {
                         service,
                         server,
-                        to,
+                        target,
                         halfway: false,
                     }));
                 }
@@ -485,13 +500,13 @@ impl Model for Newest {
                     at != server && matches!(state.copy(service, at), [Ran::Build(..), ..])
                 };
                 if self.bounds.copies_move
-                    && signed == Signed::Never
+                    && rollback == RollbackProgress::Never
                     && SERVERS.into_iter().any(elsewhere)
                 {
-                    actions.extend(targets.iter().map(|&to| Action::Rollback {
+                    actions.extend(targets.iter().map(|&target| Action::Rollback {
                         service,
                         server,
-                        to,
+                        target,
                         halfway: true,
                     }));
                 }
@@ -584,7 +599,8 @@ impl Model for Newest {
                     age: last.clock - at,
                     older_than_known: stretch < last.server(server).knows,
                     rolled_back: of(&last.rolled_back)?,
-                    rolled_to: last.signed.get(service)?.to() == Some(commit),
+                    is_rollback_target: last.rollbacks.get(service)?.target()
+ == Some(RollbackTarget::Pushed { commit }),
                     apart: last.apart,
                     again: of(&last.ran)?
                         && SERVERS.iter().all(|server| {
@@ -593,7 +609,7 @@ impl Model for Newest {
                     back: stretch > 2,
                 });
                 if let Some((head, ran)) = shipped {
-                    let ran = if self.has(Mutation::PushNamesNothing) {
+                    let ran = if self.has(Mutation::PushedCopyOmitsBuild) {
                         Ran::Unnamed(service)
                     } else {
                         ran
@@ -618,21 +634,24 @@ impl Model for Newest {
             Action::Rollback {
                 service,
                 server,
-                to,
+                target,
                 halfway,
             } => {
-                let ran = Ran::Signed(service, to);
+                let ran = Ran::Signed {
+                    service,
+                    runs: target,
+                };
                 let (versions, since) = self.made(&state, service, ran);
-                *state.signed.get_mut(service)? = if halfway {
-                    Signed::Halfway(to)
+                *state.rollbacks.get_mut(service)? = if halfway {
+                    RollbackProgress::Halfway { target }
                 } else {
-                    if !last.serves_alone(service, ran) {
+                    if !last.all_serving_copies_match(service, ran) {
                         *state.rolled_back.get_mut(service)? = *last.ran.get(service)?;
                     }
                     for other in SERVERS {
                         state.copy_mut(service, other).clear();
                     }
-                    Signed::Everywhere(to)
+                    RollbackProgress::Everywhere { target }
                 };
                 state.run((service, server), versions, Some(since));
             }
@@ -646,7 +665,7 @@ impl Model for Newest {
                     Ran::Build(..) if self.has(Mutation::RepeatNamesNothing) => {
                         Ran::Unnamed(service)
                     }
-                    copy @ (Ran::Build(..) | Ran::Signed(..) | Ran::Unnamed(_)) => copy,
+                    copy @ (Ran::Build(..) | Ran::Signed { .. } | Ran::Unnamed(_)) => copy,
                 };
                 let (versions, since) = self.made(&state, service, ran);
                 state.copy_mut(service, from).clear();
@@ -670,13 +689,15 @@ impl Model for Newest {
             }),
             Property::always(ROLLBACK_STANDS, |_, state: &State| {
                 shipped(state).is_none_or(|build| {
-                    build.off || build.apart || !build.rolled_back || build.rolled_to
+                    build.off || build.apart || !build.rolled_back || build.is_rollback_target
                 })
             }),
             Property::always(NEWEST_SHIPS, |_, state: &State| {
                 state.presented.is_none_or(|build| {
-                    let halfway =
-                        matches!(state.signed.get(build.service), Some(Signed::Halfway(_)));
+                    let halfway = matches!(
+                        state.rollbacks.get(build.service),
+                        Some(RollbackProgress::Halfway { .. })
+                    );
                     let person_decided = build.rolled_back || halfway;
                     build.shipped || !build.newest || build.off || build.apart || person_decided
                 })
@@ -686,19 +707,25 @@ impl Model for Newest {
             }),
             Property::sometimes(PUSH_AFTER_ROLLBACK, |_, state: &State| {
                 shipped(state).is_some_and(|build| {
-                    matches!(state.signed.get(build.service), Some(Signed::Everywhere(_)))
-                        && !build.rolled_back
+                    matches!(
+                        state.rollbacks.get(build.service),
+                        Some(RollbackProgress::Everywhere { .. })
+                    ) && !build.rolled_back
                 })
             }),
         ];
         if self.bounds.deploys > 2 {
             properties.push(Property::sometimes(ROLLED_TO_PUSH, |_, state: &State| {
                 state.presented.is_some_and(|build| {
-                    let to = state.signed.get(build.service);
-                    matches!(to, Some(Signed::Everywhere(Some(_))))
-                        && !build.shipped
+                    let rollback = state.rollbacks.get(build.service);
+                    matches!(
+                        rollback,
+                        Some(RollbackProgress::Everywhere {
+                            target: RollbackTarget::Pushed { .. }
+                        })
+                    ) && !build.shipped
                         && build.newest
-                        && !build.rolled_to
+                        && !build.is_rollback_target
                 })
             }));
         }
@@ -774,7 +801,7 @@ mod tests {
             (ONE_SERVICE, Mutation::ReplacedIgnored, ROLLBACK_STANDS),
             (ONE_SERVICE, Mutation::EachReadIsABuild, ROLLBACK_STANDS),
             (ONE_SERVICE, Mutation::SameBuildWhenBack, NEWEST_SHIPS),
-            (ONE_SERVICE, Mutation::PushNamesNothing, ROLLBACK_STANDS),
+            (ONE_SERVICE, Mutation::PushedCopyOmitsBuild, ROLLBACK_STANDS),
             (ONE_SERVICE, Mutation::RepeatNamesNothing, NEWEST_SHIPS),
             (PUSH_FAILS, Mutation::RepeatIsNewer, NEWEST_SHIPS),
             (PUSH_FAILS, Mutation::SignedRepeatIsNewer, NEWEST_SHIPS),

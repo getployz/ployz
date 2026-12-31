@@ -56,7 +56,7 @@ struct RuleEnd {
     restart_reads_mark: bool,
     repeats_held: bool,
     repeats_stopped: bool,
-    other_waits_on_rule: bool,
+    repeat_waits_on_rule: bool,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -66,9 +66,8 @@ enum Copy {
     Ran { held: bool, running: bool },
 }
 
-/// Another copy of what the first runs, made with nothing signed.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-enum Other {
+enum UnsignedRepeat {
     Created,
     Ran,
 }
@@ -82,7 +81,7 @@ struct State {
     approvals: u8,
     revoked: bool,
     copy: Option<Copy>,
-    other: Option<Other>,
+    repeat: Option<UnsignedRepeat>,
     refresh_after_revoke: bool,
     first_ran_superseded: bool,
     restart_refused: bool,
@@ -90,8 +89,8 @@ struct State {
     approved_again: bool,
     repeated_unserved: bool,
     repeated_after_revoke: bool,
-    other_refused: bool,
-    other_ran_after_revoke: bool,
+    repeat_refused: bool,
+    repeat_ran_after_revoke: bool,
 }
 
 impl State {
@@ -138,7 +137,7 @@ enum Action {
     HoldCopy,
     Route,
     Repeat,
-    StartOther,
+    StartRepeat,
 }
 
 impl RuleEnd {
@@ -193,8 +192,8 @@ impl Model for RuleEnd {
                 }
             }
         }
-        if state.other == Some(Other::Created) {
-            actions.push(Action::StartOther);
+        if state.repeat == Some(UnsignedRepeat::Created) {
+            actions.push(Action::StartRepeat);
         }
         match state.copy {
             None => {}
@@ -291,19 +290,19 @@ impl Model for RuleEnd {
                     && (self.repeats_held || !held)
                     && (self.repeats_stopped || running)
                 {
-                    next.other = next.other.or(Some(Other::Created));
+                    next.repeat = next.repeat.or(Some(UnsignedRepeat::Created));
                     next.repeated_unserved |= held || !running;
                     next.repeated_after_revoke |= state.revoked;
                 }
             }
-            Action::StartOther => {
-                let repeats = state.serves() && !self.other_waits_on_rule;
+            Action::StartRepeat => {
+                let repeats = state.serves() && !self.repeat_waits_on_rule;
                 if self.first_start_unchecked || self.live(state) || repeats {
-                    next.other = Some(Other::Ran);
+                    next.repeat = Some(UnsignedRepeat::Ran);
                     next.first_ran_superseded |= state.superseded() && !state.serves();
-                    next.other_ran_after_revoke |= state.revoked;
+                    next.repeat_ran_after_revoke |= state.revoked;
                 } else {
-                    next.other_refused |= state.serves();
+                    next.repeat_refused |= state.serves();
                 }
             }
         }
@@ -324,10 +323,10 @@ impl Model for RuleEnd {
             Property::always(ONLY_SERVED_REPEATS, |_, state: &State| {
                 !state.repeated_unserved
             }),
-            Property::always(SERVED_MOVES, |_, state: &State| !state.other_refused),
+            Property::always(SERVED_MOVES, |_, state: &State| !state.repeat_refused),
             Property::sometimes(
                 "another copy of what serves first runs after the revoke",
-                |_, state: &State| state.other_ran_after_revoke,
+                |_, state: &State| state.repeat_ran_after_revoke,
             ),
             Property::sometimes(
                 "the refresh deploys before the revoke",
@@ -382,7 +381,7 @@ impl Narrated for RuleEnd {
                     Action::Repeat => {
                         format!("Cloud asks for another of {:?}, nothing signed", state.copy)
                     }
-                    Action::StartOther => format!(
+                    Action::StartRepeat => format!(
                         "start the other for the first time at mark {:?}, holding {:?}, beside {:?}",
                         state.mark, state.held, state.copy
                     ),
@@ -441,7 +440,7 @@ mod tests {
     fn another_copy_that_waits_on_its_rule_never_replaces_the_one_that_serves() {
         breaks(
             RuleEnd {
-                other_waits_on_rule: true,
+                repeat_waits_on_rule: true,
                 ..RuleEnd::default()
             },
             SERVED_MOVES,

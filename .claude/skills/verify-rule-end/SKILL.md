@@ -48,7 +48,7 @@ Green is all seven tests passing in under a second:
 - `a_held_revoke_nothing_checks_lets_a_replayed_refresh_deploy` skips the held check (`held_unchecked`): a held Revoke then stops nothing, and a refresh deploys after it.
 - `a_copy_that_never_ran_waits_on_its_rule` skips the check at the first start (`first_start_unchecked`): a copy created before the Revoke runs for the first time after it. The create's check alone has no counterexample, since the first start repeats it; it spares a Container that could never run.
 - `a_restart_that_reads_the_mark_loses_a_copy_that_ran` puts the mark back into every start (`restart_reads_mark`, the code before this guard moved), which breaks `RAN_KEEPS_STARTING`.
-- `another_copy_that_waits_on_its_rule_never_replaces_the_one_that_serves` drops the `repeated` question from the first start (`other_waits_on_rule`), which breaks `SERVED_MOVES`.
+- `another_copy_that_waits_on_its_rule_never_replaces_the_one_that_serves` drops the `repeated` question from the first start (`repeat_waits_on_rule`), which breaks `SERVED_MOVES`.
 - `a_copy_held_or_stopped_makes_no_other` lets a Held copy (`repeats_held`), then a stopped one (`repeats_stopped`), answer for another, which breaks `ONLY_SERVED_REPEATS`.
 
 ## Read a counterexample
