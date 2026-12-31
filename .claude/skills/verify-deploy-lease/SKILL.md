@@ -4,12 +4,15 @@ description: Model-check the per-Machine Deploy lease, its TTL, the fence every 
 covers:
   - core/crates/ployz-client/src/deploy/approvals.rs: Approvals::leased, Approvals::lease
   - core/crates/ployz-client/src/deploy/lease.rs: Leases, Leases::acquire, Leases::first_copy, Leases::renew, Leases::release
-  - core/crates/ployz-client/src/deploy/machine_calls.rs: update_container_placement_leased, restore_handoff_leased, prepare_volumes_leased, update_container_limits_leased
-  - core/crates/ployz-client/src/drive.rs: still_lands
+  - core/crates/ployz-client/src/deploy/machine_calls.rs: update_container_placement_leased, restore_handoff_leased, prepare_volumes_leased, update_container_limits_leased, apply_uncopied
+  - core/crates/ployz-client/src/deploy/planning.rs: DeployPlan::servers
+  - core/crates/ployz-client/src/drive.rs: deploy, Staged, still_lands
+  - core/crates/ployz-client/src/patch.rs: run
+  - core/crates/ployz-core/src/patch/overlay.rs: overlay, Base::handed, Overlay::deploys
   - core/crates/ployz-core/src/rpc/deploy_lease.rs: DeployLeaseAcquired, DeployLeaseRenewed, DeployLeaseReleased, BreakDeployLeaseRequest
   - core/crates/ployzd-api/src/machine_api/local.rs: fenced
   - core/crates/ployzd-core/src/machine/local_machine/deploy_lease.rs: DeployLeases, DeployLeases::acquire, DeployLeases::renew, DeployLeases::release, DeployLeases::break_lease, DeployLeases::admit, LocalMachine::deploy_fence, admit_unleased, Touches, under
-sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
+sync: bb9a2f35c20eb6237dc8833356ffedf2853ef2be
 ---
 
 # Verify Deploy leases
@@ -74,6 +77,8 @@ The model leaves these out:
 - what a step does beyond the Service's copy and the Volume's first copy;
 - a Managed Volume's move, which `volume_fence` checks;
 - what each real driver does around `Leases`: a Patch's re-plan, which releases and acquires a larger set when its plan grows (`run` in ployz-client's patch.rs), the rest of a drive (drive.rs), a rule's rollout (`roll_out` in ployz's handlers/build/rollout.rs), a Volume removal and a namespace clean, and the rule runner answering `Lost` to a renew or release of another Environment's lease (`DeployLeases::granted`). The model's driver is `Leases` alone;
+- a signed plan handed over with no staged Patch (`patch: None`), which skips `still_lands`, and a push leaving a Service on the image a person picked meanwhile (`leave_picked` in drive/rules.rs);
+- `ApplyVersions` (`apply_uncopied`), sent before the first step with no lease or fence. It records which signed versions the running copies count under and changes no Container or Volume;
 - a change sent without its Machine's lease. The model gives every step its lease; the client carries it through `Approvals::lease` and the `*_leased` calls in deploy/machine_calls.rs, as 6f99638d1c did for RestoreHandoff;
 - a step with no lease. The Machine passes one from a Full caller, a person at the Server or their Device. It refuses an Operator's while another run holds a live lease on its Environment, and admits it otherwise under the Environment's step lock;
 - a step still running when the next grant is asked for. The step's fence lives in its own task (`under`) until its work ends, even when its caller leaves. `DeployLeases` answers a new ask `Held` meanwhile, and a break ends the grant at once but waits for the step. So the model takes each step as one action.

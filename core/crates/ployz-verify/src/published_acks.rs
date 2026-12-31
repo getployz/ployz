@@ -260,7 +260,8 @@ pub(crate) const DOOR_STAYS: &str =
     "every proxy always dials a copy that runs, one on a Server that was cut off included";
 
 const KEPT_FOR_THE_SILENT: &str = "while a Server is cut off the others dial only the new copy, and its own proxy still dials the old one, which runs out of rotation";
-const KEPT_THEN_REMOVED: &str = "the copy kept for a silent Server goes once that Server is back";
+const KEPT_THEN_REMOVED: &str =
+    "the copy kept running past a gap goes once every proxy has dropped it";
 const NOT_BESIDE: &str = "an old copy with no new one beside it stays In while a Server is cut off";
 const REMOVAL_FINISHES: &str = "a Deploy that removes the hostname finishes";
 const ADD_FINISHES: &str = "a Deploy that adds the hostname finishes";
@@ -545,7 +546,7 @@ pub(crate) struct State {
     new_on: Replica,
     /// P2's Server hears no other Machine and answers none.
     cut: bool,
-    /// The run took the old copy out of rotation past a silent Server's proxy and left it
+    /// The run took the old copy out of rotation past an unconfirmed proxy and left it
     /// running. Its removal is a later Deploy's, which waits for every proxy to drop it.
     kept: bool,
 }
@@ -837,8 +838,7 @@ impl PublishedAcks {
             Reader::Owner => {
                 (state.run == Run::RoutedNew && self.reads(state, OWNER, OLD)).then_some(new)
             }
-            Reader::LastIn => ((state.run == Run::OwnerListed
-                || (self.cut && state.run == Run::Gapped))
+            Reader::LastIn => (matches!(state.run, Run::OwnerListed | Run::Gapped)
                 && state.copy(OLD).is_in()
                 && self.reads(state, OWNER, OLD))
             .then_some(new),
@@ -1272,7 +1272,7 @@ impl Model for PublishedAcks {
             {
                 actions.push(Action::SendOut);
             }
-            Run::Gapped if self.cut && state.copy(OLD).is_in() && self.last_in_allows(state) => {
+            Run::Gapped if state.copy(OLD).is_in() && self.last_in_allows(state) => {
                 actions.push(Action::KeepOut);
             }
             Run::Fencing => actions.push(Action::Fence),
@@ -1409,7 +1409,7 @@ impl Model for PublishedAcks {
                         running: true,
                     },
                 );
-                state.kept = state.cut;
+                state.kept = true;
                 state.run = Run::SentOut;
             }
             Action::Heal => state.cut = false,
@@ -1715,6 +1715,9 @@ impl Model for PublishedAcks {
             }),
             Property::sometimes(UNPUBLISHED_SKIPS, |_, state: &State| state.skipped),
             Property::sometimes(GIVES_UP, |_, state: &State| state.run == Run::Gapped),
+            Property::sometimes(KEPT_THEN_REMOVED, |_, state: &State| {
+                state.kept && state.run == Run::Removed
+            }),
             Property::sometimes(DEPENDENT_STARTS, |_, state: &State| {
                 !state.publishes(NEW) && state.dependent_started
             }),
