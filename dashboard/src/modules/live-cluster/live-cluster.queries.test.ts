@@ -37,9 +37,11 @@ it("reads what the other Servers know while the first one hangs", async () => {
     server("up", async (command) => command === "read_cluster_name" ? { name: "shop" } : { deploys: [{ at: 1, outcome: { outcome: "started", container_id: "c" } }] }),
   ], null);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const read = Promise.all([client.fetchQuery(clusterNameQuery(fleet)), client.fetchQuery(deployHistoryQuery(fleet, "web"))]);
-  const answered = vi.fn();
-  void read.then(answered);
-  await vi.advanceTimersByTimeAsync(15_000);
-  expect(answered).toHaveBeenCalledWith(["shop", { deploys: [{ at: 1, outcome: { outcome: "started", container_id: "c" }, server: "up" }], unread: ["hung"] }]);
+  const [named, answered] = [vi.fn(), vi.fn()];
+  void client.fetchQuery(clusterNameQuery(fleet)).then(named);
+  void client.fetchQuery(deployHistoryQuery(fleet, "web")).then(answered);
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(named).toHaveBeenCalledWith("shop");
+  await vi.advanceTimersByTimeAsync(14_000);
+  expect(answered).toHaveBeenCalledWith({ deploys: [{ at: 1, outcome: { outcome: "started", container_id: "c" }, server: "up" }], unread: ["hung"] });
 });

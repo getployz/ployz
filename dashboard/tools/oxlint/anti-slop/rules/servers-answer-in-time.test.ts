@@ -8,7 +8,7 @@ RuleTester.it = it;
 
 new RuleTester().run("servers-answer-in-time", serversAnswerInTimeRule, {
   valid: [
-    { code: `const { answers, silent } = await askAll(fleet, "list_containers", {});` },
+    { code: `const { answers, unread } = await askAll(fleet, "list_containers", {});` },
     { code: `const inspected = await within(machine.call("inspect", {}), ANSWER_MS);` },
     { code: `const changes = machine.stream("runtime_changes", {}, { signal });` },
     { code: `for (const server of fleet.reached) reads.push(async () => { await ask(server.machine, "inspect", {}); });` },

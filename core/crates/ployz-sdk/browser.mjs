@@ -19,6 +19,28 @@ export async function connect({ capability, relay }) {
   return new Machine(await wasm.connect(capability, relay));
 }
 
+function release(frames) {
+  frames.cancel();
+  frames.free();
+}
+
+async function openedBefore(signal, opening) {
+  if (signal === undefined) return opening;
+  let abort;
+  const aborted = new Promise((resolve) => {
+    abort = () => resolve(undefined);
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort, { once: true });
+  });
+  try {
+    const frames = await Promise.race([aborted, opening]);
+    if (frames === undefined) opening.then(release, () => {});
+    return frames;
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
+}
+
 class Machine {
   #inner;
 
@@ -31,7 +53,8 @@ class Machine {
   }
 
   async *stream(command, payload, { signal } = {}) {
-    const frames = await this.#inner.stream(command, payload);
+    const frames = await openedBefore(signal, this.#inner.stream(command, payload));
+    if (frames === undefined) return;
     const cancel = () => frames.cancel();
     signal?.addEventListener('abort', cancel, { once: true });
     try {
@@ -43,8 +66,7 @@ class Machine {
       }
     } finally {
       signal?.removeEventListener('abort', cancel);
-      frames.cancel();
-      frames.free();
+      release(frames);
     }
   }
 
