@@ -5,14 +5,15 @@ covers:
   - core/crates/ployzd-volplugin/src/volume_plugin/trash.rs: restore_trash, pin, promote, replace, admit_promote, pinned_entries
   - core/crates/ployzd-volplugin/src/volume_plugin/inspect.rs: prove_copy
   - core/crates/ployz-client/src/volume/trash.rs: proven
+  - core/crates/ployz-client/src/volume/restore.rs: copies, answered
   - core/crates/ployz/src/handlers/volume/trash.rs: restore_here, restore_replacing
   - core/crates/ployz-client/src/sdk/trash.rs: restore_one
-sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
+sync: bb9a2f35c20eb6237dc8833356ffedf2853ef2be
 ---
 
 # Verify Trash restores
 
-The model in `core/crates/ployz-verify/src/trash_restore.rs` is a hand-written copy of a restore; it calls none of the code. The Volume has three root entries in the Trash: E1 and E3 on Server A, E2 on Server B. Each entry has one restore, run as the CLI and the SDK run it: connect, pin the entry under its Server's lock, fetch the runtime frame, ask each member for its copy and the pins it holds, then send the promote. The promote may land at any later moment and refuses unless the entry still carries its own pin, its Server holds no root of the Volume, and no other entry of the Volume there is pinned. A restore with `--replace` (`Mode::InPlace`) passes over a copy on its own Server only, and its promote moves that copy into the Trash before promoting. `trash empty` or the 7-day sweep destroys an entry at any moment.
+The model in `core/crates/ployz-verify/src/trash_restore.rs` is a hand-written copy of a restore; it calls none of the code. The Volume has three root entries in the Trash: E1 and E3 on Server A, E2 on Server B. Each entry has one restore, run as the CLI and the SDK run it: connect, pin the entry under its Server's lock, fetch the runtime frame, ask each member for its copy and the pins it holds, then send the promote. The promote may land at any later moment and refuses unless the entry still carries its own pin, its Server holds no root of the Volume, and no other entry of the Volume there is pinned. A restore with `--replace` (`Mode::InPlace`) passes over a copy on its own Server only, and its promote moves that copy into the Trash before promoting. `trash empty` or the sweep destroys an entry at any moment; the model lets any entry go, though the sweep takes a deleted root only 7 days after a delete a person signed (`Entry::waits`).
 
 The property, from DESIGN.md bet 6:
 
