@@ -3,13 +3,13 @@ name: verify-assignment
 description: Model-check a Server's signed membership assignment, through denials, overlapping grants in a split, a join's publication and members.json at startup. Use when a change touches ployz-decide's member_removal.rs, or directory, Waypost visit, store or join-readiness code in ployzd-core's machine/.
 covers:
   - core/crates/ployz-decide/src/member_removal.rs: merge, permits_grant, removes_member, standings, rivals, visit, releases_warning, import, ready, Standing, Visit, Import
-  - core/crates/ployzd-core/src/machine/local_machine/directory.rs: receive_facts, review, accepts_withdrawal
+  - core/crates/ployzd-core/src/machine/local_machine/directory.rs: receive_facts, review, accepts_withdrawal, contact, rivals, warned_rivals, resume_membership
   - core/crates/ployzd-core/src/machine/mod.rs: removes_member, merge_removals, join_assignment_ready
-  - core/crates/ployzd-core/src/machine/store.rs: open_with_admission, install, commit_facts, replace_directory
-  - core/crates/ployzd-core/src/machine/waypost.rs: Embedded, refresh
-  - core/crates/ployzd-core/src/machine/waypost/visit.rs: Request, scope, pull
+  - core/crates/ployzd-core/src/machine/store.rs: open_with_admission, install, commit_facts, replace_directory, apply_join_restrictions, complete_catch_up
+  - core/crates/ployzd-core/src/machine/waypost.rs: owner, Embedded, refresh, run
+  - core/crates/ployzd-core/src/machine/waypost/visit.rs: Request, Request::refusal, scope, restrictions, includes, Server::serve, pull, offered_fact, newer_setting
   - core/crates/ployzd-core/src/machine/waypost/directory.rs: apply_directory, read_directory, start_directory, write
-sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
+sync: bb9a2f35c20eb6237dc8833356ffedf2853ef2be
 ---
 
 # Verify assignment
@@ -68,5 +68,5 @@ Left out:
 
 - signature checks, authenticated bindings and atomic directory commits, all taken as given;
 - the transport and its timing: stable contact is one fresh exchange that succeeds, and refresh backoff is not modeled;
-- Setting facts, which ride the same history but never pin or deny;
+- Setting facts, which ride the same history but never pin or deny. An ordinary visit that skips a setting only a newer release knows still counts as complete, and a resolution visit refuses it;
 - more than two contenders, and conflicts among more than two entries.
