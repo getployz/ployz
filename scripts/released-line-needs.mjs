@@ -45,7 +45,7 @@ for (const line of SUPPORTED_LINES) {
     }
     const archives = git("show", `${tag}:core/crates/ployz-core/release-archives.txt`).match(/\S+\.tar\.gz/g);
     for (const archive of archives.filter((name) => name.startsWith("ployz_"))) {
-      if (!INSTALLER.includes(archive)) drop(`${archive} in core/install.sh`, tag);
+      if (!INSTALLER.split(/\s+/).includes(archive)) drop(`${archive} in core/install.sh`, tag);
     }
     const key = git("show", `${tag}:core/crates/ployz-core/release.pub`).split("\n")[1];
     if (!INSTALLER.includes(key)) drop(`the release key ${key} in core/install.sh`, tag);
@@ -59,10 +59,15 @@ execFileSync("bash", [join(ROOT, "core/scripts/stage-ployz-sh-site.sh")], {
   env: { ...process.env, PLOYZ_SH_SITE_DIR: staged, PLOYZ_SH_CHANNELS_DIR: channels },
 });
 globalThis.caches = { default: { match: async () => undefined, put: async () => {} } };
-globalThis.fetch = async () => Response.json({ token: "upstream" });
 
 async function serves(path) {
-  if (existsSync(join(staged, path === "/" ? "index.html" : path))) return true;
+  if (path === "/") return existsSync(join(staged, "index.html")) && readFileSync(join(staged, "index.html"), "utf8") === INSTALLER;
+  if (existsSync(join(staged, path))) return true;
+  const upstreams = [`https://ghcr.io${path}`, `https://github.com/getployz/ployz${path}`];
+  globalThis.fetch = async (url) =>
+    url.startsWith("https://ghcr.io/token?") || upstreams.includes(url)
+      ? Response.json({ token: "upstream" })
+      : new Response(null, { status: 404 });
   const parts = path.split("/").slice(1);
   for (let depth = parts.length - 1; depth > 0; depth--) {
     const file = join(SITE, "functions", ...parts.slice(0, depth), "[[path]].js");
