@@ -273,9 +273,7 @@ def attach_fake_github(run, backend, nodes):
     save(run)
 
 
-def name_cluster(run, commands, backend):
-    """Write the repository variable PLOYZ_CLUSTER the fake GitHub's builds check in with, as
-    `<Sealing public key>:<Server identity>@<ip>`."""
+def write_ployz_cluster_variable(run, commands, backend):
     entry = run["machines"][0]
     key = json.loads(backend.exec(entry, ["cat", "/var/lib/ployz/machine.json"]).stdout)["membership_cluster"]
     servers = json.loads(cli(run, commands, ["--json", "server", "ls"]).stdout)["servers"]
@@ -1098,7 +1096,7 @@ def launch(args, run, private, total_started):
             except Exception as error:  # noqa: BLE001 - the run is ready either way
                 print(f"The device isn't approved on every Server, so probe, exec and port-forward won't work: {str(error).splitlines()[0]}", file=sys.stderr)
         if run.get("rule_builds"):
-            name_cluster(run, commands, backend)
+            write_ployz_cluster_variable(run, commands, backend)
         run["timings"]["join_and_ready"] = round(time.monotonic() - started, 3)
         run["timings"]["total"] = round(time.monotonic() - total_started, 3)
         advance(run, (RunState.STARTING,), RunState.READY)

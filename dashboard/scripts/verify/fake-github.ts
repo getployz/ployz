@@ -359,8 +359,7 @@ export async function run() {
 
   const ruleRuns = new Map<number, RuleRun>();
   const ployz = process.env["FAKE_GITHUB_PLOYZ"];
-  /** The file holding the repository variable PLOYZ_CLUSTER, written once the lab's Servers enroll. */
-  const clusterFile = process.env["FAKE_GITHUB_CLUSTER"];
+  const ployzClusterVariableFile = process.env["FAKE_GITHUB_CLUSTER"];
   const ruleWorkflow = (r: Repository) => r.files[BUILD_WORKFLOW] === GITHUB_RULE_WORKFLOW;
 
   function startRun(i: Installation, r: Repository, input: { branch: string; head: string; commit: string; event: string; actor: User }) {
@@ -371,8 +370,7 @@ export async function run() {
     return id;
   }
 
-  /** The job's `github.token`: it reads the contents of its own repository and nothing else. */
-  function jobReader({ installation: i, repository: r }: RuleRun) {
+  function mintJobGithubToken({ installation: i, repository: r }: RuleRun) {
     const minted = token("ghs");
     installationTokens.set(minted, i.id);
     tokenPermissions.set(minted, { contents: "read", metadata: "read" });
@@ -413,12 +411,12 @@ export async function run() {
       complete(1);
       return;
     }
-    const cluster = clusterFile && existsSync(clusterFile) ? readFileSync(clusterFile, "utf8").trim() : "";
+    const cluster = ployzClusterVariableFile && existsSync(ployzClusterVariableFile) ? readFileSync(ployzClusterVariableFile, "utf8").trim() : "";
     const child = spawn(ployz, ["build", "--cluster", cluster, "--commit", rule.commit, "--source", `${work}/source`, "--events", `${work}/events.jsonl`], {
       env: {
         ...environment, TMPDIR: `${work}/tmp`, PLOYZ_CONFIG: `${work}/config.yaml`,
         ACTIONS_ID_TOKEN_REQUEST_URL: `${origin}/_fake/actions/token?run_id=${id}`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: attempt.secret,
-        PLOYZ_GITHUB_READER: jobReader(rule), GITHUB_RUN_ID: String(id), GITHUB_RUN_ATTEMPT: String(attempt.number),
+        PLOYZ_GITHUB_READER: mintJobGithubToken(rule), GITHUB_RUN_ID: String(id), GITHUB_RUN_ATTEMPT: String(attempt.number),
       },
       stdio: ["ignore", "pipe", "pipe"],
     });

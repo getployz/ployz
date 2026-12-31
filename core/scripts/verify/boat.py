@@ -28,9 +28,7 @@ SNAPSHOT = "ployz-verify-024"
 # The release ployzd install put in SNAPSHOT; Machines booting it skip the install.
 SNAPSHOT_RELEASE = "0.2.4"
 SIZE = "small"
-# Launches per Machine before start() gives up on landing it on a node no peer uses and every peer reaches; most nodes
-# lack public IPv6.
-PLACEMENTS = 12
+MAX_LAUNCHES_PER_MACHINE = 12
 UNIQUE_LOCAL = ipaddress.ip_network("fc00::/7")
 MEMORY = 4 * host.GiB
 TTL = int(os.environ.get("PLOYZ_VERIFY_BOAT_TTL", 3600))
@@ -363,8 +361,7 @@ def boat_node(address):
     return str(ipaddress.IPv6Network(f"{address}/80", strict=False))
 
 
-def unreachable(ip):
-    """Whether a sandbox runs on a node without public IPv6, which no peer on another node reaches."""
+def lacks_public_ipv6(ip):
     return ipaddress.ip_address(ip) in UNIQUE_LOCAL
 
 
@@ -485,7 +482,7 @@ def pick(entries, image, want):
     picked, nodes = [], set()
     for entry in sorted(entries, key=lambda entry: -entry["parked_at"]):
         if (entry["image"] == image and not entry.get("retiring") and len(picked) < want and boat_node(entry["ip"]) not in nodes
-                and not avoided(entry["ip"], entry["ssh"]) and not (want > 1 and unreachable(entry["ip"]))):
+                and not avoided(entry["ip"], entry["ssh"]) and not (want > 1 and lacks_public_ipv6(entry["ip"]))):
             picked.append(entry)
             nodes.add(boat_node(entry["ip"]))
     return picked
@@ -734,7 +731,7 @@ def shortfalls(machines, limits):
     if limits["starts"].get("unlimited"):
         return problems
     # Relaunches wait on a boot, so only the first placements share a minute; the rate_limited retry absorbs the rest.
-    for window, need in [("minute", machines), ("hour", machines * PLACEMENTS), ("day", machines * PLACEMENTS)]:
+    for window, need in [("minute", machines), ("hour", machines * MAX_LAUNCHES_PER_MACHINE), ("day", machines * MAX_LAUNCHES_PER_MACHINE)]:
         remaining = limits["starts"][window]["remaining"]
         if need > remaining:
             problems.append(f"Starts this {window}: need up to {need}, {remaining} left")
@@ -882,13 +879,12 @@ class Provider:
         raise RuntimeError(f"{node['name']}: boat new kept answering boat_starting or rate_limited")
 
     def place(self, name, info):
-        """Record a sandbox's address unless a peer in this run holds its node, it is avoided, or its peers can't reach it; True when recorded."""
         placed, peers = [], len(self.run.get("machines", [])) > 1
 
         def claim(record):
             taken = {boat_node(entry["ip"]) for other, entry in record["sandboxes"].items()
                      if other != name and entry.get("ip") and entry.get("state") != "deleted"}
-            if boat_node(info["ip"]) not in taken and not avoided(info["ip"], info["sshEndpoint"]) and not (peers and unreachable(info["ip"])):
+            if boat_node(info["ip"]) not in taken and not avoided(info["ip"], info["sshEndpoint"]) and not (peers and lacks_public_ipv6(info["ip"])):
                 record["sandboxes"][name].update(ssh=info["sshEndpoint"], ip=info["ip"])
                 placed.append(True)
         self.record(claim)
@@ -896,12 +892,12 @@ class Provider:
 
     def start(self, node):
         reused = self.record()["sandboxes"].get(node["name"], {}).get("reused")
-        for attempt in range(0 if reused else PLACEMENTS):
+        for attempt in range(0 if reused else MAX_LAUNCHES_PER_MACHINE):
             sandbox = self.launch(node)
             info = json.loads(self.boat("info", sandbox).stdout)["sandbox"]
             if self.place(node["name"], info):
                 break
-            # Peers on one node share an on-link /80 and their WireGuard over IPv6 never handshakes; an avoided node is suspect.
+            # Peers on one node share an on-link /80 and their WireGuard over IPv6 never handshakes.
             self.boat("delete", sandbox, "--yes")
         else:
             if not reused:

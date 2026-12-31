@@ -216,8 +216,8 @@ seed=$(printf '%s\n' "$seed_out" | sed -n 's/^VERIFY_SEED //p')
 echo "$name" > "$run/session"
 json() { node -e 'console.log(JSON.parse(process.argv[1])[process.argv[2]])' "$seed" "$1"; }
 org=$(json organizationSlug); cookie=$(json cookie)
-# With billing on, Cloud runs as the hosted one, whose session cookie is always Secure.
-if [ "${BILLING:-0}" = 1 ]; then cookie_name=__Secure-better-auth.session_token secure=" --secure"; else cookie_name=better-auth.session_token secure=; fi
+hosted=${BILLING:-0}
+if [ "$hosted" = 1 ]; then cookie_name=__Secure-better-auth.session_token secure=" --secure"; else cookie_name=better-auth.session_token secure=; fi
 echo "$cookie_name" > "$run/cookie-name"
 (umask 077; printf '%s\n' "$seed" > "$run/seed.json"; printf '%s\n' "$cookie" > "$run/cookie")
 
