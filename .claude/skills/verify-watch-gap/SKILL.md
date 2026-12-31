@@ -5,9 +5,10 @@ covers:
   - core/crates/ployz-decide/src/owner.rs: Read, read, install
   - core/crates/ployzd-core/src/owners/refresh.rs: ViewedMachines::reconcile, ViewedMachines::generation, ViewedMachines::request, ViewedMachines::install, visible, install, Request::read, Request::fetch, run
   - core/crates/ployzd-core/src/owners/inspection.rs: Inspection, Generation, Loaded, stamp, matching
-  - core/crates/ployzd-core/src/owners.rs: read_profile, ViewedMachines::announcement, MachineView::start
+  - core/crates/ployzd-core/src/owners.rs: last_report, read_profile, ViewedMachines::announcement, MachineView::start
+  - core/crates/ployzd-core/src/mesh_peer.rs: containers_on, volumes_on
   - core/crates/ployzd-api/src/machine_api/local.rs: list_containers, listed_volumes
-sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
+sync: bb9a2f35c20eb6237dc8833356ffedf2853ef2be
 ---
 
 # Verify watch gap
