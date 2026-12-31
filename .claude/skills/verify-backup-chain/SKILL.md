@@ -66,7 +66,7 @@ Left out:
 - one attempt per upload number: the sweep's extra clause for an attempt the catalog doesn't name, and `put_manifest`'s check of a manifest already stored, are not modelled;
 - a base snapshot gone from this Server: before the reservation (`Since::Elsewhere`) the upload goes up as a full, which the held property rules out while the holds stand; after it, `Uploaded::BaseElsewhere`, like a full Pool (`Uploaded::PoolFull`), stops the upload before its objects, as a crash does;
 - a crash between a publish landing and the kept reservation's removal, and a crashed reservation left until a prune abandons it: `retire` answers both without a write;
-- which Volumes a person backs up, and to which bucket: `next_unused_in_any_bucket` starts upload numbers at the time, so a Volume moved to another bucket doesn't reuse a snapshot name unless the clock went back, while the model counts from 0 in one bucket;
+- which Volumes a person backs up, and to which bucket: `next_unused_in_any_bucket` makes each upload number at least the current Unix time in milliseconds, so a new bucket's catalog doesn't start again from 0, while the model counts from 0 in one bucket;
 - the bucket record and the Sealing Key copy;
 - a refresh of the holds whose catalog read is stale by the time the plugin releases them, one whose read failed (`BackupKeep::Unread`, which releases nothing), and the holds of a Volume no longer backed up on this Server;
 - the bytes of a send and a restore.
