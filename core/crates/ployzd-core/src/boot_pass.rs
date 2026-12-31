@@ -95,9 +95,9 @@ pub trait BootHost: Send + Sync {
 
 #[derive(Clone)]
 pub enum Peers {
-    /// This Machine founded the Cluster, and its Machine list names no other
-    /// Machine and has no partly replicated row. An empty list counts too. A
-    /// joiner is never alone: its first read can predate its peers' rows.
+    /// The Machine list names no other Machine and has no partly replicated row,
+    /// and the store shows every Machine this one joined through as removed. An
+    /// empty list counts too. A joiner whose store lacks its peers' rows isn't alone.
     Alone,
     /// The Machine list is unread, or no peer answered.
     Silent,
@@ -606,9 +606,10 @@ fn actor_key(actor: &str) -> String {
 fn alone(
     machines: &ReplicatedObservations<Machine, MachineId>,
     local: &MachineId,
-    bootstrap: &[Machine],
+    bootstrap: &[MachineId],
+    removed: &BTreeSet<MachineId>,
 ) -> bool {
-    bootstrap.is_empty()
+    bootstrap.iter().all(|peer| removed.contains(peer))
         && machines.incomplete_ids.is_empty()
         && machines
             .observations
@@ -633,11 +634,21 @@ impl BootHost for DaemonHost {
         let Some(machines) = self.machines.current() else {
             return Peers::Silent;
         };
-        if alone(
-            &machines,
-            &self.machine_id,
-            &self.machine.record().bootstrap(),
-        ) {
+        let bootstrap = self
+            .machine
+            .record()
+            .bootstrap()
+            .iter()
+            .map(|peer| peer.id)
+            .collect::<Vec<_>>();
+        let removed = match self.replicated.removed_machines(&bootstrap).await {
+            Ok(removed) => removed,
+            Err(error) => {
+                tracing::debug!(error = %ployz_core::error_chain::inline(&error), "boot pass could not read which Machines were removed");
+                return Peers::Silent;
+            }
+        };
+        if alone(&machines, &self.machine_id, &bootstrap, &removed) {
             return Peers::Alone;
         }
         for peer in machines
