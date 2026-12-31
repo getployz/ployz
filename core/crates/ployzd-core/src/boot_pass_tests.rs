@@ -437,7 +437,7 @@ mod alone {
     }
 
     #[test]
-    fn a_joiner_whose_join_peers_were_all_removed() {
+    fn a_joiner_whose_record_still_lists_its_removed_join_peers() {
         let cluster = Cluster::new();
         let local = &cluster.local.id;
         let gone = MachineId::random();
