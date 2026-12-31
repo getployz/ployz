@@ -290,7 +290,7 @@ async fn a_waiting_join_is_found_while_another_server_never_answers() {
                     machine_id: MachineId::parse(target).unwrap(),
                     protocol_major: PROTOCOL_MAJOR,
                     daemon_version: "fixture".into(),
-                    capabilities: Vec::new(),
+                    capabilities: Default::default(),
                     sealing: None,
                 }),
                 RpcRequestBody::PendingJoins(_) if target.starts_with('2') => {
