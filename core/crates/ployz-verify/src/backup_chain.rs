@@ -3,7 +3,7 @@ use std::time::{Duration, SystemTime};
 
 use ployz_decide::backup::{
     Listed, Newest, Pending, Plan, Pruned, Schedule, Since, Tier, due, plan, plan_ignoring_newer,
-    prune, prune_ignoring_dependents, publishes, swept, swept_by_listing,
+    prune, prune_ignoring_dependents, publishes, swept, swept_by_listing, uploads_to_hold,
 };
 use stateright::{Model, Property};
 
@@ -94,6 +94,8 @@ struct State {
     skipped_at: Option<u8>,
     ever_listed: bool,
     repeated: bool,
+    held: Vec<usize>,
+    lost_base: bool,
     event: Option<Event>,
 }
 
@@ -168,6 +170,7 @@ enum Mutation {
     IgnoreDependents,
     SkipQuietWeekly,
     SkipAgainstBaseOnly,
+    HoldNewestOnly,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -284,6 +287,14 @@ impl BackupChain {
         } else {
             plan(tier, &listed, since)
         };
+        let since_held = |base: &usize| {
+            if state.held.contains(base) {
+                since(base)
+            } else {
+                Since::Elsewhere
+            }
+        };
+        let lost_base = plan(tier, &listed, since_held) != plan(tier, &listed, since);
         let holding = |listed: &Listed<usize>| {
             state
                 .uploads
@@ -307,6 +318,7 @@ impl BackupChain {
         {
             state.repeated = true;
         }
+        state.lost_base |= lost_base;
         let base = match skipped.unwrap_or(decided) {
             Plan::Skip { holds } => {
                 state.event = Some(
@@ -351,10 +363,23 @@ impl BackupChain {
             base,
             objects: false,
         });
+        state.held.retain(|held| *held < upload);
+        state.held.push(upload);
         if self.stalls_each_upload() {
             state.stalls = self.stalls();
         }
         Uploader::Reserved(upload)
+    }
+
+    fn refresh_holds(self, state: &mut State) {
+        let listed = state.listed(&state.catalog);
+        let keep = if self.has(Mutation::HoldNewestOnly) {
+            let newest = listed.iter().max_by_key(|listed| listed.snapped);
+            newest.map(|listed| listed.backup).into_iter().collect()
+        } else {
+            uploads_to_hold(&listed, &state.pending(&state.catalog))
+        };
+        state.held.retain(|held| keep.contains(held));
     }
 
     fn publish(self, state: &mut State, upload: usize, read: &Catalog) -> Uploader {
@@ -493,6 +518,8 @@ impl Model for BackupChain {
             skipped_at: None,
             ever_listed: false,
             repeated: false,
+            held: Vec::new(),
+            lost_base: false,
             event: None,
         }]
     }
@@ -583,6 +610,9 @@ impl Model for BackupChain {
                     return None;
                 };
                 state.uploader = self.publish(&mut state, upload, &read);
+                if state.uploader == Uploader::Idle {
+                    self.refresh_holds(&mut state);
+                }
             }
             Action::CrashUploader => {
                 state.uploader = Uploader::Idle;
@@ -657,6 +687,7 @@ impl Model for BackupChain {
         let mut properties = vec![
             Property::always(LISTED_WHOLE, |_, state: &State| listed_whole(state)),
             Property::always(NO_REPEAT, |_, state: &State| !state.repeated),
+            Property::always(BASE_HELD, |_, state: &State| !state.lost_base),
         ];
         if self.scenario == Scenario::Quiet {
             properties.push(Property::always(RESTORABLE, |_, state: &State| {
@@ -680,6 +711,8 @@ fn listed_whole(state: &State) -> bool {
 const LISTED_WHOLE: &str =
     "every backup the catalog lists has its objects in the bucket, its chain's included";
 const NO_REPEAT: &str = "an hourly never uploads again what a listed backup already holds";
+const BASE_HELD: &str =
+    "the snapshots still held plan each upload as every listed backup's snapshot would";
 const RESTORABLE: &str = "a Volume nobody writes always has a restorable chain: each replacement full publishes before the last one expires";
 
 fn busy(model: &BackupChain) -> bool {
@@ -897,6 +930,11 @@ mod tests {
     #[test]
     fn an_hourly_skips_against_the_newest_listed_backup_not_only_its_base() {
         breaks(changed(BUSY, Mutation::SkipAgainstBaseOnly), NO_REPEAT);
+    }
+
+    #[test]
+    fn a_hold_stays_on_each_snapshot_a_later_upload_builds_on() {
+        breaks(changed(BUSY, Mutation::HoldNewestOnly), BASE_HELD);
     }
 
     #[test]

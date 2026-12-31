@@ -58,11 +58,25 @@ const listFromAnyHolder = Effect.fn("Backups.listFromAnyHolder")(function* (orga
   }));
 }, Effect.scoped);
 
+const failures = Effect.fn("Backups.failures")(function* (organizationId: string, ids: readonly MachineId[]) {
+  const opened = yield* (yield* OrganizationRuntime).open(organizationId);
+  if (opened.status !== "connected") return [];
+  const answers = yield* Effect.forEach(ids, (machine) => opened.connected.listBucketBackups(machine, { without_backups: true }).pipe(
+    Effect.timeout("5 seconds"),
+    Effect.map(({ failed }) => failed ?? []),
+    Effect.orElseSucceed(() => []),
+  ), { concurrency: "unbounded" });
+  return answers.flat();
+}, Effect.scoped);
+
 export const readBackups = Effect.fn("Backups.read")(function* (actor: Actor, input: { readonly organizationSlug: string }) {
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "volumes:read");
   const { ids } = yield* holders(organization.id);
-  return yield* listFromAnyHolder(organization.id, ids).pipe(
-    Effect.map((listed) => overviewOf(listed, environmentLabel)),
+  return yield* Effect.all([
+    listFromAnyHolder(organization.id, ids),
+    failures(organization.id, ids).pipe(Effect.orElseSucceed(() => [])),
+  ], { concurrency: "unbounded" }).pipe(
+    Effect.map(([listed, failed]) => overviewOf(listed, [...listed.failed ?? [], ...failed], environmentLabel)),
     Effect.orElseSucceed((): BackupsOverview => ({ state: "unreachable" })),
   );
 });
