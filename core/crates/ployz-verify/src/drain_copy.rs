@@ -23,9 +23,11 @@
 //!   key (`matching_creation`, ployzd-core/src/docker/lifecycle.rs), creates or adopts the
 //!   Container a name conflict finds, checks the image by ID (`image_differs`) before it
 //!   starts or answers, starts, then reads the Container it acted on and answers. Any of
-//!   those steps may end in an error instead. One request, and one resend after a lost
-//!   answer or a send the entry couldn't dial (`RestartTolerant`,
-//!   ployz-client/src/deploy/machine_calls/transport.rs), which the entry may refuse to dial again for;
+//!   those steps may end in an error instead: `admit_ensure`'s refusals come before anything
+//!   is made, and a start's may come after the create. One request, and one resend
+//!   (`RestartTolerant`, ployz-client/src/deploy/machine_calls/transport.rs) after a lost
+//!   answer, a send the entry couldn't dial, or an answered `Unavailable`, which the entry
+//!   may refuse to dial again for;
 //! - the planter, an honest other caller (an older CLI's move of the same copy, a
 //!   hand-written ensure.v1, a second drain), acting at most twice in the slot `move:{old}`
 //!   or in a second drain's minted slot: it creates a Container of either spec and either
@@ -147,7 +149,7 @@ enum Step {
     Start { id: u8, checked: bool },
     /// The final read and the answer.
     Answer,
-    /// The answer was lost, or the entry couldn't dial: `RestartTolerant` waits to resend.
+    /// `RestartTolerant` waits to resend.
     Backoff,
     /// Answered, or nothing left to send.
     Done,
@@ -259,6 +261,9 @@ enum Action {
     Deliver,
     /// The answer is lost on the way.
     Lose,
+    /// The answer reaches the drain as an `Unavailable` error, which `RestartTolerant`
+    /// resends (`wait_out_restart`) and `Outstanding` doesn't count.
+    AnswerUnavailable,
     /// The answered Container serves healthy.
     Healthy,
     /// The answered Container fails health, or the drain is cancelled after the answer.
@@ -629,7 +634,15 @@ impl Model for DrainCopy {
         }
         match state.handler.step {
             Step::Idle | Step::Done => {}
-            Step::Answer => actions.extend([Action::Deliver, Action::Lose]),
+            Step::Answer => {
+                actions.extend([Action::Deliver, Action::Lose]);
+                if state.handler.erred
+                    && state.handler.run == 1
+                    && state.drain.phase == Phase::Waiting
+                {
+                    actions.push(Action::AnswerUnavailable);
+                }
+            }
             Step::Backoff => {
                 if state.drain.phase == Phase::Waiting {
                     actions.extend([Action::Resend, Action::RefuseRedial]);
@@ -738,6 +751,7 @@ impl Model for DrainCopy {
                     Self::hear(&mut state, (action == Action::Deliver).then_some(answer));
                 }
             }
+            Action::AnswerUnavailable => state.handler.step = Step::Backoff,
             Action::Healthy => state.drain.phase = Phase::Moved,
             Action::Fails => state.drain.failed = true,
             Action::Cleanup => {
@@ -826,6 +840,15 @@ impl Model for DrainCopy {
                     state.handler.run == 2
                         && state.handler.first_made.is_some()
                         && state.drain.gone.map(|gone| gone.took) == Some(state.handler.first_made)
+                },
+            ),
+            Property::sometimes(
+                "a resend after an answered Unavailable adopts what the first send made",
+                |_, state: &State| {
+                    state.handler.run == 2
+                        && !state.drain.outstanding
+                        && matches!(state.drain.answer, Some(Answer::Present { id, .. })
+                            if state.handler.first_made == Some(id))
                 },
             ),
             Property::sometimes(
@@ -925,6 +948,9 @@ fn reads_as(action: Action, before: &State) -> String {
         },
         Action::Deliver => "handler: the final read, and its answer reaches the drain".to_owned(),
         Action::Lose => "handler: the final read, and its answer is lost".to_owned(),
+        Action::AnswerUnavailable => {
+            "handler: answers Unavailable, and RestartTolerant waits to resend".to_owned()
+        }
         Action::Healthy => "drain: the answered Container serves healthy".to_owned(),
         Action::Fails => {
             "drain: the answered Container fails health, or a cancel comes after the answer"
@@ -964,10 +990,6 @@ mod tests {
         last(&path)
     }
 
-    /// As shipped, every property holds and every `sometimes` is reached: a fresh answer, a
-    /// resend that adopts what its lost send made and a Gone that removes it, a cancel in the
-    /// resend wait beside another caller's Container, a restored Container the Gone removes,
-    /// a late create after the Gone, and a report of the replacement removed.
     #[test]
     fn the_drain_s_cleanup_takes_only_what_its_own_sends_made() {
         let checker = check(switched(Switches::default()));
@@ -1001,17 +1023,20 @@ mod tests {
         );
     }
 
-    /// With a key per send, the Gone names only the last send's slot: the first send made a
-    /// Container and lost its answer, and that Container is left.
     #[test]
-    fn a_key_per_send_leaves_the_lost_send_s_container() {
-        let last = witness(
-            Switches {
-                key: Key::PerSend,
-                ..Switches::default()
-            },
-            NOTHING_LEFT,
+    fn a_key_per_send_leaves_the_first_send_s_container() {
+        let per_send = Switches {
+            key: Key::PerSend,
+            ..Switches::default()
+        };
+        let reported = witness(per_send, REPORT_IS_TRUE);
+        assert!(!reported.drain.outstanding);
+        assert!(
+            reported
+                .slot(Slot::Minted)
+                .is_some_and(|left| left.made_by == Maker::Move)
         );
+        let last = witness(per_send, NOTHING_LEFT);
         assert_eq!(last.drain.gone.map(|gone| gone.slot), Some(Slot::Resent));
         assert!(
             last.slot(Slot::Minted)

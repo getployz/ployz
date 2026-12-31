@@ -5,20 +5,22 @@ covers:
   - core/crates/ployz-decide/src/order.rs: Work, Work::admit, Work::commit, Claim, Side
   - core/crates/ployz-model/src/domain/rotation.rs: CopyRotation, CopyRotation::edge
   - core/crates/ployzd-core/src/docker/lifecycle.rs: Lifecycle::create_admitted, Lifecycle::checked_replaces, Lifecycle::create_and_record, Lifecycle::replaced, Lifecycle::retire, Lifecycle::rotation_turn
+  - core/crates/ployzd-core/src/docker/mod.rs: RotationTurn
   - core/crates/ployzd-core/src/docker/spec_store.rs: put_created, set_rotation_from, update_turn
   - core/crates/ployzd-core/src/machine/local_machine/call.rs: checked_under, scope_as_it_stands
-  - core/crates/ployzd-core/src/machine/local_machine/consumption.rs
-  - core/crates/ployzd-core/src/machine/local_machine/container.rs: create_and_start, converge_now, stop_out_of_rotation, stop_checked, leave_rotation, Leaving, Leaving::withdraw, Leaving::check
+  - core/crates/ployzd-core/src/machine/local_machine/consumption.rs: ConsumptionLog::consume_join
+  - core/crates/ployzd-core/src/machine/local_machine/container.rs: create_and_start, converge_now, stop_out_of_rotation, stop_checked, leave_rotation, Leaving, Leaving::withdraw, Leaving::check, hold_stopped, remove_out_of_rotation
   - core/crates/ployzd-core/src/machine/local_machine/departure.rs: forget
-  - core/crates/ployzd-core/src/machine/local_machine/join_approval.rs: refuse_removed
-  - core/crates/ployzd-core/src/machine/local_machine/order.rs: Claims, Claims::service
-  - core/crates/ployzd-core/src/machine/local_machine/register.rs: register
+  - core/crates/ployzd-core/src/machine/local_machine/directory.rs: withdraw, publish_member
+  - core/crates/ployzd-core/src/machine/local_machine/join_approval.rs: refuse_removed, consume_join
+  - core/crates/ployzd-core/src/machine/local_machine/order.rs: Claims, Claims::service, Claims::stop_slot
+  - core/crates/ployzd-core/src/machine/local_machine/register.rs: register, publish_assignment, replay_join
   - core/crates/ployzd-core/src/machine/local_machine/rotation.rs: write, start_routed
   - core/crates/ployzd-core/src/machine/local_machine/switch.rs: finish_key_change
   - core/crates/ployzd-core/src/machine/local_machine/turns.rs: claim, claim_all, commit_turn, finish_create, finish_service, finish_members, finish_mutation, finish_keys, finish_installed, service_turn, stop_turn, withdrawal_claim, exclusive_turn
-  - core/crates/ployzd-core/src/machine/record_owner.rs
-  - core/crates/ployzd-core/src/machine/store.rs: remove_members
-sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
+  - core/crates/ployzd-core/src/machine/record_owner.rs: RecordOwner::mutate, RecordOwner::admission_lock, RecordOwner::claims
+  - core/crates/ployzd-core/src/machine/store.rs: commit_facts
+sync: bb9a2f35c20eb6237dc8833356ffedf2853ef2be
 ---
 
 # Verify the Machine's claim order
@@ -28,11 +30,11 @@ The model in `core/crates/ployz-verify/src/machine_order.rs` explores every inte
 - **Create A** takes the create lock, checks its caller, is refused by `checked_replaces` when Docker no longer holds A0, runs Docker's create (the slow step), then `put_created` writes A1's spec and records that A1 replaces A0 in the same transaction, only if A0 is In or Held then. It takes A's claim and the gate for the start, checks again, starts A1, and later writes A1 In.
 - **Retire A0** writes A0 Out, then removes it under `service_turn`, dropping A0's anonymous volumes only when the record names a running In or Held A1.
 - **In-write B** writes B's new copy In under `finish_service`, with the compare-and-set.
-- **Stop B1** and **Stop B2** withdraw their copy outside any claim, then take `stop_turn` (B's claim and the gate, both shared), re-read the rotation and stop.
+- **Stop B1** and **Stop B2** withdraw their copy under B's claim shared (`withdrawal_claim`), then take `stop_turn` (a stop slot, then B's claim and the gate, both shared), re-read the rotation and stop.
 - **Keys** takes the switch, the create lock and the gate exclusive, and removes the caller of every actor but Alone.
 - **Alone** runs `finish_mutation`'s work.
 - **Register** takes `finish_members`' claims (the membership lock and the gate shared), checks its caller, runs `refuse_removed`'s check, then admits the Member.
-- **Forget** takes the same claims, checks its caller, and records the same Member removed.
+- **Forget** takes the same claims, checks its caller, and commits the same Member's signed denial (`LocalMachine::withdraw`).
 
 Every claim list comes from `Work::admit` and `Work::commit`, and every rotation decision from `CopyRotation::edge`. The lock tables, the effects and the access checks are hand copies of the code the module doc names, so they drift unless you keep them in step. The `RwLock`s are checked twice: any free side may be taken, and a waiting writer keeps new readers out, as tokio's lock does.
 
@@ -80,8 +82,8 @@ Each row of a counterexample is one actor's step in the code's words, then the l
 
 ## Bounds and blind spots
 
-Bounds: two Services, four copies, one create, one key change, one piece of work that runs alone, one Register and one Forget of the same Member. A0 starts In or Held.
+Bounds: two Services, four copies, one create, one key change, one piece of work that runs alone, one Register and one Forget of the same Member, and one stop slot where the code has four. A0 starts In or Held.
 
-Out of scope: a join approval, which takes the Register's claims and orders nothing they don't; a Server Access Set and the activation of a slot that accepted no key, which take `Work::Free` and stop trusting no key; the replicated reads and peer round trips of a `LastIn` Out-write; a listing's adoption, which the compare-and-set refuses; the installation guard and `close_when_idle`; the switch a Volume step holds across a create; a crash; a Volume delete by its copy (`Work::VolumeDelete`), which takes the key change's claims and removes no caller (verify-volume-delete covers it); an in-place update's `update_turn` (`spec_store.rs`), a mutex taken last under the gate shared; and keys that change by replication, not through `finish_keys`.
+Out of scope: a join approval, which takes the Register's claims and orders nothing they don't; a Server Access Set and the activation of a slot that accepted no key, which take `Work::Free` and stop trusting no key; the replicated reads and peer round trips of a `LastIn` Out-write, and those of a start that looks for another copy its rule admitted (`repeated`); a removal that arrives by replication, not through Forget (verify-member-removal); a listing's adoption, which the compare-and-set refuses; the installation guard and `close_when_idle`; the switch a Volume step holds across a create; a crash; a Volume delete by its copy (`Work::VolumeDelete`), which takes the key change's claims and removes no caller (verify-volume-delete covers it); an in-place update's `update_turn` (`spec_store.rs`), a mutex taken last under the gate shared; and keys that change by replication, not through `finish_keys`.
 
-`Leaving::withdraw` reads the rotation and marks the copy withdrawn under no claim and with no access check. A caller removed meanwhile can withdraw a copy until its turn refuses it, and the withdrawal ends when the stop returns. A removal that read A1 unwithdrawn can drop A0's volumes just as A1's stop withdraws it. A1's Docker stop still waits for the removal, so the outcome matches the removal running first.
+`Leaving::withdraw` reads the rotation and marks the copy withdrawn under its Service's claim shared, with no access check. A caller removed meanwhile can withdraw a copy until its turn refuses it, and the withdrawal ends when the stop returns. A removal holds the claim exclusive, so it reads the withdrawal or finishes before it.
