@@ -14,6 +14,7 @@ const SCHEDULE: Schedule = Schedule {
     day: Duration::from_secs(3),
     week: Duration::from_secs(6),
     month: Duration::from_secs(12),
+    check_jitter: Duration::ZERO,
     hourly_kept: Duration::from_secs(2),
     daily_kept: Duration::from_secs(3),
     weekly_kept: Duration::from_secs(10),
