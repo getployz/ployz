@@ -2,15 +2,15 @@
 name: verify-volume-fence
 description: Model-check that a Volume's Move fences its source, so two Servers never run it and no acknowledged write is lost, also when a Deploy mounts it while a Server is off. Use when a change touches needs_every_answer in volume_admit.rs, admit_plain_mounts, ployz-client's deploy/exec/hand_over.rs, fence_volume in local_machine/mirror.rs, volume_fence or mirror_root in volume_plugin/mirror.rs, send_point, or the fenced dataset layout.
 covers:
-  - core/crates/ployz-client/src/deploy/exec/hand_over.rs: catch_up, replace, carry, Carry
-  - core/crates/ployzd-core/src/machine/local_machine/mirror.rs: fence_volume
+  - core/crates/ployz-client/src/deploy/exec/hand_over.rs: catch_up, landed, pull, replace, carry, Carry
+  - core/crates/ployzd-core/src/machine/local_machine/mirror.rs: fence_volume, land_mirror
   - core/crates/ployz-decide/src/volume_admit.rs: needs_every_answer
   - core/crates/ployzd-core/src/machine/local_machine/container.rs: admit_plain_mounts
-  - core/crates/ployzd-volplugin/src/volume_plugin/mirror.rs: volume_fence, mirror_root
+  - core/crates/ployzd-volplugin/src/volume_plugin/mirror.rs: volume_fence, mirror_root, mirror_land
   - core/crates/ployzd-volplugin/src/volume_plugin/send_point.rs: send_point
   - core/crates/ployzd-volplugin/src/volume_plugin/storage.rs: create_volume
   - core/crates/ployzd-volplugin/src/dataset_layout.rs: fenced, fenced_parent
-sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
+sync: bb9a2f35c20eb6237dc8833356ffedf2853ef2be
 ---
 
 # Verify the Volume fence
@@ -65,7 +65,7 @@ Bounds: three Servers, one Volume, two Moves from A (to B and to C), writes as o
 Left out:
 
 - the catch-up pulls before the stop and the downtime budget (`catch_up`): only the final pull's point matters to the properties;
-- the Mirror's own steps (`mirror_start`, the slot's marks), taken as one pull of the root or fenced copy;
+- the Mirror's own steps (`mirror_start`, the slot's marks, a full Pool deleting a point a Mirror holds, after which the next pull goes on from its bookmark or copies in full), taken as one pull of the root or fenced copy;
 - Moves from any Server but A, and a Move back to A;
 - the Deploy lease on each step, which `verify-deploy-lease` checks;
 - a Land's signed spec and origin checks, which refuse before any state changes.

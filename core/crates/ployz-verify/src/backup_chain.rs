@@ -610,9 +610,6 @@ impl Model for BackupChain {
                     return None;
                 };
                 state.uploader = self.publish(&mut state, upload, &read);
-                if state.uploader == Uploader::Idle {
-                    self.refresh_holds(&mut state);
-                }
             }
             Action::CrashUploader => {
                 state.uploader = Uploader::Idle;
@@ -679,6 +676,12 @@ impl Model for BackupChain {
                 pruner.deletes.clear();
                 state.crashes -= 1;
             }
+        }
+        if matches!(
+            state.uploader,
+            Uploader::Idle | Uploader::CrashedWithReservation(_)
+        ) {
+            self.refresh_holds(&mut state);
         }
         Some(state)
     }
