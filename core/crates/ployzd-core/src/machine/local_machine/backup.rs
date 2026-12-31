@@ -35,8 +35,7 @@ use crate::volume_copy::{
 };
 
 const HELD_FILE: &str = "backups.json";
-/// How long a listing waits for the bucket's next answer.
-const NEXT_ANSWER: Duration = Duration::from_secs(7);
+const BUCKET_ANSWER_TIMEOUT: Duration = Duration::from_secs(7);
 /// The catalogs or manifests one listing reads from the bucket at once.
 const READS_AT_ONCE: usize = 8;
 
@@ -505,7 +504,7 @@ fn open_stored(bytes: &[u8], key: &SealingKey) -> Result<BucketApproval, BackupE
 }
 
 async fn answered<T>(read: impl Future<Output = T>) -> Result<T, BucketError> {
-    tokio::time::timeout(NEXT_ANSWER, read)
+    tokio::time::timeout(BUCKET_ANSWER_TIMEOUT, read)
         .await
         .map_err(|_| BucketError::Unanswered)
 }
