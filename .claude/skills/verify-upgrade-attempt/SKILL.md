@@ -7,6 +7,7 @@ covers:
   - core/crates/ployzd-api/src/daemon.rs: Daemon::start
   - core/crates/ployzd-api/src/machine_api/local.rs: ensure_container, inspect
   - core/crates/ployzd-core/src/docker/refused.rs: start_refused
+  - core/crates/ployzd-core/src/installer/compensation.rs: install_or_compensate
   - core/crates/ployzd-core/src/installer/host.rs: machine_daemon_service_unit, write_units, activate_units, volume_plugin_socket_unit, volume_plugin_service_unit
   - core/crates/ployzd-core/src/installer/mod.rs: install_at, install_locked
   - core/crates/ployzd-core/src/installer/upgrade.rs: request, request_locked, replay, latest, settle, work, record_services_down, reconcile, reconcile_for_install, reconcile_locked, launch_worker, worker_state
@@ -14,6 +15,7 @@ covers:
   - core/crates/ployzd-core/src/machine/local_machine/departure.rs: depart
   - core/crates/ployzd-core/src/machine/local_machine/turns.rs: admit_installation, finish_mutation, finish_shared, finish_admitted, finish_installed, try_exclusive_installation
   - core/crates/ployzd-core/src/machine/local_machine/upgrade.rs: request_machine_upgrade, settle_upgrade
+  - core/crates/ployzd-core/src/machine/store.rs: LocalMachineStore::check_data_dir
   - core/crates/ployzd-volplugin/src/mutation.rs: MutationGate, try_mutation, try_installation, lock_installation, active, mark_active, clear_active
   - core/crates/ployzd-volplugin/src/volume_plugin/capacity.rs: prepare
   - core/crates/ployzd-volplugin/src/volume_plugin/mirror.rs: first_pool
@@ -24,7 +26,7 @@ removed:
   - core/crates/ployz-client/src/sdk/github_build.rs
   - dashboard/src/modules/machines/server-policy.inngest.ts
   - dashboard/src/modules/server-upgrade/server-upgrade.server.ts
-sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
+sync: bb9a2f35c20eb6237dc8833356ffedf2853ef2be
 ---
 
 # Verify the Machine upgrade attempt
@@ -33,11 +35,13 @@ The model in `core/crates/ployz-verify/src/upgrade_attempt.rs` explores every in
 
 Around the attempt run settling readers: one the daemon hosts at a time, with `ployzd install` beside it. Any number of `try_mutation` calls run too, from daemon RPCs and from the volume plugin. The daemon, the worker and `ployzd install` can each be killed between any two of their steps. The lock holder's `clear_active` can return Io before it removes the marker or after.
 
-The model has two start states: a Machine with no receipt and no marker, and one with `.upgrade-active` and no receipt. The fix variant changes what `try_mutation` reads. It also adds a release from before the fix that still reads the marker alone.
+The model has three start states: a Machine with no receipt and no marker, one with `.upgrade-active` and no receipt, and one whose data directory this release can't read (`State::incompatible`), where a 0.4 daemon died after it launched its worker and left an Accepted receipt and its marker. The fix variant changes what `try_mutation` reads. It also adds a release from before the fix that still reads the marker alone.
 
 Paths below are under `core/crates/ployzd-core/src/` unless they say otherwise. `mutation.rs` and `volume_plugin/` are in `core/crates/ployzd-volplugin/src/`; `daemon.rs`, `machine_api/` and `build_tests.rs` are in `core/crates/ployzd-api/src/`. A bare `:n` is in the file last named.
 
 ## What the model copies
+
+**The data directory check.** `LocalMachineStore::check_data_dir` (`machine/store.rs`) refuses a record this release can't read. Daemon start runs it before anything else (`Daemon::start`), `work` under the lock and before it reads the receipt (`installer/upgrade.rs:372`), and `install_at` under the lock and before `reconcile_for_install`. `INCOMPATIBLE_UNTOUCHED` is the property: "an incompatible Machine keeps its receipt and marker and never starts or installs". `HEALTHY_INSTALL` is its `sometimes`: a compatible Machine can install while its daemon serves.
 
 **The processes.**
 - **The daemon** runs `request_locked` in a task that holds the lock (`installer/upgrade.rs:213-215`). It also hosts every RPC: Inspect, a resend, Leave, a new upgrade request, and the mutations that admit through `admit_installation`.
@@ -48,7 +52,7 @@ Paths below are under `core/crates/ployzd-core/src/` unless they say otherwise. 
   - A daemon start whose `clear_active` returns Io fails, and the daemon exits again (in `Daemon::start`).
 - **The worker** is its own transient unit (`installer/upgrade.rs:520-588`).
 - **`ployzd install`** is its own process, with its own reader slot (`State::install`). It runs beside the daemon's reader, including daemon start.
-- **The volume plugin** is its own unit (`write_units`, `activate_units`, `volume_plugin_socket_unit` and `volume_plugin_service_unit` in `installer/host.rs`). Its `creation_gate` runs `try_mutation` (`volume_plugin/storage.rs`) whether or not the daemon is up, and only before it creates the first Machine Pool.
+- **The volume plugin** is its own unit (`write_units`, `activate_units`, `volume_plugin_socket_unit` and `volume_plugin_service_unit` in `installer/host.rs`). Its `creation_gate` runs `try_mutation` (`volume_plugin/storage.rs`) whether or not the daemon is up, before it creates the first Machine Pool or releases an empty one.
 
 The lock is an `flock` on an open file, so a kill releases it (`mutation.rs:37`).
 
@@ -59,7 +63,7 @@ The lock is an `flock` on an open file, so a kill releases it (`mutation.rs:37`)
 - writes Accepted (`:292`), then `.upgrade-active` with `mark_active` (`:293`, `mutation.rs:107-111`), then launches the worker (`:295`);
 - if the launch fails, writes Failed{Launching} (`:296-300`), then clears the marker (`:301`).
 
-Only `:293` writes the marker, and it follows the Accepted write. A marker with no receipt therefore comes from outside the attempt, as ployzd's `machine_api/local_tests.rs:145` and `build_tests.rs:548-549` write it. The model starts from that state too.
+Only `:293` writes the marker, and it follows the Accepted write. A marker with no receipt therefore comes from outside the attempt, as ployzd's `machine_api/local_tests.rs:133` and `build_tests.rs:502-503` write it. The model starts from that state too.
 
 **The worker.** `work` (`installer/upgrade.rs:364-418`) does the following:
 - waits for the lock with `lock_installation` (`:371`) and reads the receipt (`:373`);
@@ -79,8 +83,8 @@ The caller returns the Io with `?`.
 
 The model has three askers:
 - **`Asker::Daemon`**, for a daemon RPC. It runs only while the daemon serves.
-  - `admit_installation` (`LocalMachine::admit_installation` in `machine/local_machine.rs`), and through it:
-    - `finish_mutation` and `finish_admitted`, which calls `admit_installation`, for enroll, register, update, forget and Leave;
+  - `admit_installation` (`LocalMachine::admit_installation` in `machine/local_machine/turns.rs`), and through it:
+    - `finish_mutation` and `finish_admitted`, which calls `admit_installation`, for enroll, register, update, forget, Leave and the rest of their callers, such as a saved registry login or a change of backups;
     - `finish_installed`, for a Deploy's container step (the `EnsureContainer` handler `ensure_container` in `machine_api/local.rs`, `ensure_container` and `converge_now` in `machine/local_machine/container.rs`), and Private Access and the Ingress doors (`set_private_access` and `restore_private_access` in `machine/local_machine/private_access.rs`, `set_ingress_doors` and `restore_doors` in `machine/local_machine/ingress_doors.rs`), whose restores also run from daemon start, after `reconcile` (`LocalMachine::restore_held_at_boot`);
     - image ingest (`ensure_image_ingest` in `machine/local_machine/container.rs`);
     - a Build's admission (`build.rs:288-290`).
@@ -176,6 +180,7 @@ A daemon start that loses the lock needs a second rare event after the daemon's 
 | `settle`'s `worker_state` (`installer/upgrade.rs:330`) | `settle_skips_worker_state`: `settle_relies_on_the_worker_check_under_the_lock` | no `always` property beyond the finding's; only its own `COVERAGE` row goes unreached | `retry-active`'s replay returning Accepted unchanged (`installer/upgrade/tests.rs:316-319`), together with `installer/upgrade.rs:481` |
 | `reconcile_locked`'s `worker_state` (`installer/upgrade.rs:481`) | `reconcile_skips_worker_state`: `reconcile_locked_needs_its_worker_check`, and the second half of `settle_relies_on_the_worker_check_under_the_lock` | `INTERRUPTED_ONLY_STOPPED` | `retry-active`'s other-attempt request answering Busy (`installer/upgrade/tests.rs:347-363`); `interrupted` (`:383-408`) for the stopped branch |
 | daemon start's `reconcile` before serving (in `Daemon::start`) | `serves_before_reconcile`: `daemon_start_settles_before_serving` | `DAEMON_START_SETTLES_FIRST` | none |
+| `install_at`'s `check_data_dir` before `reconcile_for_install` | `late_install_check`: `the_install_check_precedes_reconciliation` | `INCOMPATIBLE_UNTOUCHED` | the `incompatible` case in `installer/upgrade/tests.rs` |
 | `record_services_down`'s `try_installation` (`installer/upgrade.rs`) | `records_without_lock`: `a_readiness_record_overwrites_the_next_attempt` | `NEXT_RECEIPT_KEPT` | `a_readiness_record_waits_for_the_installation_lock` (`installer/upgrade/tests.rs`) |
 
 `launch-failed` (a case of `run_contract_case` in `installer/upgrade/tests.rs`) pins the clear after Failed{Launching}, and `upgrade_worker_contract` (the closing `active()` assertion of `run_worker_case`) pins the clear after work. Neither stops a process between the write and the clear, so neither sees the finding.
@@ -207,9 +212,9 @@ The run is green when all 26 tests pass, in under a second. Read them as six gro
   - `a_settling_reader_ends_the_window` is the first path where Leave's own `settle` removes the marker a stopped writer left (`State::cleared`), and Leave is then admitted.
   - `each_clearing_row_is_its_callers` checks that each clearing row's witness names the caller in the row's name.
   - `current_code_breaks_only_the_finding` expects `BUSY_ONLY_WHILE_LIVE` to break and every other `always` property, `NEXT_RECEIPT_KEPT` included, to hold. It also expects every `COVERAGE` row that `on` keeps for the code as it is to be reached.
-- **The code's guards.** These eight tests set one `Broken` flag each on `as_is_without(..)`. Every test but `settle_relies_on_the_worker_check_under_the_lock` expects the property in the table above to break.
+- **The code's guards.** These nine tests set one `Broken` flag each on `as_is_without(..)`. Every test but `settle_relies_on_the_worker_check_under_the_lock` expects the property in the table above to break.
   - `settle_relies_on_the_worker_check_under_the_lock` runs `settle_skips_worker_state`. It expects `INTERRUPTED_ONLY_STOPPED` and `RECEIPT_FINAL` to hold, and only "settle returns a running worker's receipt as it stands" to go unreached among the rows that `on` keeps for the code as it is. Then it runs `reconcile_skips_worker_state` and expects a `settle` caller to break `INTERRUPTED_ONLY_STOPPED` through its own check: `worker_state` read the unit stopped, and the unit started before `try_installation` (`installer/upgrade.rs:330-333`).
-  - The guard table names the other seven beside their flags.
+  - The guard table names the other eight beside their flags.
 - **The fix.**
   - `the_fix_answers_from_the_receipt` runs `proposed()`: every property holds, and every row that `on` keeps for the fix is reached.
   - `the_fix_refuses_a_marker_with_no_receipt` prints the bare marker refusing under the fix.
@@ -289,7 +294,7 @@ try_mutation
     read upgrade-attempt.json                Busy unless it is terminal; no receipt is Busy
 ```
 
-In the model that is `marker && !receipt_terminal()`. A marker with no receipt still refuses, as `try_mutation` does today and `reconcile_for_install` does (`installer/upgrade.rs:457-462`). Two ployzd tests pin that refusal: Forget gets Conflict (`machine_api/local_tests.rs:145`), and a Build is refused (`build_tests.rs:548-549`). `the_fix_refuses_a_marker_with_no_receipt` pins it in the model. Dropping the refusal breaks no `always` property: only the `COVERAGE` row "try_mutation refuses on .upgrade-active with no receipt" goes unreached. So that test and `the_fix_answers_from_the_receipt`, which expects every row reached, are what catch it (R12).
+In the model that is `marker && !receipt_terminal()`. A marker with no receipt still refuses, as `try_mutation` does today and `reconcile_for_install` does (`installer/upgrade.rs:457-462`). Two ployzd tests pin that refusal: Forget gets Conflict (`machine_api/local_tests.rs:133`), and a Build is refused (`build_tests.rs:502-503`). `the_fix_refuses_a_marker_with_no_receipt` pins it in the model. Dropping the refusal breaks no `always` property: only the `COVERAGE` row "try_mutation refuses on .upgrade-active with no receipt" goes unreached. So that test and `the_fix_answers_from_the_receipt`, which expects every row reached, are what catch it (R12).
 
 The writes stay as they are: `request_locked` and the worker still write and clear `.upgrade-active`.
 
@@ -311,7 +316,7 @@ What the fix keeps, and what the later PR must decide:
 - **A marker naming another attempt.** Refuse, as today, because the receipt cannot say the marker's attempt ended. `request_locked` writes a new attempt's receipt only after `active` found no marker (`installer/upgrade.rs:252`, `:292`). `clear_active` leaves a marker naming another id in place (`mutation.rs:117`). So that state is permanent today: no reader clears it, and every new request refuses at `installer/upgrade.rs:252`. The fix PR may want an operator path out. The model has one attempt, so it has no such state.
 - **A persistent Io.** With the fix, admission reads the terminal receipt beside the marker and admits, so mutations no longer refuse. But every settling caller still runs its own `clear_active`, and each still fails with the Io: Inspect's attempt read (the `Err` arm of `latest` in `LocalMachine::inspect`), Leave (`latest` in `LocalMachine::depart`), a new upgrade (`installer/upgrade.rs:246`, `:478`), the poll (`:324`), and daemon start, which exits before it serves (in `Daemon::start`).
 - **Layering.** The fix makes `MutationGate` (`mutation.rs`) decode the installer's `StoredAttempt` (`installer/upgrade.rs`). That is a layering choice for the PR that ships it.
-- **Asking systemd.** A shape that asked systemd for the worker's state at admission could end the dead-attempt window. That leans on systemd as bet 9 asks ("systemd for lifecycle", `core/DESIGN.md:312`), so it crosses none of the bet's red flags. Its cost is a `systemctl` spawn on every admission, on the hot path.
+- **Asking systemd.** A shape that asked systemd for the worker's state at admission could end the dead-attempt window. That leans on systemd as bet 9 asks ("systemd for lifecycle", `core/DESIGN.md:314`), so it crosses none of the bet's red flags. Its cost is a `systemctl` spawn on every admission, on the hot path.
 
 ## Read a counterexample
 
@@ -444,10 +449,12 @@ Each model step is a copy of code at the sync commit. Reread these when a diff t
 - `core/crates/ployzd-core/src/machine/local_machine/upgrade.rs`: `request_machine_upgrade` and `settle_upgrade`.
 - `core/crates/ployzd-core/src/installer/upgrade.rs`'s `record_services_down`, and `start_refused` in `core/crates/ployzd-core/src/docker/refused.rs`.
 - `core/crates/ployzd-api/src/daemon.rs`: the start-up `reconcile`, and serving after it.
-- `core/crates/ployzd-core/src/installer/mod.rs`: `install_at`.
+- `core/crates/ployzd-core/src/installer/mod.rs`: `install_at` and `install_locked`.
+- `core/crates/ployzd-core/src/installer/compensation.rs`: `install_or_compensate`, which `work` installs through while it holds the lock.
+- `core/crates/ployzd-core/src/machine/store.rs`: `check_data_dir`.
 - `core/crates/ployzd-core/src/installer/host.rs`: `ployz.service`'s `Restart=always` and `RestartSec=2`, and the volume plugin's own unit.
 - `core/crates/ployzd-volplugin/src/volume_plugin/storage.rs`: `creation_gate`.
 - `core/crates/ployz-core/src/rpc/upgrade.rs`: `MachineUpgradeOutcome::is_terminal`, which the model calls on one outcome per variant.
 - `core/crates/ployzd-volplugin/src/volume_plugin/trash.rs`: `release_when_empty`, which takes `creation_gate` (7b7d218bf2).
 
-Every function in the list above was reread at the header's `sync:` commit, and every line cited in `ployzd-core`, `ployzd-volplugin`, `ployzd-api`, `ployz-core`, `core/DESIGN.md` and `ployz-verify` points at it. `work` now also checks the data directory, the requested release and the installed release after its terminal check and before Running (d7a2bbd453, 47416c0b8d); an error there returns like a kill before Running, which the model's `WorkerDies` covers. `request_locked` now reads the installed release before the receipt (d7a2bbd453), and `launch_worker` falls back to the installed daemon (d66ab92e6a); neither writes the receipt or the marker. Code in the list above that changed after it has not been rechecked.
+Every function in the list above was reread at the header's `sync:` commit, and every line cited in `ployzd-core`, `ployzd-volplugin`, `ployzd-api`, `ployz-core`, `core/DESIGN.md` and `ployz-verify` points at it. `work` now also checks the requested release and the installed release after its terminal check and before Running (d7a2bbd453, 47416c0b8d); an error there returns like a kill before Running, which the model's `WorkerDies` covers. `request_locked` now reads the installed release before the receipt (d7a2bbd453), and `launch_worker` falls back to the installed daemon (d66ab92e6a); neither writes the receipt or the marker. Code in the list above that changed after it has not been rechecked.
