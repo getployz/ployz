@@ -12,6 +12,10 @@
 //! prune), a write `write_setting` in store.rs over `setting_next`, and a read `counted`
 //! over `Counts::counts`.
 //!
+//! Two reads don't wait for the heads to agree ([`Kind`]), and both are copied here by hand.
+//! `latest` picks the newest head that counts, for the name and a registry login. `held_rule`
+//! picks the newest too, but only while every head counts.
+//!
 //! The bucket slices have no withdrawal. Their `Set(1)` is an approval from a Device that
 //! may lose trust, learned by each Server when it arrives. Trust decides only whether an
 //! approval counts when read, never whether it is admitted. In the install slice a Server
@@ -157,6 +161,23 @@ enum Control {
     InstallByDevice,
     /// A record any Server installed counts here, as if the installation were the Cluster's.
     InstallShared,
+    /// A Server that picks among heads prefers the one it wrote itself.
+    OwnHeadWins,
+    /// A rule's read skips a head that does not count, as `latest` does.
+    RuleSkipsUncounted,
+}
+
+/// How a Server reads a subject whose heads differ.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Kind {
+    /// `one_counted`: Doors, a bucket, a certificate and an ingress role. Every head must
+    /// count and hold the same value.
+    #[default]
+    Agreed,
+    /// `latest`: the name and a registry login. The newest head that counts.
+    Latest,
+    /// `held_rule`: the newest head, an end first among equals, while every head counts.
+    Rule,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -219,6 +240,7 @@ struct Settings {
     /// How many settings may be signed. Witnesses are not counted.
     changes: usize,
     control: Control,
+    kind: Kind,
 }
 
 impl Default for Settings {
@@ -227,6 +249,7 @@ impl Default for Settings {
             scenario: Scenario::Original,
             changes: 3,
             control: Control::Shipped,
+            kind: Kind::Agreed,
         }
     }
 }
@@ -490,7 +513,9 @@ impl Settings {
             | Control::FallBack
             | Control::PlainNext
             | Control::TrustIgnored
-            | Control::TrustAtAdmission => here == Some(id),
+            | Control::TrustAtAdmission
+            | Control::OwnHeadWins
+            | Control::RuleSkipsUncounted => here == Some(id),
         }
     }
 
@@ -518,17 +543,65 @@ impl Settings {
         standing && trusted
     }
 
+    fn picks_newest(self) -> bool {
+        self.kind != Kind::Agreed || self.control == Control::LatestWins
+    }
+
+    fn counted_heads(self, state: &State, server: Server) -> BTreeSet<usize> {
+        state
+            .heads(server)
+            .into_iter()
+            .filter(|(id, f)| {
+                self.control == Control::LatestWins || self.counts(state, server, **id, f, true)
+            })
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// The head `latest` or `held_rule` picks.
+    fn newest(self, state: &State, server: Server) -> Result<Option<usize>, settings::Conflict> {
+        let counted = self.counted_heads(state, server);
+        if self.kind == Kind::Rule
+            && self.control != Control::RuleSkipsUncounted
+            && counted.len() < state.heads(server).len()
+        {
+            return Err(settings::Conflict);
+        }
+        Ok(counted.into_iter().max_by_key(|id| {
+            let fact = state.fact(*id);
+            (
+                self.control == Control::OwnHeadWins && fact.author == server,
+                fact.generation,
+                (self.kind == Kind::Rule).then(|| fact.pick()),
+                fact.author,
+                *id,
+            )
+        }))
+    }
+
+    /// The heads the Server's read rests on.
+    fn rests_on(self, state: &State, server: Server) -> Vec<usize> {
+        if self.picks_newest() {
+            self.newest(state, server)
+                .ok()
+                .flatten()
+                .into_iter()
+                .collect()
+        } else {
+            state.heads(server).into_iter().map(|(id, _)| *id).collect()
+        }
+    }
+
     fn read(self, state: &State, server: Server) -> Read {
         if self.control == Control::StaleClear && state.at(server).stale {
             return Ok(Some(Pick::Clear));
         }
-        let heads = state.heads(server);
-        if self.control == Control::LatestWins {
-            return Ok(heads
-                .iter()
-                .max_by_key(|(id, f)| (f.generation, f.author, **id))
-                .and_then(|(_, f)| f.pick()));
+        if self.picks_newest() {
+            return self
+                .newest(state, server)
+                .map(|id| id.and_then(|id| state.fact(id).pick()));
         }
+        let heads = state.heads(server);
         let read = if self.control == Control::FallBack {
             let counted = settings::heads(
                 state
@@ -973,7 +1046,14 @@ impl Model for Settings {
                     live(*model, state).all(|server| {
                         let frontier = state.frontier(server);
                         match model.read(state, server) {
-                            Ok(None) => frontier.is_empty(),
+                            Ok(None) => {
+                                frontier.is_empty()
+                                    || (model.kind == Kind::Latest
+                                        && model.counted_heads(state, server).is_empty())
+                            }
+                            Ok(Some(pick)) if model.kind != Kind::Agreed => {
+                                state.frontier_picks(server).contains(&Some(pick))
+                            }
                             Ok(Some(pick)) => {
                                 !frontier.is_empty()
                                     && frontier
@@ -982,14 +1062,6 @@ impl Model for Settings {
                             }
                             Err(settings::Conflict) => true,
                         }
-                    })
-                },
-            ),
-            Property::always(
-                "different concurrent heads block until a write names them all",
-                |model: &Self, state: &State| {
-                    live(*model, state).all(|server| {
-                        state.frontier_picks(server).len() < 2 || model.read(state, server).is_err()
                     })
                 },
             ),
@@ -1006,9 +1078,9 @@ impl Model for Settings {
                 |model: &Self, state: &State| {
                     live(*model, state).all(|server| {
                         !matches!(model.read(state, server), Ok(Some(_)))
-                            || state.heads(server).iter().all(|(id, _)| {
-                                !state.tentative_by_spec(server, **id)
-                                    || state.witnessed(server, **id)
+                            || model.rests_on(state, server).iter().all(|id| {
+                                !state.tentative_by_spec(server, *id)
+                                    || state.witnessed(server, *id)
                             })
                     })
                 },
@@ -1051,12 +1123,64 @@ impl Model for Settings {
                     })
                 },
             ),
-            Property::sometimes("different heads block", |model: &Self, state: &State| {
-                live(*model, state).any(|server| {
-                    state.frontier_picks(server).len() > 1 && model.read(state, server).is_err()
-                })
-            }),
         ];
+        match self.kind {
+            Kind::Agreed => properties.extend([
+                Property::always(
+                    "different concurrent heads block until a write names them all",
+                    |model: &Self, state: &State| {
+                        live(*model, state).all(|server| {
+                            state.frontier_picks(server).len() < 2
+                                || model.read(state, server).is_err()
+                        })
+                    },
+                ),
+                Property::sometimes("different heads block", |model: &Self, state: &State| {
+                    live(*model, state).any(|server| {
+                        state.frontier_picks(server).len() > 1 && model.read(state, server).is_err()
+                    })
+                }),
+            ]),
+            Kind::Latest | Kind::Rule => properties.extend([
+                Property::always(
+                    "Servers that hold and count the same heads read the same one",
+                    |model: &Self, state: &State| {
+                        live(*model, state).all(|one| {
+                            live(*model, state).all(|other| {
+                                state.frontier(one) != state.frontier(other)
+                                    || model.counted_heads(state, one)
+                                        != model.counted_heads(state, other)
+                                    || model.read(state, one) == model.read(state, other)
+                            })
+                        })
+                    },
+                ),
+                Property::sometimes(
+                    "two Servers read one of different heads",
+                    |model: &Self, state: &State| {
+                        live(*model, state)
+                            .filter(|server| {
+                                state.frontier_picks(*server).len() > 1
+                                    && matches!(model.read(state, *server), Ok(Some(_)))
+                            })
+                            .count()
+                            > 1
+                    },
+                ),
+            ]),
+        }
+        if self.kind == Kind::Rule {
+            properties.push(Property::always(
+                "a head whose Device lost trust blocks a rule until a write names it",
+                |model: &Self, state: &State| {
+                    live(*model, state).all(|server| {
+                        !state.at(server).distrusts
+                            || !state.frontier_picks(server).contains(&Some(Pick::Set(1)))
+                            || model.read(state, server).is_err()
+                    })
+                },
+            ));
+        }
         if self.changes > 2 {
             properties.push(Property::sometimes(
                 "a write naming different heads settles them",
@@ -1135,11 +1259,11 @@ impl Model for Settings {
         ];
         let two_removals = [
             Property::sometimes(
-                "a head that no longer counts blocks its Server's read",
+                "a head that no longer counts is not read",
                 |model: &Self, state: &State| {
                     live(*model, state).any(|server| {
                         state.frontier_picks(server).len() == 1
-                            && model.read(state, server).is_err()
+                            && !matches!(model.read(state, server), Ok(Some(_)))
                     })
                 },
             ),
@@ -1372,8 +1496,9 @@ mod tests {
         let started = std::time::Instant::now();
         let checker = check(model);
         println!(
-            "settings {:?}: {} states, depth {}, {:?}",
+            "settings {:?} {:?}: {} states, depth {}, {:?}",
             model.scenario,
+            model.kind,
             checker.unique_state_count(),
             checker.max_depth(),
             started.elapsed()
@@ -1409,6 +1534,30 @@ mod tests {
         assert_holds(scenario(Scenario::Installed, Control::Shipped));
     }
 
+    #[test]
+    fn the_latest_change_reads_the_same_across_a_removal() {
+        assert_holds(Settings {
+            kind: Kind::Latest,
+            ..Settings::default()
+        });
+    }
+
+    #[test]
+    fn the_latest_change_reads_the_same_across_two_removals() {
+        assert_holds(Settings {
+            kind: Kind::Latest,
+            ..scenario(Scenario::TwoRemovals, Control::Shipped)
+        });
+    }
+
+    #[test]
+    fn servers_that_took_different_rules_read_the_same_one() {
+        assert_holds(Settings {
+            kind: Kind::Rule,
+            ..scenario(Scenario::Bucket, Control::Shipped)
+        });
+    }
+
     fn control(control: Control) -> Settings {
         scenario(Scenario::Original, control)
     }
@@ -1422,6 +1571,7 @@ mod tests {
                 3
             },
             control,
+            kind: Kind::Agreed,
         }
     }
 
@@ -1579,6 +1729,39 @@ mod tests {
         breaks(
             scenario(Scenario::Installed, Control::InstallShared),
             "a Server installs an approval only while its Device is trusted",
+        );
+    }
+
+    #[test]
+    fn a_server_that_prefers_its_own_head_reads_another_value() {
+        breaks(
+            Settings {
+                kind: Kind::Latest,
+                ..control(Control::OwnHeadWins)
+            },
+            "Servers that hold and count the same heads read the same one",
+        );
+    }
+
+    #[test]
+    fn a_latest_read_that_ignores_who_left_revives_a_change() {
+        breaks(
+            Settings {
+                kind: Kind::Latest,
+                ..scenario(Scenario::TwoRemovals, Control::LatestWins)
+            },
+            "no Server reads a departed author's change it took after the Deny unless an active Member witnessed it",
+        );
+    }
+
+    #[test]
+    fn a_rule_read_past_a_head_whose_device_left_is_caught() {
+        breaks(
+            Settings {
+                kind: Kind::Rule,
+                ..scenario(Scenario::Bucket, Control::RuleSkipsUncounted)
+            },
+            "a head whose Device lost trust blocks a rule until a write names it",
         );
     }
 }
