@@ -14,7 +14,8 @@
 //!
 //! Two reads don't wait for the heads to agree ([`Kind`]), and both are copied here by hand.
 //! `latest` picks the newest head that counts, for the name and a registry login. `held_rule`
-//! picks the newest too, but only while every head counts.
+//! picks the newest too, but only while every head counts. It ranks by the generation inside
+//! the signed rule, and the model by the change's own.
 //!
 //! The bucket slices have no withdrawal. Their `Set(1)` is an approval from a Device that
 //! may lose trust, learned by each Server when it arrives. Trust decides only whether an
