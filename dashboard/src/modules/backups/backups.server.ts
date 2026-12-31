@@ -49,8 +49,14 @@ const listed = Effect.fn("Backups.listed")(function* (organizationId: string) {
       : Effect.fail(error)),
     Effect.forkScoped,
   ));
-  const first = yield* Effect.firstSuccessOf(answers.map((answer) => Fiber.join(answer))).pipe(Effect.orElseSucceed((): Listed => ({ state: "unreachable" })));
-  if (first.state !== "ready" || answers.length === 1) return first;
+  const first = yield* Effect.raceAll(answers.map((answer) => Fiber.join(answer).pipe(
+    Effect.flatMap((read) => read.state === "ready" ? Effect.succeed(read) : Effect.fail(read)),
+  ))).pipe(Effect.orElseSucceed(() => null));
+  if (first === null) {
+    const reads = yield* Effect.forEach(answers, (answer) => Fiber.join(answer).pipe(Effect.orElseSucceed(() => null)));
+    return reads.find((read) => read !== null) ?? { state: "unreachable" } satisfies Listed;
+  }
+  if (answers.length === 1) return first;
   const every = yield* Effect.all(answers.map((answer) => Fiber.join(answer).pipe(Effect.timeout("5 seconds"), Effect.orElseSucceed(() => null))), { concurrency: "unbounded" });
   const failed = every.flatMap((answer) => answer?.state === "ready" ? answer.listed.failed ?? [] : []);
   return { ...first, listed: { ...first.listed, failed } };
