@@ -46,8 +46,8 @@ backups, and a 0.4 server that can reach its bucket can make the backups there u
 
 ## Add a backup to a volume
 
-Click the volume on the canvas, then **Add backup** beside **Backup**. With several buckets, pick
-one. To add several volumes at once, use **Add backup** under **Organization → Backups**.
+Click the volume on the canvas, then **Add backup** beside **Backup**. To add several volumes at
+once, use **Add backup** under **Organization → Backups**.
 
 ```sh
 ployz backup add data
@@ -74,13 +74,15 @@ Ployz backs up each volume from the server that runs its service:
 
 An hourly or daily backup holds what changed since an earlier one, and is skipped when nothing
 did. Weekly and monthly ones are always full.
-A backup that others build on is kept until they're gone too, and its **kept until** date shows
-that.
+A backup that others build on is kept until they're gone too, as its **kept until** date shows.
 
 You can't back up a global service's volume. A volume that no service mounts, or one from an
 earlier release that allows shared writes, gets no new backups.
 
 A backup still uploading after 14 days may be dropped: use a faster link or a closer bucket.
+
+If a volume's last backup failed, **Organization → Backups** says why, as does `ployz backup list`
+on that volume's server.
 
 ## See your backups
 
@@ -92,7 +94,7 @@ Or click a volume under **Organization → Backups**. `ployz volume ls` shows ea
 `none`.
 
 **Checked at upload** means every part of the backup arrived intact when it was written. Anyone
-with your bucket's keys can still delete it, so keep them safe.
+with your bucket's keys can still delete it.
 
 ## Restore a backup
 

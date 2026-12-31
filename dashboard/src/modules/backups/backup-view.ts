@@ -1,5 +1,6 @@
 import type { BucketPlace } from "@ployz/sdk";
-import { type Backup, type BackupTier, type BackupVolume, samePlace } from "./backups";
+import { formatRelativeTime } from "#/utils/relative-time";
+import { type Backup, type BackupFailure, type BackupTier, type BackupVolume, samePlace } from "./backups";
 
 const TIERS = ["hourly", "daily", "weekly", "monthly"] as const satisfies readonly BackupTier[];
 
@@ -30,13 +31,17 @@ export function byTier(backups: readonly Backup[]) {
   return TIERS.map((tier) => ({ tier, backups: backups.filter((backup) => backup.tier === tier) })).filter((group) => group.backups.length > 0);
 }
 
-export type VolumeStatus = { readonly label: string; readonly tone: "success" | "outline" };
+export type VolumeStatus = { readonly label: string; readonly tone: "success" | "warning" | "outline" };
 
-export function volumeStatus({ bucket, unread, backups }: BackupVolume): VolumeStatus {
+export const failureText = (failure: BackupFailure, now: Date) =>
+  `Last try failed ${formatRelativeTime(new Date(failure.at), now)}: ${failure.reason}`;
+
+export function volumeStatus({ bucket, unread, backups, failure }: BackupVolume): VolumeStatus {
   if (bucket === null) {
     const last = lastKeptUntil(backups);
     return { label: last === null ? "No backup" : `Old backups until ${last}`, tone: "outline" };
   }
+  if (failure !== null) return { label: "Last backup failed", tone: "warning" };
   if (unread) return { label: "Couldn't read", tone: "outline" };
   return backups.some((backup) => samePlace(backup.bucket, bucket)) ? { label: "Backed up", tone: "success" }
     : { label: "Starts within the hour", tone: "outline" };

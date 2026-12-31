@@ -86,6 +86,10 @@ if [ "$name" = zpool ]; then
     if [ -e '{props}/importable' ]; then cat '{props}/importable'; else echo 'no pools available to import' >&2; fi
     exit 0
   fi
+  if [ "$1" = sync ]; then
+    [ ! -d '{props}/unsynced' ] || cp -R '{props}/unsynced/.' '{props}/'
+    exit 0
+  fi
   pools() {{ if [ -e '{props}/pools' ]; then cat '{props}/pools'; else printf '{pools}'; fi; }}
   # A listing with guids gives each Pool the guid its name's checksum makes, and this line's
   # comment unless props/earlier names it as a Pool Ployz 0.4 or earlier made.

@@ -1,6 +1,6 @@
 //! The hourly pass over fake ZFS: which snapshots a full Pool lets go.
 
-use super::harness::{set_property, start};
+use super::harness::{set_property, set_snapshots, start};
 use super::*;
 
 const MIB: u64 = 1024 * 1024;
@@ -190,4 +190,24 @@ async fn a_pass_with_room_deletes_a_hundred_expired_snapshots_and_leaves_the_res
     ];
     server.abort();
     assert_eq!(passes, [100, 20, 0]);
+}
+
+#[tokio::test]
+async fn a_write_zfs_has_not_committed_yet_still_counts_as_written_since_a_backup() {
+    let test = test_dir();
+    set_snapshots(&test, DATA, &[("backup-7", 5)]);
+    set_property(&test, DATA, "written@backup-7", "0");
+    set_property(
+        &test,
+        &format!("unsynced/{DATA}"),
+        "written@backup-7",
+        "4096",
+    );
+    let (socket, server) = start(&test, USABLE_POOL, &["root", "volume"]);
+
+    let points = json!({"name": "data", "points": [{"upload": 7, "guid": 5}]});
+    let since = post(&socket, "/Ployz.Backup.Since", points).await;
+    server.abort();
+
+    assert_eq!(since, json!({"Ok": {"since": ["written"]}}));
 }
