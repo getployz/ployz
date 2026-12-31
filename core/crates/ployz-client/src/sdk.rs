@@ -1288,12 +1288,7 @@ impl Session {
         let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
-                .call_shared::<op::BackupNow>(
-                    request,
-                    Call::once()
-                        .to(&target)
-                        .within(Deadline::Target(crate::connect::TARGET_RPC_TIMEOUT)),
-                )
+                .call_shared::<op::BackupNow>(request, Call::once().to(&target).while_answering())
                 .await
                 .map_err(crate::connect::rpc_error)
         })

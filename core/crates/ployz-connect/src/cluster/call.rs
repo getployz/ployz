@@ -592,16 +592,23 @@ impl Client {
     }
 
     async fn gone_quiet(&self, target: Option<&MachineTarget>) -> ConnectError {
-        let half = target_read_timeout() / 2;
+        let window = target_read_timeout();
         let ask = match op::DescribeContract::into_request(DescribeContractRequest {}).encode() {
             Ok(ask) => ask,
             Err(error) => return ConnectError::Codec(error),
         };
+        let mut heard = Instant::now();
         loop {
-            tokio::time::sleep(half).await;
+            tokio::time::sleep(window / 2).await;
             let asked = self.send_path(op::DescribeContract::PATH, ask.clone(), target);
-            let unanswered = tokio::time::timeout(half, asked).await.is_err();
-            if unanswered {
+            let replied = match tokio::time::timeout_at(heard + window, asked).await {
+                Ok(Ok(_)) => true,
+                Ok(Err(error)) => error.target_replied(),
+                Err(_) => false,
+            };
+            if replied {
+                heard = Instant::now();
+            } else if Instant::now() >= heard + window {
                 return target_silent();
             }
         }

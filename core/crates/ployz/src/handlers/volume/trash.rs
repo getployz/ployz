@@ -18,8 +18,8 @@ use crate::cli::{Rerun, base, config_path, positional};
 use crate::cloud;
 use crate::cloud::account::Credential;
 use crate::cloud::login::CredentialStore;
-use crate::cluster::{Call, Deadline, Peer, Routes};
-use crate::connect::{Client, TARGET_RPC_TIMEOUT};
+use crate::cluster::{Call, Peer, Routes};
+use crate::connect::Client;
 use crate::context::{Config, Connection};
 use crate::device::DeviceSigning;
 use crate::handlers::shared::disk::size;
@@ -621,10 +621,7 @@ pub(in crate::handlers) fn empty(
     let mut emptied = runtime.block_on(async {
         match &server.reach {
             Reach::Socket(client) => client
-                .call_shared::<op::EmptyTrash>(
-                    empty_request(root, ids),
-                    Call::once().while_answering(),
-                )
+                .call_shared::<op::EmptyTrash>(empty_request(root, ids), once())
                 .await
                 .map_err(|error| Error::from(crate::connect::rpc_error(error))),
             Reach::Cloud(cloud) => empty_through(cloud, &server, ids).await,
@@ -882,7 +879,7 @@ async fn read(server: &Server) -> Result<TrashList, Error> {
         Reach::Cloud(cloud) => return Ok(cloud.trash.clone()),
     };
     client
-        .call_shared::<op::ListTrash>(ListTrashRequest {}, Call::once().while_answering())
+        .call_shared::<op::ListTrash>(ListTrashRequest {}, once())
         .await
         .map_err(|error| {
             let error = Error::from(crate::connect::rpc_error(error));
@@ -898,8 +895,8 @@ async fn read(server: &Server) -> Result<TrashList, Error> {
         })
 }
 
-fn once() -> crate::cluster::Once<'static, crate::cluster::patience::Total> {
-    Call::once().within(Deadline::Target(TARGET_RPC_TIMEOUT))
+fn once() -> crate::cluster::Once<'static> {
+    Call::once().while_answering()
 }
 
 fn copy(entry: &TrashEntry) -> &'static str {

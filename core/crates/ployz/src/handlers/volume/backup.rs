@@ -8,8 +8,7 @@ use serde_json::json;
 use super::super::{backup, joined, place};
 use super::located::{Environment, Reach, named, parsed};
 use crate::cli::positional;
-use crate::cluster::{Call, Deadline};
-use crate::connect::TARGET_RPC_TIMEOUT;
+use crate::cluster::Call;
 use crate::handlers::{Error, leaf_matches, runtime};
 use crate::ui::{self, Answer, Done};
 
@@ -152,7 +151,7 @@ pub(in crate::handlers) fn now(root: &ArgMatches, out: Answer) -> Result<Done, E
                 BackupNowRequest { volume: origin },
                 Call::once()
                     .to(&MachineTarget::from(&writer))
-                    .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+                    .while_answering(),
             )
             .await
             .map_err(crate::connect::rpc_error)?;

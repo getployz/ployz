@@ -33,8 +33,9 @@
 /// `Keyed("field.path")` naming the caller-minted ID it dedupes by, `WantedState`,
 /// `CompareAndSet` or `Once`. Every row states it, and it decides which call
 /// constructors may send the route. `Answer` is `Bounded` when the Machine does about the same
-/// work whatever the user keeps on it, or `Grows` when it does some for each backup, Trash entry
-/// or image, and a call to a `Grows` route can't take a total time limit.
+/// work whatever the user keeps on it, or `Grows` when it does some for each backup, Trash entry,
+/// image or Volume, and a call to a `Grows` route can't take a total time limit. `ListContainers`
+/// inspects each container, but stays `Bounded` while readers of the whole Cluster share one limit.
 ///
 /// `package` is the gRPC service package. It is stated here rather than at each consumer
 /// so a service-version bump is one edit (plus the `include!` path in `rpc.rs`, which the
@@ -102,15 +103,15 @@ macro_rules! rpc_catalog {
                 UpdateContainerPlacement: (update_container_placement, UpdateContainerPlacementRequest, ContainerPlacementUpdated, UPDATE_CONTAINER_PLACEMENT_CAPABILITY, "ployz.container.placement.update.v1", Container, Operator, WantedState, Bounded),
                 InspectStorage: (inspect_storage, InspectStorageRequest, StorageCapacity, INSPECT_STORAGE_CAPABILITY, "ployz.storage.inspect.v1", Container, ReadOnly, Read, Bounded),
                 ListVolumes: (list_volumes, ListVolumesRequest, VolumeInventory, LIST_VOLUMES_CAPABILITY, "ployz.volume.list.v1", Container, ReadOnly, Read, Bounded),
-                ListKeptVolumes: (list_kept_volumes, ListKeptVolumesRequest, KeptVolumes, LIST_KEPT_VOLUMES_CAPABILITY, "ployz.volume.kept.list.v1", Container, ReadOnly, Read, Bounded),
+                ListKeptVolumes: (list_kept_volumes, ListKeptVolumesRequest, KeptVolumes, LIST_KEPT_VOLUMES_CAPABILITY, "ployz.volume.kept.list.v1", Container, ReadOnly, Read, Grows),
                 RemoveKeptVolumes: (remove_kept_volumes, RemoveKeptVolumesRequest, KeptVolumesRemoved, REMOVE_KEPT_VOLUMES_CAPABILITY, "ployz.volume.kept.remove.v1", Container, Operator, WantedState, Grows),
                 InspectVolumeCopy: (inspect_volume_copy, InspectVolumeCopyRequest, VolumeCopyView, INSPECT_VOLUME_COPY_CAPABILITY, "ployz.volume.copy.inspect.v1", Container, ReadOnly, Read, Bounded),
                 SeedVolume: (seed_volume, SeedVolumeRequest, VolumeCopyView, SEED_VOLUME_CAPABILITY, "ployz.volume.seed.v1", Container, Full, WantedState, Bounded),
                 SeedCopy: (seed_copy, SeedCopyRequest, VolumeCopyView, SEED_COPY_CAPABILITY, "ployz.volume.seed-copy.v1", Container, Operator, Keyed("step"), Bounded),
                 SetVolumeSize: (set_volume_size, SetVolumeSizeRequest, SetVolumeSizeReply, SET_VOLUME_SIZE_CAPABILITY, "ployz.volume.size.set.v1", Container, Operator, WantedState, Bounded),
                 ListTrash: (list_trash, ListTrashRequest, TrashList, LIST_TRASH_CAPABILITY, "ployz.volume.trash.v1", Container, ReadOnly, Read, Grows),
-                RestoreTrash: (restore_trash, RestoreTrashRequest, TrashRestored, RESTORE_TRASH_CAPABILITY, "ployz.volume.trash-restore.v1", Container, Operator, CompareAndSet, Bounded),
-                RestoreTrashInto: (restore_trash_into, RestoreTrashIntoRequest, TrashRestoredInto, RESTORE_TRASH_INTO_CAPABILITY, "ployz.volume.trash-restore-into.v1", Container, Operator, CompareAndSet, Bounded),
+                RestoreTrash: (restore_trash, RestoreTrashRequest, TrashRestored, RESTORE_TRASH_CAPABILITY, "ployz.volume.trash-restore.v1", Container, Operator, CompareAndSet, Grows),
+                RestoreTrashInto: (restore_trash_into, RestoreTrashIntoRequest, TrashRestoredInto, RESTORE_TRASH_INTO_CAPABILITY, "ployz.volume.trash-restore-into.v1", Container, Operator, CompareAndSet, Grows),
                 EmptyTrash: (empty_trash, EmptyTrashRequest, TrashEmptied, EMPTY_TRASH_CAPABILITY, "ployz.volume.trash-empty.v1", Container, Operator, WantedState, Grows),
                 SnapshotVolume: (snapshot_volume, SnapshotVolumeRequest, VolumeSnapshotTaken, SNAPSHOT_VOLUME_CAPABILITY, "ployz.volume.snapshot.v1", Container, Operator, Keyed("ask"), Bounded),
                 ListSnapshots: (list_snapshots, ListSnapshotsRequest, VolumeSnapshots, LIST_SNAPSHOTS_CAPABILITY, "ployz.volume.snapshot.list.v1", Container, ReadOnly, Read, Bounded),
@@ -144,7 +145,7 @@ macro_rules! rpc_catalog {
                 SetPrivateAccess: (set_private_access, SetPrivateAccessRequest, PrivateAccessSet, SET_PRIVATE_ACCESS_CAPABILITY, "ployz.private-access.v1", Cluster, Operator, WantedState, Bounded),
                 SetBackupBucket: (set_backup_bucket, SetBackupBucketRequest, BackupBucketSet, SET_BACKUP_BUCKET_CAPABILITY, "ployz.backup.bucket.v1", Cluster, Operator, WantedState, Bounded),
                 ChangeBackups: (change_backups, ChangeBackupsRequest, BackupsChanged, CHANGE_BACKUPS_CAPABILITY, "ployz.backup.change.v1", Cluster, Operator, WantedState, Bounded),
-                BackupNow: (backup_now, BackupNowRequest, BackupNowDone, BACKUP_NOW_CAPABILITY, "ployz.backup.now.v1", Container, Operator, Once, Bounded),
+                BackupNow: (backup_now, BackupNowRequest, BackupNowDone, BACKUP_NOW_CAPABILITY, "ployz.backup.now.v1", Container, Operator, Once, Grows),
                 KeepKeyCopy: (keep_key_copy, KeepKeyCopyRequest, KeyCopyKept, KEEP_KEY_COPY_CAPABILITY, "ployz.backup.key-copy.v1", Cluster, Full, WantedState, Bounded),
                 ReadBucketKeyCopy: (read_bucket_key_copy, ReadBucketKeyCopyRequest, BucketKeyCopyRead, READ_BUCKET_KEY_COPY_CAPABILITY, "ployz.backup.key-copy.read.v1", Always, Full, Read, Bounded),
                 ReadBucketRecord: (read_bucket_record, ReadBucketRecordRequest, BucketRecordRead, READ_BUCKET_RECORD_CAPABILITY, "ployz.backup.record.read.v1", Cluster, Full, Read, Bounded),

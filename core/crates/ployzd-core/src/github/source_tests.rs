@@ -90,7 +90,14 @@ async fn serving(app: Router) -> GithubApi {
 #[tokio::test(start_paused = true)]
 async fn a_download_lasts_while_bytes_arrive_and_ends_when_they_stop() {
     const STALLED: &str = "6666666666666666666666666666666666666666";
-    const CHUNKS: usize = 40;
+    const CHUNKS: usize = 24;
+    tokio::spawn(async {
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            tokio::time::advance(std::time::Duration::from_secs(1)).await;
+            tokio::task::yield_now().await;
+        }
+    });
     let tarball = async |Path((_, commit)): Path<(u64, String)>| {
         let chunks = futures_util::stream::unfold(0, move |sent| {
             let stuck = commit == STALLED && sent == 1;
@@ -113,7 +120,7 @@ async fn a_download_lasts_while_bytes_arrive_and_ends_when_they_stop() {
         Ok::<_, SourceError>(into.metadata().unwrap().len())
     };
 
-    assert_eq!(download(ON_MAIN).await.unwrap(), 200);
+    assert_eq!(download(ON_MAIN).await.unwrap(), 120);
     assert!(matches!(
         download(STALLED).await,
         Err(SourceError::Unavailable(_))

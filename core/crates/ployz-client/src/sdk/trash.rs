@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::{Session, exact_target, resolve_target};
-use crate::cluster::{Call, Deadline};
-use crate::connect::{Client, TARGET_RPC_TIMEOUT};
+use crate::cluster::Call;
+use crate::connect::Client;
 use crate::volume::{restore::copies, trash::proven};
 
 /// What a restore of each entry an approval names came to: the entries restored, and why
@@ -59,10 +59,7 @@ impl Session {
             }
             let here = MachineTarget::from(&observed.machine.id);
             client
-                .call_shared::<op::ListTrash>(
-                    ListTrashRequest {},
-                    Call::once().to(&here).while_answering(),
-                )
+                .call_shared::<op::ListTrash>(ListTrashRequest {}, once(&here))
                 .await
                 .map_err(crate::connect::rpc_error)
         })
@@ -200,7 +197,7 @@ impl Session {
         };
         self.until_closed(async {
             client
-                .call_shared::<op::EmptyTrash>(request, Call::once().to(&target).while_answering())
+                .call_shared::<op::EmptyTrash>(request, once(&target))
                 .await
                 .map_err(crate::connect::rpc_error)
         })
@@ -247,8 +244,6 @@ async fn restore_call(
         .map_err(crate::connect::rpc_error)
 }
 
-fn once(target: &MachineTarget) -> crate::cluster::Once<'_, crate::cluster::patience::Total> {
-    Call::once()
-        .to(target)
-        .within(Deadline::Target(TARGET_RPC_TIMEOUT))
+fn once(target: &MachineTarget) -> crate::cluster::Once<'_> {
+    Call::once().to(target).while_answering()
 }
