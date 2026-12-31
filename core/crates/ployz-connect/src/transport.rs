@@ -51,7 +51,6 @@ pub const UNARY_RETRY_DELAYS: [Duration; 3] = [
 ];
 
 pub const TARGET_RPC_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long a listing of the bucket may take: the Server reads a manifest per backup.
 pub const BACKUP_LISTING_TIMEOUT: Duration = Duration::from_secs(120);
 pub const PROGRESS_IDLE_WINDOW: Duration = Duration::from_secs(10);
 

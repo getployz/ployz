@@ -34,8 +34,7 @@ use crate::volume_copy::{
 
 const HELD_FILE: &str = "backup-bucket.json";
 const READS_AT_ONCE: usize = 8;
-/// How long a listing waits for the bucket's next answer.
-const NEXT_ANSWER: Duration = Duration::from_secs(7);
+const BUCKET_ANSWER_TIMEOUT: Duration = Duration::from_secs(7);
 
 static BACKING_UP: tokio::sync::Mutex<Absent> = tokio::sync::Mutex::const_new(Absent {
     datasets: Vec::new(),
@@ -363,14 +362,11 @@ async fn stored_record(bucket: &Bucket, key: &SealingKey) -> Result<BucketApprov
 }
 
 async fn answered<T>(read: impl Future<Output = T>) -> Result<T, BucketError> {
-    tokio::time::timeout(NEXT_ANSWER, read)
+    tokio::time::timeout(BUCKET_ANSWER_TIMEOUT, read)
         .await
         .map_err(|_| BucketError::Unanswered)
 }
 
-/// Every Volume in `bucket` whose catalog opens, in the bucket's order, with each listed
-/// backup whose manifest opens, newest first. Each read carries the place its answer goes,
-/// so the order the bucket answers in changes nothing.
 async fn listed_volumes(
     bucket: &Bucket,
     keys: &BackupKeys,
