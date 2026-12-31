@@ -7,8 +7,8 @@ covers:
   - core/crates/ployzd-core/src/certificates.rs: round
   - core/crates/ployzd-core/src/certificates/service/tasks.rs: fetch
   - core/crates/ployzd-core/src/certificates/service.rs: Service::adopt
-  - core/crates/ployzd-core/src/machine/waypost/setting.rs: certificate_policy
-sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
+  - core/crates/ployzd-core/src/machine/waypost/setting.rs: certificate_policy, one
+sync: bb9a2f35c20eb6237dc8833356ffedf2853ef2be
 ---
 
 # Verify certificate transfer
