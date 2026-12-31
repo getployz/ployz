@@ -9,14 +9,14 @@ covers:
   - core/crates/ployzd-core/src/docker/spec_store.rs: put_created, set_rotation_from, update_turn
   - core/crates/ployzd-core/src/machine/local_machine/call.rs: checked_under, scope_as_it_stands
   - core/crates/ployzd-core/src/machine/local_machine/consumption.rs: ConsumptionLog::consume_join
-  - core/crates/ployzd-core/src/machine/local_machine/container.rs: create_and_start, converge_now, stop_out_of_rotation, stop_checked, leave_rotation, Leaving, Leaving::withdraw, Leaving::check, hold_stopped, remove_out_of_rotation
+  - core/crates/ployzd-core/src/machine/local_machine/container.rs: create_and_start, converge_now, stop_out_of_rotation, stop_checked, leave_rotation, Leaving, Leaving::withdraw, Leaving::turn, Leaving::check, hold_stopped, remove_out_of_rotation
   - core/crates/ployzd-core/src/machine/local_machine/departure.rs: forget
   - core/crates/ployzd-core/src/machine/local_machine/directory.rs: withdraw, publish_member
   - core/crates/ployzd-core/src/machine/local_machine/join_approval.rs: refuse_removed, consume_join
-  - core/crates/ployzd-core/src/machine/local_machine/order.rs: Claims, Claims::service, Claims::stop_slot
+  - core/crates/ployzd-core/src/machine/local_machine/order.rs: Claims, Claims::service, Claims::stop_slot, Claims::creates, Claims::members
   - core/crates/ployzd-core/src/machine/local_machine/register.rs: register, publish_assignment, replay_join
   - core/crates/ployzd-core/src/machine/local_machine/rotation.rs: write, start_routed
-  - core/crates/ployzd-core/src/machine/local_machine/switch.rs: finish_key_change
+  - core/crates/ployzd-core/src/machine/local_machine/switch.rs: finish_key_change, take_switch
   - core/crates/ployzd-core/src/machine/local_machine/turns.rs: claim, claim_all, commit_turn, finish_create, finish_service, finish_members, finish_mutation, finish_keys, finish_installed, service_turn, stop_turn, withdrawal_claim, exclusive_turn
   - core/crates/ployzd-core/src/machine/record_owner.rs: RecordOwner::mutate, RecordOwner::admission_lock, RecordOwner::claims
   - core/crates/ployzd-core/src/machine/store.rs: commit_facts

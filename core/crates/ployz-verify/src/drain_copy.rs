@@ -24,7 +24,7 @@
 //!   Container a name conflict finds, checks the image by ID (`image_differs`) before it
 //!   starts or answers, starts, then reads the Container it acted on and answers. Any of
 //!   those steps may end in an error instead: `admit_ensure`'s refusals come before anything
-//!   is made, and a start's may come after the create. One request, and one resend
+//!   is made, and a start's or the final read's may come after the create. One request, and one resend
 //!   (`RestartTolerant`, ployz-client/src/deploy/machine_calls/transport.rs) after a lost
 //!   answer, a send the entry couldn't dial, or an answered `Unavailable`, which the entry
 //!   may refuse to dial again for;
@@ -636,10 +636,9 @@ impl Model for DrainCopy {
             Step::Idle | Step::Done => {}
             Step::Answer => {
                 actions.extend([Action::Deliver, Action::Lose]);
-                if state.handler.erred
-                    && state.handler.run == 1
-                    && state.drain.phase == Phase::Waiting
-                {
+                if !state.handler.erred {
+                    actions.push(Action::Error);
+                } else if state.handler.run == 1 && state.drain.phase == Phase::Waiting {
                     actions.push(Action::AnswerUnavailable);
                 }
             }
