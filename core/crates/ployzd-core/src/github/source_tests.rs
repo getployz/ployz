@@ -93,6 +93,7 @@ async fn a_download_lasts_while_bytes_arrive_and_ends_when_they_stop() {
     const CHUNKS: usize = 24;
     tokio::spawn(async {
         loop {
+            // real-wait: loopback sockets need real time to deliver bytes between clock steps.
             std::thread::sleep(std::time::Duration::from_millis(1));
             tokio::time::advance(std::time::Duration::from_secs(1)).await;
             tokio::task::yield_now().await;

@@ -599,17 +599,17 @@ impl Client {
         };
         let mut heard = Instant::now();
         loop {
-            tokio::time::sleep(window / 2).await;
-            let asked = self.send_path(op::DescribeContract::PATH, ask.clone(), target);
-            let replied = match tokio::time::timeout_at(heard + window, asked).await {
-                Ok(Ok(_)) => true,
-                Ok(Err(error)) => error.target_replied(),
-                Err(_) => false,
-            };
-            if replied {
-                heard = Instant::now();
-            } else if Instant::now() >= heard + window {
+            let silent = heard + window;
+            tokio::time::sleep_until(silent.min(Instant::now() + window / 2)).await;
+            if Instant::now() >= silent {
                 return target_silent();
+            }
+            let asked = self.send_path(op::DescribeContract::PATH, ask.clone(), target);
+            match tokio::time::timeout_at(silent, asked).await {
+                Ok(Ok(_)) => heard = Instant::now(),
+                Ok(Err(error)) if error.target_replied() => heard = Instant::now(),
+                Ok(Err(_)) => {}
+                Err(_) => return target_silent(),
             }
         }
     }
