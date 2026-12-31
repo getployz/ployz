@@ -6,7 +6,7 @@ covers:
   - core/crates/ployz-core/src/service.rs: observed_global_slot
   - core/crates/ployzd-api/src/machine_api/mod.rs: refuse_remote, refuse_scope
   - core/crates/ployzd-core/src/machine/local_machine.rs: require_management_access
-  - core/crates/ployzd-core/src/machine/local_machine/admission.rs: admit_spec
+  - core/crates/ployzd-core/src/machine/local_machine/admission.rs: admit_spec, approved_spec, full_access
   - core/crates/ployzd-core/src/machine/local_machine/call.rs: checked_under, scope_as_it_stands, Scope::Full
   - core/crates/ployzd-core/src/machine/local_machine/container.rs: ContainerStep::StopThenRemove, ContainerStep::Remove, stop_out_of_rotation
   - core/crates/ployzd-core/src/machine/local_machine/departure.rs: forget, admit_removal
@@ -36,7 +36,7 @@ removed:
   - dashboard/src/modules/proposals/proposals.queries.ts
   - dashboard/src/modules/proposals/proposals.server.ts
   - dashboard/src/routes/api/config/-config.handler.ts
-sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
+sync: bb9a2f35c20eb6237dc8833356ffedf2853ef2be
 ---
 
 # Verify approval binding
@@ -145,10 +145,11 @@ Out of scope: a late change that narrows a Drain; what a request carrying no yes
 
 ## Paths that weigh a yes
 
-The model covers the Store writes, the Drain and the Machine routes above. These other paths take a carried yes and are not modelled. Every Cloud one weighs it in `gateOperation`. An approved Proposal's step (the dashboard carrying a digest) is compared exactly before anything else, the branch the Drain's gate copies, so `gate_skips_yes` replays 1c93248b9b for it. A person's own `ployz` carries the digest Cloud asked it for (`yoursToAnswer`, `decide`'s `you:destroys`, which covers no Drain, upgrade, Volume move or resize, or Service start, stop, restart or move). That digest is compared only while the plan still confirms: `decide` allows a plan with no effects and no `alwaysAsks` before it, so a yes to a plan that moved to one destroying nothing runs that plan, 1c93248b9b's shape on a plan that needs no yes. What runs after the gate differs per path, which is why none was added.
+The model covers the Store writes, the Drain and the Machine routes above. These other paths take a carried yes and are not modelled. Every Cloud one weighs it in `gateOperation`. A Machine's Volume delete weighs a signed `VolumeDeleteApproval`. An approved Proposal's step (the dashboard carrying a digest) is compared exactly before anything else, the branch the Drain's gate copies, so `gate_skips_yes` replays 1c93248b9b for it. A person's own `ployz` carries the digest Cloud asked it for (`yoursToAnswer`, `decide`'s `you:destroys`, which covers no Drain, upgrade, Volume move or resize, or Service start, stop, restart or move). That digest is compared only while the plan still confirms: `decide` allows a plan with no effects and no `alwaysAsks` before it, so a yes to a plan that moved to one destroying nothing runs that plan, 1c93248b9b's shape on a plan that needs no yes. What runs after the gate differs per path, which is why none was added.
 
 | Path | Modelled | Why not, and what covers it |
 |---|---|---|
+| Volume delete (`remove_volume`, `remove_volume_exact`, `remove_kept_volumes`) | no | `admit_volume_delete` (volume_copy.rs) runs inside the turn that deletes and compares the approval with the copy the name designates then, so there is no window between the check and the delete's turn. A copy that goes to the Trash needs no yes. ployz-authority's `volume_delete_tests.rs` and `admission_tests.rs`; `verify-volume-delete` for a name made again. |
 | Bulk Server forget (`forgetServers`) | no | The Drain's compare-then-recheck shape: `forgetCluster` refuses when the Servers changed since `check`, inside one Cloud write. `forget-servers.server.postgres.test.ts`. |
 | Organization removal (`removeOrganization`) | no | Gated through `gateOperation`, then one Cloud teardown. `organization-removal.server.postgres.test.ts`. |
 | Member role change, member removal, invite revocation | no | `defineCommand` runs `gateOperation`, then `run` in the same request, not in one transaction. `members.functions.postgres.test.ts`, `invitation.server.postgres.test.ts`. |
@@ -162,7 +163,7 @@ Reread these when a diff touches them:
 - `dashboard/src/modules/operations/gate.server.ts`: `gateOperation`, `operationDigest`.
 - `core/crates/ployzd-api/src/machine_api/mod.rs`: `refuse_remote`, the arrival check: a lapsed browser or visitor key (`refuse_lapsed_client`), a key no slot or live approval accepts, and a scope below the route's (`refuse_scope`, which keeps a read-only key off every write).
 - `core/crates/ployz-client/src/drain.rs`: `preflight`'s first listing, `services_off`'s second, and `chosen_on`, which refuses an unlisted Server and any user Global on it, chosen or not; `DrainScope::includes`.
-- `core/crates/ployz-core/src/service.rs`: `observed_global_slot`, and `core/crates/ployzd-core/src/machine/local_machine/admission.rs`: the `Scope::Full` arm (how a user's Global reaches a Drain).
+- `core/crates/ployz-core/src/service.rs`: `observed_global_slot`, and `core/crates/ployzd-core/src/machine/local_machine/admission.rs`: `approved_spec`'s `Scope::Full` arm (how a user's Global reaches a Drain).
 - `core/crates/ployzd-core/src/machine/local_machine/turns.rs`: `admit_installation`, `finish_mutation`, `finish_shared`, `finish_members`, `finish_keys`, `finish_volume_delete`, `finish_service`, `finish_create`, `finish_admitted`, `finish_installed`, and `Installed`'s `exclusive_turn`, `service_turn`, `free_turn` and `stop_turn`.
 - `core/crates/ployzd-core/src/machine/local_machine.rs`: `require_management_access`; `local_machine/call.rs`: `checked_under` and `scope_as_it_stands`, which refuse under the turn a key no slot or live approval accepts, and a caller the keys now hold read-only. `Action::KeyStopsCounting` stands for each way the caller's key stops counting: `set_device` removes its Device, its browser or visitor approval lapses or is removed, or a newer approval narrows it to read-only (726b2e23e3, 0ed5c8a472, 32994ba083).
 - `core/crates/ployzd-core/src/machine/local_machine/container.rs`: the turns `ContainerStep::StopThenRemove`, `ContainerStep::Remove` and `stop_out_of_rotation` take inside `finish_installed` work; `private_access.rs` and `ingress_doors.rs`: their `exclusive_turn` calls.

@@ -14,9 +14,13 @@ covers:
   - core/crates/ployzd-core/src/build.rs: still_approved
   - core/crates/ployzd-core/src/build/source.rs: captured
   - core/crates/ployzd-core/src/docker/branch_heads.rs: keep
-  - core/crates/ployzd-core/src/machine/local_machine/admission.rs: Standing::admits, KeptSelected, AdmittedBy
+  - core/crates/ployzd-core/src/docker/service_versions.rs: KeptVersion::pushed
+  - core/crates/ployzd-core/src/docker/spec_store.rs: put_created, keep_branch_head
+  - core/crates/ployzd-core/src/docker/version_ledger.rs: signing, made, went_in, runs, serving_copies, recall
+  - core/crates/ployzd-core/src/machine/local_machine/admission.rs: Standing::admits, KeptSelected, AdmittedBy, approved_spec
+  - core/crates/ployzd-core/src/machine/local_machine/replaced.rs: repeats_serving
   - core/crates/ployzd-core/src/machine/local_machine/rule_copy.rs: repeated, find_rule_copy
-  - core/crates/ployzd-core/src/mesh_peer.rs: peer_rule_copy
+  - core/crates/ployzd-core/src/mesh_peer.rs: peer_rule_copy, peers_recall, PeersRecalled::heads
   - core/crates/ployzd-core/src/machine/local_machine/consumption.rs: ConsumptionLog::mark_rule, check_mark, ConsumptionLog::consume_rule_proof
   - core/crates/ployzd-core/src/machine/local_machine/newest_commit.rs: saw_head, newest_commit, build_id
   - core/crates/ployzd-core/src/machine/local_machine/rule_deploy.rs: admit_rule_deploy, rule_deploy_admitted, check_rule_build, rule_floor, issued_floor, holds, issue
@@ -27,7 +31,7 @@ removed:
   - core/crates/ployz/src/handlers/build/rule.rs: CheckedIn
   - core/crates/ployz/src/handlers/deploy/approve.rs
   - core/crates/ployz-store/src/deployment/pick.rs
-sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
+sync: bb9a2f35c20eb6237dc8833356ffedf2853ef2be
 ---
 
 # Verify a selected commit
@@ -102,13 +106,14 @@ Each test sets one `Broken` flag and expects the checker to find a counterexampl
 | `ReplacedIgnored` | The question whether a later copy took over | `ROLLBACK_STANDS` |
 | `EachReadIsABuild` | One name for a commit however often it is read as the head | `ROLLBACK_STANDS` |
 | `SameBuildWhenBack` | A new name once the branch left the commit and came back | `NEWEST_SHIPS` |
+| `PushNamesNothing` | The build a push's copy names, though the push keeps what it ran with no signature to name it by (`KeptVersion::pushed`) | `ROLLBACK_STANDS` |
 | `RepeatNamesNothing` | The build a repeated copy names, so a drained push looks replaced by its own copy | `NEWEST_SHIPS` |
 | `RepeatIsNewer` | When the copy it repeats was made, so moving the old copy after a push failed holds that push up | `NEWEST_SHIPS`, with a push that fails |
 | `SignedRepeatIsNewer` | The same, for a copy of a person's signed version | `NEWEST_SHIPS`, with a push that fails |
 | `RivalIgnored` | The question whether anything else serves too, so a rollback caught halfway and signed again never ends the push | `ROLLBACK_STANDS` |
 | `ServicesShareABuild` | The Service in a build's name, so web and api answer for each other | `ROLLBACK_STANDS` and `NEWEST_SHIPS`, with two Services |
 
-`NEWEST_SHIPS` is what an honest push relies on: the newest commit ships on either Server, again after its copy failed, and after a force-push back to it, unless a person rolled that Service back. Once in each run with one Service, a drain moves the copy of a build or of a signed version, or a lost one is made again, and a person's deploy may stop halfway and be sent again. The two-Service run keeps both Servers answering and moves the branch once. Its module doc lists what the model leaves out.
+`NEWEST_SHIPS` is what an honest push relies on: the newest commit ships on either Server, again after its copy failed, and after a force-push back to it, unless a person rolled that Service back. Once in each run with one Service, a drain moves the copy of a build or of a signed version, or a lost one is made again, and a person's deploy may stop halfway and be sent again. That deploy signs a version no push ran, or rolls back to what a push ran, which each Server keeps by its commit. The rollback runs what the push's copy runs, so where only copies of it serve it replaces nothing, and a newer push whose copy failed can still be sent again. The two-Service run keeps both Servers answering and moves the branch once. Its module doc lists what the model leaves out.
 
 ## Read a counterexample
 
@@ -118,10 +123,10 @@ Each failing path prints as a numbered story. Every Cloud step names the gate it
 
 One rule ID and one repository, so the Cluster, Namespace, repository, ref, workflow and builder checks hold for every request and are left out. Preview rules are out. Every Machine is in `rule.machines`. One forget, of `web`'s floor. A VerifiedBuild is kept only for P. The Sealed digest and the spent `jti` hold for every request: a re-dispatch is the same consent. The builder's checkout is folded into the grant: the audience binds the dispatch input as `grant.commit`. The mark is the real `ployz_decide::rule_mark::Mark`, so an end beats a live body at its own generation; only the both-ends run signs both. Server builds run apart from grants and creates; their VerifiedBuild is left out, since it is of the head, which an online create of P already receipts.
 
-On main nothing calls a path that signs or builds a pick: the CLI's signing, Cloud's pick and the builder's Selected check-in went with ployz-store (under `removed:` pending their return), a rule build (`build_service`) asks every grant for the head, and `VersionsAsked::draft` still drafts a `SelectedCommit` step with no caller. `admit_rule_grant`, `admit_rule_deploy` and `Standing::admits` still take a Selected authority from Cloud's relay or a runner (rule_runner.rs), so the model still holds them to S.
+On main nothing calls a path that signs or builds a pick: the CLI's signing, Cloud's pick and the builder's Selected check-in went with ployz-store (under `removed:` pending their return), `VersionsAsked::draft`, which drafted a `SelectedCommit` step, went in a351bbbf9f, and a rule build (`build_service`) asks every grant for the head. `admit_rule_grant`, `admit_rule_deploy` and `Standing::admits` still take a Selected authority from Cloud's relay or a runner (rule_runner.rs), so the model still holds them to S.
 
 Not covered: a copy that was made and never ran, which `verify-rule-end` holds to its rule; which run holds a copy, so the model lets any run put it back In; whether a newer version went In since, so a copy left behind that starts and goes In again repeats, as a signed version does while a copy of it is held (`verify-service-floor`); the spec bound to one Server by a Volume or the host, which repeats only where it runs; the grant's rechecks after GitHub answers (trust on a fresh clock, then `consume_rule_proof`'s mark and floor), folded here into one step; the rule signer's own removal; the creation's policy check, which also refuses a Selected claim carrying the head cache policy; a pick carried as a Source step of a signed bundle; `jti` spending, the Sealed digest, Namespace, Cluster, repository, branch and registry moves in `check_mark`, previews, registry rules and retired builders.
 
 ## Keep the model in step
 
-When a gate changes, change its restatement in the same PR: `admit_rule_grant` and `admit_rule_deploy` (with `verify_creation`) for their namesakes, `admit_kept` and `stands` for `Standing::admits`, `admit_repeat` for `repeated` and `find_rule_copy`, `verify_selected` for `verify_selected`, `admit_server_build` for `check_rule_build` and build/source.rs's head check, `Newest::admits` for `newest_commit`, `Newest::made` for `repeats_serving` and `put_created`, `mark_rule` for `check_mark`. A new guard gets a `Broken` flag and a test that names the property it keeps.
+When a gate changes, change its restatement in the same PR: `admit_rule_grant` and `admit_rule_deploy` (with `verify_creation`) for their namesakes, `admit_kept` and `stands` for `Standing::admits`, `admit_repeat` for `repeated` and `find_rule_copy`, `verify_selected` for `verify_selected`, `admit_server_build` for `check_rule_build` and build/source.rs's head check, `Newest::admits` for `newest_commit`, `Newest::made` for `repeats_serving` and `put_created`, `State::targets` for what `KeptVersion::pushed` keeps, `mark_rule` for `check_mark`. A new guard gets a `Broken` flag and a test that names the property it keeps.
