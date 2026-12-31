@@ -11,20 +11,58 @@ covers:
   - dashboard/src/components/shell/dashboard-navigation-model.ts
   - dashboard/src/components/shell/environment-breadcrumbs.tsx
   - core/crates/ployz-sdk/templates.json
-  - dashboard/src/modules/live-cluster/
+  - dashboard/src/modules/live-cluster/live-cluster.server.ts: environmentStaging, handOffDeploy
+  - dashboard/src/modules/live-cluster/places.ts
+  - dashboard/src/modules/live-cluster/use-deploy.ts: useDeploy
+  - dashboard/src/modules/live-cluster/ui/add-from-github.tsx
+  - dashboard/src/modules/live-cluster/ui/add-service.tsx
+  - dashboard/src/modules/live-cluster/ui/add-template.tsx
+  - dashboard/src/modules/live-cluster/ui/config-files-section.tsx
+  - dashboard/src/modules/live-cluster/ui/connect-gate.tsx
+  - dashboard/src/modules/live-cluster/ui/deploy-bar.tsx
+  - dashboard/src/modules/live-cluster/ui/deploy-details.tsx
+  - dashboard/src/modules/live-cluster/ui/deploy-on-push.tsx
+  - dashboard/src/modules/live-cluster/ui/domains-section.tsx
+  - dashboard/src/modules/live-cluster/ui/environment-canvas.tsx
+  - dashboard/src/modules/live-cluster/ui/history-page.tsx
+  - dashboard/src/modules/live-cluster/ui/live-environment.tsx
+  - dashboard/src/modules/live-cluster/ui/service-access.tsx
+  - dashboard/src/modules/live-cluster/ui/service-controls.tsx
+  - dashboard/src/modules/live-cluster/ui/service-inspector.tsx
+  - dashboard/src/modules/live-cluster/ui/service-settings.tsx
+  - dashboard/src/modules/live-cluster/ui/volume-inspector.tsx
   - dashboard/src/modules/machines/add-server/pending-joins.verify-fixture.ts: verifyPendingJoins
   - dashboard/src/modules/metrics/metrics.verify-fixture.ts: verifyServiceData, verifyServerData
   - dashboard/src/modules/runtime/runtime-rows.verify-fixture.ts: verifyRuntimeRows, verifyKinRuntimeRows, verifyRuntimeMachineRows
   - dashboard/src/modules/volumes/volumes.verify-fixture.ts
-  - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/
-  - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/account-sections.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/agents-settings.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/backups-settings.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/github-settings.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/integrations.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/members-settings.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/organization-danger.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/organization-name-section.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/passkeys-section.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/registry-logins-settings.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/tokens-settings.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/-components/trash-settings.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/billing.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/drafts.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/index.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/integrations.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/security.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/account.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/servers/index.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/servers/private-networking.tsx
+  - dashboard/src/routes/_protected/cloud/$organizationSlug/_org/~/settings.tsx
   - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorOverlay.tsx
   - dashboard/src/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/
-  - dashboard/src/server/config.server.ts: verifyMetrics, verifyRuntime
+  - dashboard/src/server/config.server.ts: verifyAddFromGithub, verifyGithubOrigin, verifyMetrics, verifyPostshibaOrigin, verifyRuntime
 removed:
   - dashboard/src/modules/volumes/volumes.server.ts
   - dashboard/src/modules/config-store/config-store.server.ts
-sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
+sync: bb9a2f35c20eb6237dc8833356ffedf2853ef2be
 ---
 
 # Verify the dashboard
@@ -46,7 +84,7 @@ MAIL=1 scripts/verify/up.sh           # Cloud sends mail into a local Mailpit in
 
 With `SERVERS`, `up.sh` also starts an Inngest dev server and the worker for this checkout, then runs `../core/scripts/verify-cluster` (see [verify-server](../verify-server/SKILL.md)). That command enrolls the Machines through this dashboard from a CLI signed in as Ada. Deploys and enrollment follow-ups then really run. `.verify/run/info` adds the Inngest UI URL for function runs and the `verify-cluster cli` line for the cluster. `DAEMON` is a space-separated list of `[machine-N=]SOURCE` choices passed to `verify-cluster up --daemon`, so `DAEMON="checkout machine-2=0.2.3"` runs machine-1 on this checkout and machine-2 on the 0.2.3 release. Every choice enrolls. A release Machine that cannot enroll with this checkout's CLI enrolls on the checkout daemon first and then gets its release, so `stable` off a release commit compiles the daemon. The Machines are Boat sandboxes by default; the first run of a new recipe bakes their snapshot, which takes a few minutes. `stable` and `beta` resolve on the checkout's release line (`ployz.sh/v0.5/stable` for 0.5.x); until that line has a release, they fail, so pass `DAEMON=checkout`.
 
-A fresh worktree is fine: `up.sh` installs `node_modules` and builds the native SDK when either is missing or stale. The SDK build is shared across worktrees through `~/.cache/ployz/artifacts`, keyed by the Rust sources (edits included), so only the first checkout of given sources compiles it (about 2 minutes). Without `SERVERS` the default is `SDK=stale`: when the SDK interface is unchanged, up.sh takes main's build and `sdk.log` says `stale main@…`. After a Rust change the UI must see, run `SDK=exact scripts/verify/up.sh`; `SERVERS` always builds exact. A warm run takes about 40 seconds on a busy host. Rerunning it in the same mode reseeds in place, except with `SERVERS`, `FAKE_GITHUB` or `MAIL` (anything that runs Inngest), or a pending SDK rebuild, which always restart: it empties the tables and seeds again while vite keeps running. Every cookie keeps its value, but an open page that asks for its session while the tables are empty, as an Environment page does, gets the cookie deleted, and its next load lands on `/auth`. Run the `cookies set` line again (or `as.sh`) to sign the browser back in. `--fresh`, a different mode (`BILLING`, `FAKE_SERVERS`, `FAKE_GITHUB`, `MAIL`, `SERVERS`), a different port, new dependencies, an SDK rebuild, an edited `up.sh` or a dead Hosted DNS restart vite and Postgres. It prints the URLs, the two `agent-browser` lines to run and an `as.sh` line, and saves them to `.verify/run/info`. It never prints a secret: the cookie sits in `.verify/run/cookie` (mode 600, as are `seed.json` and `env`, in a mode-700 `.verify/run`), and the `cookies set` line reads it with `$(cat …)`.
+A fresh worktree is fine: `up.sh` installs `node_modules` and builds the native SDK when either is missing or stale. The SDK build is shared across worktrees through `~/.cache/ployz/artifacts`, keyed by the Rust sources (edits included), so only the first checkout of given sources compiles it (about 2 minutes). Without `SERVERS` the default is `SDK=stale`: when the SDK interface is unchanged, up.sh takes main's build and `sdk.log` says `stale main@…`. After a Rust change the UI must see, run `SDK=exact scripts/verify/up.sh`; `SERVERS` always builds exact. A warm run takes about 40 seconds on a busy host. Rerunning it in the same mode reseeds in place, except with `SERVERS`, `FAKE_GITHUB` or `MAIL` (anything that runs Inngest), or a pending SDK rebuild, which always restart: it empties the tables and seeds again while vite keeps running. Every cookie keeps its value, but an open page that asks for its session while the tables are empty, as an Environment page does, gets the cookie deleted, and its next load lands on `/auth`. Run the `cookies set` line again (or `as.sh`) to sign the browser back in. `--fresh`, a different mode (`BILLING`, `FAKE_SERVERS`, `FAKE_GITHUB`, `MAIL`, `SERVERS`), a different port, new dependencies, an SDK rebuild, an edited `up.sh` or a dead Hosted DNS restart vite and Postgres. It prints the URLs, the two `agent-browser` lines to run and an `as.sh` line, and saves them to `.verify/run/info`. It never prints a secret: the cookie sits in `.verify/run/cookie` (mode 600, as are `seed.json` and `env`, in a mode-700 `.verify/run`), and the `cookies set` line reads it with `$(cat …)`. `.verify/run/cookie-name` holds the cookie's name, which `BILLING=1` changes to `__Secure-better-auth.session_token`.
 
 The seed (`scripts/verify/seed.ts`) writes people, sessions and a fake Server straight into Postgres. Cloud holds no Projects, so it seeds none:
 
@@ -80,12 +118,13 @@ agent-browser --session $S screenshot "$PWD/.verify/evidence/<name>.png"
 - `snapshot -c` drops plain text that sits outside an interactive element, such as an empty state's title ("No matching projects"). Use a plain `snapshot` to read text.
 - Find controls by accessible name in `snapshot -i`, then `click @eN`. Refs change after each navigation, so snapshot again. `find role <role> --name` misses some controls (the canvas **Find** button is one); refs always work. The handles for each area are in [features/](features/README.md).
 - If a click reports that an element is "covered by" another, a sheet or dialog is open. Close it first, with `press Escape` or its **Close** button.
+- The devtools button is invisible until hovered but covers the bottom right corner, such as **Deploy** in Details. When a click reports a button there as covered by an `<img>`, `focus` its ref and `press Enter`.
 - Pass `screenshot` an **absolute** path. A relative path lands in agent-browser's temp dir.
 - Single-quote URLs that contain `~` or `$` (`'/cloud/ada/~/servers'`).
 - Inspector textboxes save on Enter or when focus leaves them (`press Tab`). A name, a new file name or a registry token waits for its ✓ (or Enter). A `fill` with focus still in the field is not saved yet.
 - After any write, `reload` and snapshot again. That proves the write persisted rather than living only in optimistic UI.
 - Bring a tab to front (`tab tN`) before reading what polls there. A background tab is `hidden`, TanStack Query skips its interval refetches, and its snapshot reads stale; the switch rereads at once, so a stale reading after it is a real bug.
-- If a page never becomes interactive (a bar, sheet or button missing), read `.verify/run/vite.log` before you call it a UI bug. `Failed to fetch dynamically imported module` on a cold start's first page means vite was still bundling: reload once and check again. `dependencies optimized: …` then `reloading` mid-session means a dependency was found late: add it to `optimizeDeps.include` in `dashboard/vite.config.ts`. With neither line in the log, treat it as a real client error.
+- If a page never becomes interactive (a bar, sheet or button missing), read `.verify/run/vite.log` before you call it a UI bug. `Failed to fetch dynamically imported module` on a cold start's first page means vite was still bundling: reload once and check again. `dependencies optimized: …` then `reloading` mid-session means a dependency was found late: add it to `optimizeDeps.include` in `dashboard/vite.config.ts`. With neither line in the log, run `agent-browser --session $S network requests`: scripts still listed without a status mean vite never answered them, so load the page again. Otherwise treat it as a real client error.
 - To see a page as another role, run `scripts/verify/as.sh ada|grace|linus`. It sets that person's cookie in the session and opens Ada's Projects page, `/cloud/ada/~`. Their cookies keep their values across reseeds, so after one, rerun `as.sh`, or Ada's `up.sh` lines, to sign the browser back in. For the CLI, `export PLOYZ_CONFIG=$(scripts/verify/cli-as.sh grace)` (or `linus`, `ada`) signs a `ployz` in as that person and approves it with their cookie. A reseed signs it out, so rerun it after one.
 - Grace and Linus each belong to two organizations, their personal one and `ada`. A visit to their personal one makes it the session's active organization, and `/cloud` then lands there. Rerun `as.sh`, or pick "Ada Lovelace's Projects" in the switcher, before you trust what the page shows.
 - grace@example.com and linus@example.com are already members of `ada`. To test inviting someone new, use another address.

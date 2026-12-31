@@ -28,8 +28,10 @@ SNAPSHOT = "ployz-verify-024"
 # The release ployzd install put in SNAPSHOT; Machines booting it skip the install.
 SNAPSHOT_RELEASE = "0.2.4"
 SIZE = "small"
-# Launches per Machine before start() gives up on landing it on a node no peer uses.
-PLACEMENTS = 3
+# Launches per Machine before start() gives up on landing it on a node no peer uses and every peer reaches; most nodes
+# lack public IPv6.
+PLACEMENTS = 12
+UNIQUE_LOCAL = ipaddress.ip_network("fc00::/7")
 MEMORY = 4 * host.GiB
 TTL = int(os.environ.get("PLOYZ_VERIFY_BOAT_TTL", 3600))
 # prepare-guest.sh pulls these into the Incus image; SNAPSHOT keeps no Docker images, so each Machine pulls them at boot.
@@ -126,8 +128,8 @@ qemu-system-x86_64 -enable-kvm -cpu host -smp "$(nproc)" -m "$(( $(awk '/MemTota
 def scratch(depth=""):
     """find over the directories a run can litter that the base image fills itself, relative to /, before its action.
 
-    Boat's agent keeps live state in var/tmp/ariana, and systemd names new private directories every boot, so both are skipped."""
-    return f"find root srv var/tmp -mindepth 1 {depth}\\( -path 'var/tmp/systemd-private-*' -o -path var/tmp/ariana \\) -prune -o"
+    Boat's agent keeps live state in var/tmp/ariana and root/.kimi-code, and systemd names new private directories every boot, so all are skipped."""
+    return f"find root srv var/tmp -mindepth 1 {depth}\\( -path 'var/tmp/systemd-private-*' -o -path var/tmp/ariana -o -path root/.kimi-code \\) -prune -o"
 
 
 # Linux's default ip_local_port_range: avahi, Boat's wg0 and the kernel pick a new port here on every boot.
@@ -309,6 +311,8 @@ def relay_block(blocked=True, root=""):
     https connections to its addresses, resolved here at run time, are refused. Replies to connections the relay's host
     opens, such as this host's SSH when it is the same box, are not new, so they pass. A run paired with Cloud needs
     the relay to enroll, so `blocked=False` takes the block back out of a sandbox an earlier run or a bake left it in.
+    Boat saves a sandbox's iptables rules every minute and appends the bake's to a fresh clone after this script ran,
+    so accept rules go in ahead of wherever those land.
 
     iptables rules don't survive a reboot, and a boot starts Docker and ployz before any script here runs, so the rules
     also go in a boot unit those services require: a rule that won't install keeps them stopped. Run under `-e`, the
@@ -322,6 +326,15 @@ def relay_block(blocked=True, root=""):
     rules = [(table, f"OUTPUT -d {address} -p {protocol} --dport 443 -m conntrack --ctstate NEW -j REJECT")
              for address in addresses for table in ["ip6tables" if ":" in address else "iptables"]
              for protocol in ["tcp", "udp"]]
+    accepts = [(table, rule.replace("REJECT", "ACCEPT")) for table, rule in rules]
+
+    def delete(rules):
+        return "".join(f"while {table} -C {rule} 2>/dev/null; do {table} -D {rule}; done\n" for table, rule in rules)
+
+    def insert(rules):
+        return "".join(f"{table} -C {rule} 2>/dev/null || {table} -I {rule.replace('OUTPUT', 'OUTPUT 1', 1)}\n"
+                       for table, rule in rules)
+
     hosts, units, program = f"{root}/etc/hosts", f"{root}/etc/systemd/system", f"{root}/usr/local/sbin/verify-relay-block"
     drop_ins = [f"{units}/{unit}.d/verify-relay-block.conf" for unit in BLOCKED_UNITS]
     if not blocked:
@@ -329,17 +342,14 @@ def relay_block(blocked=True, root=""):
         return (f"hosts=$(grep -v ' {RELAY}$' {hosts} || true); printf '%s\\n' \"$hosts\" > {hosts}\n"
                 f"systemctl disable {BLOCK_UNIT} >/dev/null 2>&1 || true\n"
                 f"rm -f {units}/{BLOCK_UNIT} {program} {' '.join(drop_ins)}\n"
-                "systemctl daemon-reload\n" +
-                "".join(f"while {table} -C {rule} 2>/dev/null; do {table} -D {rule}; done\n" for table, rule in rules))
-    insert = "".join(f"{table} -C {rule} 2>/dev/null || {table} -I {rule.replace('OUTPUT', 'OUTPUT 1', 1)}\n"
-                     for table, rule in rules)
+                "systemctl daemon-reload\n" + delete(rules) + insert(accepts))
     unit = (f"[Unit]\nDescription=Keep this test Machine off the production relay\nDefaultDependencies=no\n"
             f"After=local-fs.target\nBefore=network-pre.target\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\n"
             f"ExecStart={program.removeprefix(root)}\n\n[Install]\nWantedBy=multi-user.target\n")
     requires = f"[Unit]\nRequires={BLOCK_UNIT}\nAfter={BLOCK_UNIT}\n"
     return (f"grep -q ' {RELAY}$' {hosts} || printf '127.0.0.1 {RELAY}\\n::1 {RELAY}\\n' >> {hosts}\n"
             f"mkdir -p {os.path.dirname(program)} {' '.join(os.path.dirname(drop_in) for drop_in in drop_ins)}\n"
-            f"cat > {program} <<'RULES'\n#!/bin/sh\nset -e\n{insert}RULES\n"
+            f"cat > {program} <<'RULES'\n#!/bin/sh\nset -e\n{delete(accepts)}{insert(rules)}RULES\n"
             f"chmod 755 {program}\n"
             f"cat > {units}/{BLOCK_UNIT} <<'UNIT'\n{unit}UNIT\n" +
             "".join(f"cat > {drop_in} <<'UNIT'\n{requires}UNIT\n" for drop_in in drop_ins) +
@@ -351,6 +361,11 @@ def relay_block(blocked=True, root=""):
 def boat_node(address):
     """The Boat node a sandbox runs on: each node hands out one IPv6 /80."""
     return str(ipaddress.IPv6Network(f"{address}/80", strict=False))
+
+
+def unreachable(ip):
+    """Whether a sandbox runs on a node without public IPv6, which no peer on another node reaches."""
+    return ipaddress.ip_address(ip) in UNIQUE_LOCAL
 
 
 def avoided(ip, ssh):
@@ -470,7 +485,7 @@ def pick(entries, image, want):
     picked, nodes = [], set()
     for entry in sorted(entries, key=lambda entry: -entry["parked_at"]):
         if (entry["image"] == image and not entry.get("retiring") and len(picked) < want and boat_node(entry["ip"]) not in nodes
-                and not avoided(entry["ip"], entry["ssh"])):
+                and not avoided(entry["ip"], entry["ssh"]) and not (want > 1 and unreachable(entry["ip"]))):
             picked.append(entry)
             nodes.add(boat_node(entry["ip"]))
     return picked
@@ -867,13 +882,13 @@ class Provider:
         raise RuntimeError(f"{node['name']}: boat new kept answering boat_starting or rate_limited")
 
     def place(self, name, info):
-        """Record a sandbox's address unless a peer in this run already holds its node or it is avoided; True when recorded."""
-        placed = []
+        """Record a sandbox's address unless a peer in this run holds its node, it is avoided, or its peers can't reach it; True when recorded."""
+        placed, peers = [], len(self.run.get("machines", [])) > 1
 
         def claim(record):
             taken = {boat_node(entry["ip"]) for other, entry in record["sandboxes"].items()
                      if other != name and entry.get("ip") and entry.get("state") != "deleted"}
-            if boat_node(info["ip"]) not in taken and not avoided(info["ip"], info["sshEndpoint"]):
+            if boat_node(info["ip"]) not in taken and not avoided(info["ip"], info["sshEndpoint"]) and not (peers and unreachable(info["ip"])):
                 record["sandboxes"][name].update(ssh=info["sshEndpoint"], ip=info["ip"])
                 placed.append(True)
         self.record(claim)
@@ -890,8 +905,8 @@ class Provider:
             self.boat("delete", sandbox, "--yes")
         else:
             if not reused:
-                raise RuntimeError(f"{node['name']}: Boat kept placing the sandbox on a node another Machine uses "
-                                   "or PLOYZ_VERIFY_BOAT_AVOID_NODES names")
+                raise RuntimeError(f"{node['name']}: Boat kept placing the sandbox on a node another Machine uses, "
+                                   "one without public IPv6, or one PLOYZ_VERIFY_BOAT_AVOID_NODES names")
         if self.run["image"] in (SNAPSHOT, None):
             self.install_key(node, sandbox)
         self.wait_agent(node)

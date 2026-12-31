@@ -23,7 +23,7 @@ mkdir -p "$dir" && chmod 700 "$dir"
 config=$dir/config.yaml
 login() { env -u PLOYZ_KEY -u PLOYZ_LOGIN AI_AGENT=off PLOYZ_CONFIG="$config" PLOYZ_CLOUD_URL="$url" "${PLOYZ_BIN:-ployz}" --json login < /dev/null; }
 # The cookie goes through a header file, never argv.
-browser() { curl -fsS -H @<(printf 'Cookie: better-auth.session_token=%s\nOrigin: %s\nContent-Type: application/json\n' "$cookie" "$url") "$@"; }
+browser() { curl -fsS -H @<(printf 'Cookie: %s=%s\nOrigin: %s\nContent-Type: application/json\n' "$(cat "$run/cookie-name")" "$cookie" "$url") "$@"; }
 first=$(login)
 if [ "$(json status <<< "$first")" = signed_in ]; then echo "$config"; exit 0; fi
 code=$(json code <<< "$first")

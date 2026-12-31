@@ -26,7 +26,7 @@ if [ -f "$run/env" ]; then
   port=$(sed -n 's/^PORT=//p' "$run/env")
   cookie=$(node -e 'console.log(require(process.argv[1]).cookie)' "$run/seed.json" 2>/dev/null)
   org=$(node -e 'console.log(require(process.argv[1]).organizationSlug)' "$run/seed.json" 2>/dev/null)
-  where=$(curl -s -o /dev/null -w '%{redirect_url}' -H "Cookie: better-auth.session_token=$cookie" "http://127.0.0.1:$port/cloud")
+  where=$(curl -s -o /dev/null -w '%{redirect_url}' -H "Cookie: $(cat "$run/cookie-name")=$cookie" "http://127.0.0.1:$port/cloud")
   check "signed in on :$port (/cloud -> /cloud/$org)" "case '$where' in */cloud/$org*) true ;; *) false ;; esac" "got '$where'"
 fi
 exit $fail
