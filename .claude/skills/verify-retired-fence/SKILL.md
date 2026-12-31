@@ -3,14 +3,14 @@ name: verify-retired-fence
 description: Model-check the reset fence on removed Containers' bridge addresses, and that no proxy routes a deleted row. Use when a change touches ployz-decide's retired_fence.rs, network/firewall.rs, bridge/retired.rs, Container stop, retire or create, or ployz-core's service/reach.rs or service/serving.rs.
 covers:
   - core/crates/ployz-core/src/service/reach.rs: Reach::new, Reach::keep, Reach::pass
-  - core/crates/ployz-core/src/service/serving.rs: carried_in_view, proxy_routes, serving_containers
+  - core/crates/ployz-core/src/service/serving.rs: carried_in_view, proxy_routes, next_route, serving_containers
   - core/crates/ployz-decide/src/retired_fence.rs: arm, clear, Remove, disarms, rebuild
   - core/crates/ployzd-core/src/docker/lifecycle.rs: Lifecycle::retire, Lifecycle::fence, create_container, join_bridge
   - core/crates/ployzd-core/src/machine/local_machine/container.rs: stop_checked, fence_once_own_proxy_dropped, fences_on_stop, hold_stopped, remove_out_of_rotation, Leaving, StopThenRemove
   - core/crates/ployzd-core/src/network/firewall.rs: install, Installed::reapply, Writer, owned_writer, owned, retired_hook, retired_chain, retired_listing, write_retired, rebuild_retired, apply_firewall_rules
   - core/crates/ployzd-core/src/network/linux.rs: NetworkPlane::start, NetworkPlane::run
   - core/crates/ployzd-core/src/network/linux/bridge.rs: ensure_docker_network, hand_out
-  - core/crates/ployzd-core/src/network/linux/bridge/address.rs: taken, Handed::take, Handed::settle
+  - core/crates/ployzd-core/src/network/linux/bridge/address.rs: taken, next, Handed::take, Handed::settle
   - core/crates/ployzd-core/src/network/linux/bridge/retired.rs: Retired, Retired::rebuild, Retired::arm, Retired::disarm, Retired::hand_out, Retired::clear
   - core/crates/ployzd-core/src/network/linux/firewall_keeper.rs: keep_firewall
   - core/crates/ployzd-core/src/serving.rs: Serving::apply

@@ -5,9 +5,10 @@ covers:
   - core/crates/ployz-decide/src/owner.rs: Route, Route::confirms, route
   - core/crates/ployz-core/src/service/reach.rs: Reach, bind, keep, update_down, update_unmeasured, pass
   - core/crates/ployz-core/src/service.rs: service_containers
-  - core/crates/ployz-core/src/service/serving.rs: serving_containers, carried_in_view, proxy_routes, reachable_routes
+  - core/crates/ployz-core/src/service/serving.rs: serving_containers, carried_in_view, proxy_routes, next_route, reachable_routes
   - core/crates/ployzd-core/src/serving.rs: Serving, run, apply
   - core/crates/ployzd-api/src/machine_api/local.rs: check_container
+  - core/crates/ployzd-core/src/network/path.rs: service_paths, answered
   - core/crates/ployzd-core/src/owners.rs: ViewedMachines::reproject, ViewedMachines::project
   - core/crates/ployzd-core/src/owners/refresh.rs: ViewedMachines::route, ViewedMachines::holding_up, ViewedMachines::collisions, ViewedMachines::reconcile
   - core/crates/ployzd-core/src/machine/local_machine.rs: holding_up_routes, require_confirmable_routes
@@ -78,5 +79,5 @@ Left out:
 - a pass with no view at all, where `apply` marks every Machine pending and nothing is in view to carry;
 - DNS publication, the Publisher's Caddy load and certificates, and the proxy's own load;
 - a proxy whose own evidence is whole while another Server's isn't, such as a Server cut off from only some of the others: a deploy there can still start a version nobody else confirms;
-- what else makes `apply` withhold an ack: a disputed member in `incomplete_ids`, a Container ID two Machines report, and Local's own scan or ingress role behind the record. `holding_up` reads none of them, so while a dispute lasts a deploy starts a version nobody can confirm, and each retry adds one;
+- what else makes `apply` withhold an ack: a disputed member in `incomplete_ids`, a Container ID two Machines report, and Local's own scan or ingress role behind the record. `holding_up` reads none of them, so none of them alone stops a copy from starting here, and deploys of successive versions during a dispute can each leave one serving;
 - probe timing: a missing reply is a result of `Some(false)`.
