@@ -13,7 +13,7 @@ use ployz_core::{
     AdvertisedEndpoint, EnrollForRecoveryRequest, EnrollRequest, Enrolled, Hint, InspectRequest,
     LeaveRequest, Left, LocalMachinePhase, MACHINE_START_WAIT, Machine, MachineDetails,
     MachineName, MachineToken, MachineVersion, PinnedAddresses, PublicIpDiscovery, RecoverySeed,
-    Rpc, RpcError, RpcErrorCode, TokenRequest, op, resend,
+    Rpc, RpcError, RpcErrorCode, TokenRequest, answer, op, resend,
 };
 
 use crate::{
@@ -396,7 +396,9 @@ pub async fn enroll_for_recovery(
     )
 }
 
-async fn enroll_with<T: Rpc<Response = Enrolled, ResendKind = resend::WantedState>>(
+async fn enroll_with<
+    T: Rpc<Response = Enrolled, ResendKind = resend::WantedState, AnswerKind = answer::Bounded>,
+>(
     client: &mut Client,
     request: T::Request,
 ) -> Result<

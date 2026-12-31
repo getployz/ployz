@@ -460,14 +460,17 @@ async fn kept_volumes(
     client: &crate::connect::Client,
     selector: &MachineTarget,
 ) -> Option<Vec<KeptVolume>> {
-    let call = Call::once()
-        .to(selector)
-        .within(Deadline::Target(KEPT_VOLUMES_WAIT));
-    client
-        .call_shared::<op::ListKeptVolumes>(ListKeptVolumesRequest {}, call)
-        .await
-        .ok()
-        .map(|kept| kept.volumes)
+    tokio::time::timeout(
+        KEPT_VOLUMES_WAIT,
+        client.call_shared::<op::ListKeptVolumes>(
+            ListKeptVolumesRequest {},
+            Call::once().to(selector).while_answering(),
+        ),
+    )
+    .await
+    .ok()?
+    .ok()
+    .map(|kept| kept.volumes)
 }
 
 /// How many volumes the Server kept and the space they take, at least, when some

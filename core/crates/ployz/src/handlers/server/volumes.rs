@@ -136,7 +136,7 @@ async fn list(
     client
         .call_shared::<op::ListKeptVolumes>(
             ListKeptVolumesRequest {},
-            Call::target_read_once(target),
+            Call::once().to(target).while_answering(),
         )
         .await
         .map(|kept| kept.volumes)
