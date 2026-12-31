@@ -660,7 +660,7 @@ async fn inspect_container(
     client
         .call::<op::InspectContainer>(
             InspectContainerRequest { container_id },
-            Call::read().to(&MachineTarget::from(&machine_id)),
+            Call::target_read(&MachineTarget::from(&machine_id)),
         )
         .await
         .map(|details| details.container)

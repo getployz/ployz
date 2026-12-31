@@ -312,7 +312,7 @@ async fn grants_on(client: Client, machine_id: MachineId) -> Result<Option<Vec<G
         return Ok(None);
     }
     let details = client
-        .call_shared::<op::Inspect>(InspectRequest::default(), Call::once().to(&target))
+        .call_shared::<op::Inspect>(InspectRequest::default(), Call::target_read_once(&target))
         .await
         .map_err(crate::connect::rpc_error)?;
     Ok(Some(
@@ -517,7 +517,7 @@ async fn seen_on(
         return Ok(None);
     }
     let details = client
-        .call_shared::<op::Inspect>(InspectRequest::default(), Call::once().to(&target))
+        .call_shared::<op::Inspect>(InspectRequest::default(), Call::target_read_once(&target))
         .await
         .map_err(crate::connect::rpc_error)?;
     let personal = details.devices.iter().any(|key| key.code() == code)

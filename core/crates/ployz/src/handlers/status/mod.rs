@@ -208,7 +208,7 @@ async fn waiting_trash(client: &mut crate::connect::Client, signed_in: bool) -> 
             let target = MachineTarget::from(&seen.machine.id);
             let read = client.call_shared::<op::ListTrash>(
                 ployz_core::ListTrashRequest {},
-                crate::cluster::Call::once().to(&target),
+                crate::cluster::Call::once().to(&target).while_answering(),
             );
             let trash = tokio::time::timeout(CLUSTER_WITHIN, read)
                 .await

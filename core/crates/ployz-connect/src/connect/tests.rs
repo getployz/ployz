@@ -2403,7 +2403,7 @@ async fn every_server_behind_a_proven_entry_proves_the_same_key() {
             client
                 .call_shared::<ployz_core::op::DescribeContract>(
                     ployz_core::DescribeContractRequest {},
-                    Call::once().to(&ployz_core::MachineTarget::from(
+                    Call::target_read_once(&ployz_core::MachineTarget::from(
                         route.machine_id().unwrap(),
                     )),
                 )

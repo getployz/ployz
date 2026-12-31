@@ -1,4 +1,4 @@
-use crate::cluster::Call;
+use crate::cluster::{Call, Deadline};
 use std::time::Duration;
 
 use clap::ArgMatches;
@@ -464,7 +464,7 @@ async fn kept_volumes(
         KEPT_VOLUMES_WAIT,
         client.call_shared::<op::ListKeptVolumes>(
             ListKeptVolumesRequest {},
-            Call::once().to(selector),
+            Call::once().to(selector).while_answering(),
         ),
     )
     .await
@@ -508,16 +508,12 @@ async fn read_details(
     client: &crate::connect::Client,
     target: &MachineTarget,
 ) -> Result<MachineDetails, ConnectError> {
-    tokio::time::timeout(
-        TARGET_RPC_TIMEOUT,
-        client.call_shared::<op::Inspect>(inspect_request(), Call::once().to(target)),
-    )
-    .await
-    .unwrap_or_else(|_| {
-        Err(ConnectError::Rpc(
-            crate::connect::TransportError::budget_expired("target Machine RPC timed out"),
-        ))
-    })
+    let call = Call::once()
+        .to(target)
+        .within(Deadline::Target(TARGET_RPC_TIMEOUT));
+    client
+        .call_shared::<op::Inspect>(inspect_request(), call)
+        .await
 }
 
 /// Whether the entry's path probes found that large packets to this Server are dropped.

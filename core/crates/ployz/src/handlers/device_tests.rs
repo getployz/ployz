@@ -234,6 +234,109 @@ async fn cluster(
     .await
 }
 
+fn join_of(joiner: char) -> JoinApproval {
+    use ployz_core::authority::{Timestamp, join::JoinAllocation};
+    let joiner = machine(joiner, "joiner");
+    let issued_at = Timestamp::now();
+    JoinApproval {
+        cluster: ployz_core::SealingPublicKey::from_bytes([2; 32]),
+        machine: JoinAllocation::from(&joiner),
+        network: "10.210.0.0/16".parse().unwrap(),
+        sealing_recipient: joiner.public_key,
+        devices: vec![key(0)],
+        bootstrap: Vec::new(),
+        passkeys: Vec::new(),
+        admitting_machines: vec![id('3')],
+        issued_at,
+        expires_at: issued_at.plus(900_000),
+        signer: key(0).into(),
+        proposal: None,
+        grants: Vec::new(),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_waiting_join_is_found_while_another_server_never_answers() {
+    let join = join_of('4');
+    let held = join.clone();
+    let entry_asked = std::sync::Arc::new(std::sync::OnceLock::new());
+    let asked = entry_asked.clone();
+    let (mut client, server) = routed(&['1', '2', '3'], move |rpc| {
+        let (held, asked) = (held.clone(), asked.clone());
+        async move {
+            let target = rpc
+                .metadata()
+                .get("machine")
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_owned();
+            #[expect(
+                clippy::wildcard_enum_match_arm,
+                reason = "the fixture answers only what looking for a join sends"
+            )]
+            let response = match rpc.into_inner().decode_request().unwrap().body {
+                RpcRequestBody::ListMachines(_) => RpcResponse::from(MachineList {
+                    enrollment: None,
+                    machines: ['1', '2', '3']
+                        .map(|hex| {
+                            MachineObservation::new(
+                                machine(hex, &format!("machine-{hex}")),
+                                MembershipObservation::Up,
+                            )
+                        })
+                        .into(),
+                }),
+                RpcRequestBody::DescribeContract(_) => RpcResponse::from(ContractDescription {
+                    attest: None,
+                    machine_id: MachineId::parse(target).unwrap(),
+                    protocol_major: PROTOCOL_MAJOR,
+                    daemon_version: "fixture".into(),
+                    capabilities: Default::default(),
+                    sealing: None,
+                }),
+                RpcRequestBody::PendingJoins(_) if target.starts_with('2') => {
+                    std::future::pending().await
+                }
+                RpcRequestBody::PendingJoins(_) => {
+                    if target.starts_with('1') {
+                        asked.set(tokio::time::Instant::now()).unwrap();
+                    }
+                    RpcResponse::from(ployz_core::PendingJoins {
+                        joins: (target.starts_with('3'))
+                            .then_some(held)
+                            .into_iter()
+                            .collect(),
+                        ..Default::default()
+                    })
+                }
+                other => panic!("unexpected request {other:?}"),
+            };
+            Ok(Response::new(response.encode().unwrap()))
+        }
+    })
+    .await;
+    let reach = Reach::of(&mut client).await.unwrap();
+    let code = join.code();
+    let started = tokio::time::Instant::now();
+    let looked = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        waiting_joins(&client, reach, &code),
+    );
+    let (found, gaps) = looked.await.expect("a silent Server held the read");
+    server.abort();
+    let found: Vec<_> = (found.into_iter())
+        .map(|waiting| (waiting.admitting, waiting.body))
+        .collect();
+    assert_eq!(found, [(id('3'), join)]);
+    assert_eq!(gaps.listed(), "machine-2");
+    let entry_waited = *entry_asked.get().unwrap() - started;
+    assert!(
+        entry_waited < std::time::Duration::from_secs(1),
+        "the entry waited {entry_waited:?} behind the silent Server"
+    );
+}
+
 async fn approve_everywhere(client: &mut Client) -> Result<Settled, Error> {
     set_everywhere(client, |client, machine_id| {
         set_on::<op::SetDevice>(

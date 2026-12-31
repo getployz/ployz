@@ -175,7 +175,7 @@ async fn list(client: &Client, target: &str) -> Result<MachineList, ConnectError
         .clone()
         .call::<op::ListMachines>(
             ListMachinesRequest::default(),
-            Call::read().to(&MachineTarget::parse(target).unwrap()),
+            Call::target_read(&MachineTarget::parse(target).unwrap()),
         )
         .await
 }
@@ -281,7 +281,7 @@ async fn the_next_shared_call_reopens_only_the_route_whose_stream_closed() {
     let call = || {
         client.call_shared::<op::ListMachines>(
             ListMachinesRequest::default(),
-            Call::once().to(&target),
+            Call::target_read_once(&target),
         )
     };
     let failure = crate::transport::rpc_error(call().await.unwrap_err());

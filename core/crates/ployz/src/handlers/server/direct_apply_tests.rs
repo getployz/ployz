@@ -129,7 +129,7 @@ async fn set_web_traffic_on(
     let details = client
         .call_shared::<ployz_core::op::Inspect>(
             ployz_core::InspectRequest::default(),
-            Call::once().to(&ployz_core::MachineTarget::from(&id)),
+            Call::target_read_once(&ployz_core::MachineTarget::from(&id)),
         )
         .await
         .unwrap();

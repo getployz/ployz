@@ -118,6 +118,8 @@ jobs:
           fi
       - name: Decide on a Server's reach with invites_rpc, not Down
         run: python3 scripts/test-membership-lint.py && python3 scripts/membership-lint.py
+      - name: Ask Servers at once, not one after another
+        run: python3 scripts/test-server-loop-lint.py && python3 scripts/server-loop-lint.py
       - name: Keep one home for short commits, image digests, plural and useNow
         run: python3 scripts/test-helper-copies-lint.py && python3 scripts/helper-copies-lint.py
       - name: Generate every crate's clippy.toml from core/clippy-bans.toml

@@ -176,7 +176,7 @@ async fn inspect(client: Client, machine_id: MachineId) -> Result<Option<Seen>, 
         }
     }
     let details = client
-        .call_shared::<op::Inspect>(InspectRequest::default(), Call::once().to(&target))
+        .call_shared::<op::Inspect>(InspectRequest::default(), Call::target_read_once(&target))
         .await
         .map_err(crate::connect::rpc_error)?;
     Ok(Some(Seen::Member(Box::new(Member::of(details)))))

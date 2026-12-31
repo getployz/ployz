@@ -141,10 +141,10 @@ impl Source {
         // Docker's reference filter does not match repository@digest; read the
         // whole store and compare identities.
         let store = cancellation
-            .race(
-                client
-                    .call::<op::ListImages>(ListImagesRequest::default(), Call::read().to(&target)),
-            )
+            .race(client.call::<op::ListImages>(
+                ListImagesRequest::default(),
+                Call::read().to(&target).while_answering(),
+            ))
             .await??;
         if !store.containerd_store {
             return Err(PushError::UnsupportedImageStore);

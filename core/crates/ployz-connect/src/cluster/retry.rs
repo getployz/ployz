@@ -18,7 +18,7 @@ use tokio::time::Instant;
 
 use super::{
     Call, Client, Wait,
-    call::{Pacing, Replays, WaitsFor},
+    call::{Pacing, Replays, SentUnder, WaitsFor},
 };
 use crate::transport::{ConnectError, UNARY_RETRY_DELAYS, target_read_timeout};
 
@@ -108,7 +108,10 @@ async fn drops(drops: usize) -> (Client, Record, Server) {
 
 async fn ask(
     client: &mut Client,
-    pacing: impl Pacing<Replay: Replays<resend::Read>, Patience: WaitsFor<answer::Bounded>>,
+    pacing: impl Pacing<
+        Replay: Replays<resend::Read>,
+        Patience: WaitsFor<answer::Bounded> + SentUnder<resend::Read>,
+    >,
 ) -> Result<MachineList, ConnectError> {
     client
         .call::<op::ListMachines>(ListMachinesRequest::default(), pacing)

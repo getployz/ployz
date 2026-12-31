@@ -547,29 +547,33 @@ async fn no_copies(
     every: &BTreeSet<MachineId>,
     first_copies: &BTreeMap<DockerVolumeName, MachineId>,
 ) -> Result<(), Ended> {
+    let read = crate::cluster::fan_out(every, |machine| {
+        let (mut client, deploy_lease) = (client.clone(), leases.lease(machine));
+        async move {
+            let Some(deploy_lease) = deploy_lease else {
+                return Ok(None);
+            };
+            let request = ployz_core::ListVolumesRequest {
+                observed: None,
+                deploy_lease: Some(deploy_lease),
+            };
+            let target = ployz_core::MachineTarget::from(machine);
+            let call = crate::cluster::Call::target_read(&target);
+            (client
+                .call::<ployz_core::op::ListVolumes>(request, call)
+                .await)
+                .map(Some)
+        }
+    })
+    .await;
     let mut listed = BTreeSet::new();
-    for machine in every {
-        let Some(lease) = leases.lease(machine) else {
-            continue;
-        };
-        let Ok(inventory) = client
-            .clone()
-            .call::<ployz_core::op::ListVolumes>(
-                ployz_core::ListVolumesRequest {
-                    observed: None,
-                    deploy_lease: Some(lease),
-                },
-                crate::cluster::Call::target_read(&ployz_core::MachineTarget::from(machine)),
-            )
-            .await
-        else {
-            continue;
-        };
-        listed.insert(*machine);
+    for answer in read.successes {
+        let (machine, inventory) = (answer.machine_id, answer.value);
+        listed.insert(machine);
         let held = (inventory.volumes.iter().map(|volume| &volume.id.name))
             .chain(inventory.failures.iter().map(|failure| &failure.id.name));
         for name in held {
-            if first_copies.get(name).is_some_and(|home| home != machine) {
+            if first_copies.get(name).is_some_and(|home| *home != machine) {
                 return Err(Ended::refused(format!(
                     "Volume {name} already has a copy on another Server."
                 )));

@@ -6,7 +6,7 @@ use ployz_core::{
 };
 
 use crate::{
-    cluster::Call,
+    cluster::{Call, NoLimit},
     connect::{Client, ConnectError},
 };
 
@@ -96,7 +96,9 @@ impl PeerSource {
         );
         let heard = asking.call::<op::AwaitPeerPullSent>(
             AwaitPeerPullSentRequest { pull: id },
-            Call::read().to(&target),
+            Call::read()
+                .to(&target)
+                .without_limit(NoLimit::CallerStopsWaiting),
         );
         let mut pulled = std::pin::pin!(pulled);
         tokio::select! {

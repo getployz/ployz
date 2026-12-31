@@ -895,7 +895,7 @@ async fn read(server: &Server) -> Result<TrashList, Error> {
         })
 }
 
-fn once() -> crate::cluster::Once<'static> {
+fn once() -> crate::cluster::Once<'static, crate::cluster::patience::Chosen> {
     Call::once().while_answering()
 }
 

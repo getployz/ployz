@@ -53,8 +53,8 @@ pub mod routes;
 pub mod session;
 pub use call::setup_outcome;
 pub use call::{
-    Budgeted, Call, Deadline, Once, Pacing, Repeat, Replays, Wait, Waiting, WaitsFor,
-    WhileAnswering, patience, replay,
+    Budgeted, Call, Deadline, NoLimit, Once, Pacing, Repeat, Replays, SentUnder, Wait, Waiting,
+    WaitsFor, WhileAnswering, patience, replay,
 };
 pub use container_health::HealthWaitError;
 pub use fan_out::{fan_out, fan_out_entry_last};
@@ -486,7 +486,9 @@ impl Client {
         Ok(self
             .call_shared::<op::DescribeContract>(
                 DescribeContractRequest {},
-                Call::once().toward(target),
+                Call::once()
+                    .toward(target)
+                    .within(Deadline::Target(target_read_timeout())),
             )
             .await?
             .supports(capability))
@@ -947,9 +949,11 @@ impl Client {
                 let target = MachineTarget::from(&observed.machine.id);
                 let asked = self.call_shared::<op::Inspect>(
                     InspectRequest::default(),
-                    Call::once().to(&target),
+                    Call::once()
+                        .to(&target)
+                        .within(Deadline::Target(DIAGNOSIS_WAIT)),
                 );
-                let Ok(Err(error)) = tokio::time::timeout(DIAGNOSIS_WAIT, asked).await else {
+                let Err(error) = asked.await else {
                     return None;
                 };
                 (rpc_error(error).disk_full()).map(|_| observed.machine.id)
@@ -1135,7 +1139,9 @@ impl Client {
         let request = Box::pin(self.ensure_request(want, carry)).await?;
         self.call_shared::<op::CheckContainer>(
             request,
-            Call::once().to(&MachineTarget::from(machine_id)),
+            Call::once()
+                .to(&MachineTarget::from(machine_id))
+                .without_limit(NoLimit::ServerAsksItsPeers),
         )
         .await
         .map(drop)
@@ -1869,12 +1875,12 @@ async fn observe_machine_storage(
     machine_id: MachineId,
 ) -> Option<MachineStorageObservation> {
     let target = MachineTarget::from(&machine_id);
+    let call = Call::once()
+        .to(&target)
+        .within(Deadline::Target(observe_read_timeout()));
     let observation = async {
         let description = client
-            .call_shared::<op::DescribeContract>(
-                DescribeContractRequest {},
-                Call::once().to(&target),
-            )
+            .call_shared::<op::DescribeContract>(DescribeContractRequest {}, call)
             .await
             .ok()?;
         if !description.supports(MACHINE_STORAGE_OBSERVATION_CAPABILITY) {
@@ -1886,7 +1892,7 @@ async fn observe_machine_storage(
                     include_storage: true,
                     ..Default::default()
                 },
-                Call::once().to(&target),
+                call,
             )
             .await
             .ok()?

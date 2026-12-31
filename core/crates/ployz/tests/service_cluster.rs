@@ -376,7 +376,7 @@ async fn inspect_container(
     client
         .call::<op::InspectContainer>(
             InspectContainerRequest { container_id },
-            Call::read().to(&MachineTarget::from(&machine_id)),
+            Call::target_read(&MachineTarget::from(&machine_id)),
         )
         .await
         .unwrap()
@@ -572,7 +572,7 @@ async fn a_dead_servers_services_start_elsewhere_once_and_whole() {
         let kept = client
             .call_shared::<op::ListPeerSpecs>(
                 ployz_core::ListPeerSpecsRequest {},
-                Call::once().to(&target),
+                Call::target_read_once(&target),
             )
             .await;
         kept.is_ok_and(|kept| kept.specs.len() == 3 && kept.whole == [machines[1].id])

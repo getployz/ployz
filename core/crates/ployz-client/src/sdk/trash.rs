@@ -244,6 +244,6 @@ async fn restore_call(
         .map_err(crate::connect::rpc_error)
 }
 
-fn once(target: &MachineTarget) -> crate::cluster::Once<'_> {
+fn once(target: &MachineTarget) -> crate::cluster::Once<'_, crate::cluster::patience::Chosen> {
     Call::once().to(target).while_answering()
 }
