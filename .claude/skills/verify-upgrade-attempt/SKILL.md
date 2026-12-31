@@ -52,7 +52,7 @@ Paths below are under `core/crates/ployzd-core/src/` unless they say otherwise. 
   - A daemon start whose `clear_active` returns Io fails, and the daemon exits again (in `Daemon::start`).
 - **The worker** is its own transient unit (`installer/upgrade.rs:520-588`).
 - **`ployzd install`** is its own process, with its own reader slot (`State::install`). It runs beside the daemon's reader, including daemon start.
-- **The volume plugin** is its own unit (`write_units`, `activate_units`, `volume_plugin_socket_unit` and `volume_plugin_service_unit` in `installer/host.rs`). Its `creation_gate` runs `try_mutation` (`volume_plugin/storage.rs`) whether or not the daemon is up, and only before it creates the first Machine Pool.
+- **The volume plugin** is its own unit (`write_units`, `activate_units`, `volume_plugin_socket_unit` and `volume_plugin_service_unit` in `installer/host.rs`). Its `creation_gate` runs `try_mutation` (`volume_plugin/storage.rs`) whether or not the daemon is up, before it creates the first Machine Pool or releases an empty one.
 
 The lock is an `flock` on an open file, so a kill releases it (`mutation.rs:37`).
 
@@ -457,4 +457,4 @@ Each model step is a copy of code at the sync commit. Reread these when a diff t
 - `core/crates/ployz-core/src/rpc/upgrade.rs`: `MachineUpgradeOutcome::is_terminal`, which the model calls on one outcome per variant.
 - `core/crates/ployzd-volplugin/src/volume_plugin/trash.rs`: `release_when_empty`, which takes `creation_gate` (7b7d218bf2).
 
-Every function in the list above was reread at the header's `sync:` commit, and every line cited in `ployzd-core`, `ployzd-volplugin`, `ployzd-api`, `ployz-core`, `core/DESIGN.md` and `ployz-verify` points at it. `work` now also checks the data directory, the requested release and the installed release after its terminal check and before Running (d7a2bbd453, 47416c0b8d); an error there returns like a kill before Running, which the model's `WorkerDies` covers. `request_locked` now reads the installed release before the receipt (d7a2bbd453), and `launch_worker` falls back to the installed daemon (d66ab92e6a); neither writes the receipt or the marker. Code in the list above that changed after it has not been rechecked.
+Every function in the list above was reread at the header's `sync:` commit, and every line cited in `ployzd-core`, `ployzd-volplugin`, `ployzd-api`, `ployz-core`, `core/DESIGN.md` and `ployz-verify` points at it. `work` now also checks the requested release and the installed release after its terminal check and before Running (d7a2bbd453, 47416c0b8d); an error there returns like a kill before Running, which the model's `WorkerDies` covers. `request_locked` now reads the installed release before the receipt (d7a2bbd453), and `launch_worker` falls back to the installed daemon (d66ab92e6a); neither writes the receipt or the marker. Code in the list above that changed after it has not been rechecked.

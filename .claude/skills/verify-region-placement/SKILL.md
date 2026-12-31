@@ -6,12 +6,12 @@ covers:
   - core/crates/ployz-client/src/deploy/exec/mod.rs: Switches::finished
   - core/crates/ployz-client/src/deploy/planning.rs: preview_deploy, plan_operations, assemble_plan, plan_one_service, place_service, spread_machines, eligible_machines, placement_error, configured_regions
   - core/crates/ployz-client/src/deploy/planning/placement.rs: Spread, Quota, select_replicated, plan_replicated, withdraw, remove_unused, container_fate, InPlaceUpdaters
-  - core/crates/ployz-client/src/deploy/planning/volumes.rs: refuse_volume_conflicts, shared_elsewhere, reserve_shared, place, constrain_candidates, planned_volume_constraints
+  - core/crates/ployz-client/src/deploy/planning/volumes.rs: refuse_volume_conflicts, shared_elsewhere, reserve_shared, place, constrain_candidates, planned_volume_constraints, scope_requested
   - core/crates/ployz-core/src/rpc/container.rs: admit_placement
-  - core/crates/ployz-core/src/service/eligibility.rs: Where
+  - core/crates/ployz-core/src/service/eligibility.rs: Where, skips_pools, placement_eligibility
   - core/crates/ployz-model/src/config/lowering.rs: lower_snapshot, lower_placement
   - core/crates/ployz-model/src/domain/deploy.rs: DeployPreview::waits, WaitingReplicas, RegionWait, RowWait
-  - core/crates/ployz-model/src/domain/placement.rs: Pool, ReplicaRowSpec::admits
+  - core/crates/ployz-model/src/domain/placement.rs: Region::of, Pool, ReplicaRowSpec::admits
   - core/crates/ployz-model/src/domain/spec/comparison.rs: compare_specs, compare_observed
 removed:
   - core/crates/ployz-store/src/deployment/history.rs
@@ -196,13 +196,14 @@ The model calls these as they are, so a change to them is checked as written. Re
 - `core/crates/ployz-client/src/deploy/planning/volumes.rs`: `refuse_volume_conflicts`, `shared_elsewhere`, `reserve_shared`, `place`, `constrain_candidates`, `planned_volume_constraints`.
 - `core/crates/ployz-client/src/deploy.rs`: `PlanError::blocked_kind`.
 - `core/crates/ployz-model/src/domain/deploy.rs`: `DeployPreview::waits`, `WaitingReplicas`, `RegionWait`, `RowWait`.
-- `core/crates/ployz-model/src/domain/placement.rs`: `Pool`, `ReplicaRowSpec::admits`.
-- `core/crates/ployz-core/src/service/eligibility.rs`: `Where` (rows, and the pooled-Server skip).
+- `core/crates/ployz-model/src/domain/placement.rs`: `Region::of`, `Pool`, `ReplicaRowSpec::admits`.
+- `core/crates/ployz-core/src/service/eligibility.rs`: `Where`, `skips_pools` and `placement_eligibility` (rows, regions, and the pooled-Server skip).
 - `core/crates/ployz-core/src/rpc/container.rs`: `admit_placement`.
 - `core/crates/ployz-model/src/domain/spec/comparison.rs`: `compare_specs` (the model's own count of old replicas calls it too) and `compare_observed`.
 
 These the model copies, and they drift unless you keep them in step:
 
+- `core/crates/ployz-client/src/deploy/planning/volumes.rs`: `scope_requested` (`scoped`).
 - `core/crates/ployz-model/src/config/lowering.rs`: `lower_snapshot`'s `mode` total and the rest of the spec around `lower_placement`, which the model calls (`RegionPlacement::requested`).
 - `core/crates/ployz-client/src/deploy/exec/mod.rs`: `Switches::finished`, which asks for the `live_at` stamp only once every operation completed and there was one (`Verdict::live`).
 

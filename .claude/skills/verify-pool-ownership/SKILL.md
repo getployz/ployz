@@ -7,16 +7,17 @@ covers:
   - core/crates/ployzd-core/src/host_facts.rs: local_storage_at
   - core/crates/ployzd-core/src/installer/assess.rs: empty_device
   - core/crates/ployzd-core/src/installer/compensation.rs: install_or_compensate
-  - core/crates/ployzd-core/src/installer/host.rs: activate_units
+  - core/crates/ployzd-core/src/installer/host.rs: install_units, activate_units
   - core/crates/ployzd-core/src/installer/mod.rs: install_at, install_locked, map_admission_error
+  - core/crates/ployzd-core/src/installer/release.rs: install_binaries
   - core/crates/ployzd-core/src/installer/storage.rs: prepare_storage, create_device_pool, existing_device_pool, remember_device_pool
   - core/crates/ployzd-volplugin/src/machine_pool.rs: CONFIRMED_DEVICE_POOL_MARKER, DevicePoolFiles, choose, writable, one_usable, importable_names, scanned_on_this_line
   - core/crates/ployzd-volplugin/src/mutation.rs: MutationGate, try_mutation, try_installation
   - core/crates/ployzd-volplugin/src/volume_plugin/capacity.rs: prepare
-  - core/crates/ployzd-volplugin/src/volume_plugin/mirror.rs: first_pool
+  - core/crates/ployzd-volplugin/src/volume_plugin/mirror.rs: admit, first_pool
   - core/crates/ployzd-volplugin/src/volume_plugin/pool.rs: create, lock_mutation, one_usable, writable, inventory, admit, observe, recover, has_device_pool, has_held_a_pool, release
   - core/crates/ployzd-volplugin/src/volume_plugin/removal.rs: list, inspect, observed_pool, held_imported
-  - core/crates/ployzd-volplugin/src/volume_plugin/storage.rs: pool_or_gate, creation_gate
+  - core/crates/ployzd-volplugin/src/volume_plugin/storage.rs: admit_mutation, pool_or_gate, creation_gate
   - core/crates/ployzd-volplugin/src/volume_plugin/trash.rs: release_when_empty
   - core/crates/ployzd/src/main.rs: InstallArgs
 sync: bb9a2f35c20eb6237dc8833356ffedf2853ef2be
@@ -183,7 +184,7 @@ The fix keeps the marker's bytes and adds three parts. They are a design for a l
 2. With no importable `ployz-device` and no marker, `recover` reads the intent. It refuses while the intent's disk is missing or labelled. It removes an intent whose disk is present with no label, since `zpool create` never landed there, and goes on as the code does, but only for a caller that holds the installation gate's shared guard. List and Inspect hold none (`removal.rs:98-103`, `:70-71`), so for them `recover` leaves the intent and returns `Ok(None)`: their installer may still be before `zpool create`. `recover` imports a present labelled disk first (`pool.rs:472-480`) unless the `zpool import` scan does not list it. Within the bounds that is a List across `zpool create`: its `one_usable` ran before, its `recover` after it and before `remember_device_pool`, and the scan does not list an imported Pool (`the_fix_refuses_a_list_across_zpool_create`). A label the scan skips for another reason has no state in the model.
 3. With no Pool listed and no importable `ployz-device`, `local_storage` also reports `None` for an intent that still stands. For the marker it already does (e2420abca2).
 
-The fix needs no lock of its own, but it needs `recover` to know whether its caller holds the gate. A Volume create or copy holds the shared guard from before `recover` to after `create` (`pool.rs:134-143`, `mirror.rs:196-201`), so no installer runs while it reads an intent (`mutation.rs:77-81`). List and Inspect run while the installer does. If List cleared a stale-looking intent, it could do so while the installer is between the intent and `zpool create`; the installer would then label the disk and could stop before CONFIRMED, and a boot without the disk would bring finding 1 back (`the_fix_needs_list_to_leave_a_live_intent`). So in the product, `recover` (`pool.rs:446`) would take whether its caller holds the shared guard, and its clear would need it. `admit` (`:282-287`) passes it through, and `first_pool`, which reaches `recover` through `pool_or_gate` under the same guard (`mirror.rs:197`), passes yes.
+The fix needs no lock of its own, but it needs `recover` to know whether its caller holds the gate. A Volume create or copy holds the shared guard from before `recover` to after `create` (`pool.rs:134-143`, `mirror.rs:196-201`), so no installer runs while it reads an intent (`mutation.rs:77-81`). List and Inspect run while the installer does. If List cleared a stale-looking intent, it could do so while the installer is between the intent and `zpool create`; the installer would then label the disk and could stop before CONFIRMED, and a boot without the disk would bring finding 1 back (`the_fix_needs_list_to_leave_a_live_intent`). So in the product, `recover` (`pool.rs:446`) would take whether its caller holds the shared guard, and its clear would need it. `pool_or_gate` calls `recover` under that guard (`storage.rs:223`) and passes yes, for `create` and for `first_pool` (`mirror.rs:195`). `observe`, which List and Inspect read through, holds none and passes no (`:297`, `:304`).
 
 The model takes this rule rather than having List and Inspect take the shared guard. That other rule would let the rescan clear a stale intent. But a List holding the shared guard makes the installer's `try_installation` fail at once (`mutation.rs:79`), so an install (`installer::install_at`'s `try_installation`) or a new upgrade (`machine/local_machine/upgrade.rs:41`, through `try_exclusive_installation` in `machine/local_machine/turns.rs:512`, after the replay of an existing attempt at `upgrade.rs:32-36`) that starts during any rescan's List would fail. Settling an existing attempt still succeeds: `settle` ignores Busy (`installer/upgrade.rs:325`, `:335`). Also, List and Inspect would fail with "a Ployz installation or upgrade is active" during an install (`mutation.rs:26-27`).
 
@@ -222,7 +223,7 @@ Notes for the PR that ships the fix:
 - Check every reader of `observe_storage` (`inspect` in `machine/local_machine.rs`, `prepare_volumes` and `create_container_admitted` in `machine/local_machine/container.rs`), as for the marker. `None` makes the Machine's own container create refuse through `require_eligible` with `StorageUnobservable` (`prepare_volumes` in `container.rs`, `require_eligible` and `unknown_error` in `docker/lifecycle.rs`), where Ready let it through.
 - The stale-intent clear trusts the device the intent names. Name it by a stable ID, such as a `/dev/disk/by-id` path, so a renamed device is not read as present with no label.
 - Machines already in finding 1's state, with `ployz` beside an unimported `ployz-device`, have no intent and no marker, so the fix does not repair them.
-- `recover` gains a parameter saying whether the caller holds the installation gate's shared guard (`pool.rs:446`). `admit` passes it through (`:282-287`): `pool_or_gate`, which calls it only under `creation_gate`'s guard, passes yes, and List and Inspect pass no (`removal.rs:98-103`, `:70-71`). `first_pool` (`mirror.rs:197`) goes through `pool_or_gate`, so it passes yes. A new caller of either has to choose.
+- `recover` gains a parameter saying whether the caller holds the installation gate's shared guard (`pool.rs:446`). `pool_or_gate`, which calls it only under `creation_gate`'s guard, passes yes (`storage.rs:223`), and `create` and `first_pool` (`mirror.rs:195`) go through it. `observe` passes no (`pool.rs:297`, `:304`), for List and Inspect (`removal.rs:98-103`, `:70-71`). `PoolStorage::admit` (`pool.rs:282-287`) passes no too, since its callers hold no such guard. A new caller has to choose.
 - Under the fix, a `docker volume ls` or a rescan whose List runs `one_usable` before `zpool create` and `recover` before `remember_device_pool` answers with the intent's refusal, where the code as it is answers with no Volumes (`the_fix_refuses_a_list_across_zpool_create`). A List whose `recover` runs after `remember_device_pool` refuses on the marker under both: `a_list_across_the_install_refuses_beside_the_imported_device` shows it for the code as it is, and the same replay under `proposed()`, with `WriteIntent` added, took `RefusesOwned` in a round-1e scratch run, since the fix checks the marker before the intent. Either refusal ends at the next List while `ployz-device` stays imported, since that List's `one_usable` returns it.
 - While the intent's disk is missing, nothing on the Machine can tell an intent left before `zpool create` from one left after it, which is the case the fix refuses on. A rerun of `ployzd install --storage zfs:<device>` fails first, resolving the missing device (the `fs::canonicalize` call in `prepare_storage`). The ways out are to reattach the disk, after which the next gated caller clears the intent, or for the operator to delete the intent, accepting a root-backed Pool beside a label if `zpool create` had landed. An installer rerun that finds an intent from an earlier attempt with its disk present needs a rule too. The model runs one attempt, so it says nothing about that rerun.
 - Bet 3 says "A removal mark is the one persisted intent, finished by later admissions, never by a timer" (`core/DESIGN.md`). The intent file is a second one, finished the same way, by a later gated admission. The PR that ships the fix must amend bet 3 or argue why the file is not a persisted intent.
@@ -292,7 +293,7 @@ When a change intentionally alters how the installer records a device Pool, when
 
 1. Update the model function that copies the product function you changed, citing the file and function it copies, and the `reads_as` line that prints it:
    - `install_at`, `install_locked` and the `MutationGate` (`installer/mod.rs`, `mutation.rs`): `PoolOwnership::gated`, the `Assess` and `Request` arms.
-   - `install_binaries`, `install_units` and `activate_units` (`installer/mod.rs`, `installer/host.rs`): the `release` bit, set in the `Record` arm and in `init_states`, and where `actions` offers `Request` and `Observe`.
+   - `install_binaries`, `install_units` and `activate_units` (`installer/release.rs`, `installer/host.rs`): the `release` bit, set in the `Record` arm and in `init_states`, and where `actions` offers `Request` and `Observe`.
    - `prepare_storage`'s named-device path and `create_device_pool` (`installer/storage.rs`): the `Assess`, `ZpoolCreate`, `Verify` and `Record` arms of `PoolOwnership::step`, and `installer_step`.
    - `existing_device_pool`: the `Assess` and `Verify` arms, and `InstallerStops` after `zpool create`.
    - `VolumeStorage::create`, `lock_mutation` and copy's `admit` and `first_pool`: the `Request` arm; `pool_or_gate`'s ungated `one_usable`: the `Probe` arm; `creation_gate`: the `Gate` arm, and when `actions` offers each.
@@ -353,16 +354,16 @@ Each model step is a copy of code at the sync commit. Reread these when a diff t
 - `core/crates/ployzd-core/src/installer/mod.rs`: `install_at`, `install_locked` and `map_admission_error`.
 - `core/crates/ployzd-core/src/installer/compensation.rs`: `install_or_compensate`, the upgrade's caller of `install_locked`.
 - `core/crates/ployzd-core/src/installer/assess.rs`: `empty_device`.
-- `core/crates/ployzd-core/src/installer/host.rs`: `activate_units`.
+- `core/crates/ployzd-core/src/installer/host.rs`: `install_units` and `activate_units`, and `installer/release.rs`: `install_binaries`: the `release` bit.
 - `core/crates/ployzd/src/main.rs`: `InstallArgs`, for `ployzd install`'s `--storage` default.
 - `core/crates/ployzd-core/src/docker/observe.rs`: `RESCAN_INTERVAL`, `ContainerRuntime::observing`, `watch_docker_events` and `sync_volume_observations`: the rescan's period, which the model has no clock for, and the List each rescan runs.
 - `core/crates/ployzd-volplugin/src/volume_plugin/removal.rs`: `list`, `inspect`, `observed_pool` and `held_imported`, which run `observe` without the installation gate.
 - `core/crates/ployzd-volplugin/src/mutation.rs`: `MutationGate::try_installation` and `try_mutation`.
 - `core/crates/ployzd-core/src/installer/storage.rs`: `prepare_storage`'s named-device path, `create_device_pool`, `existing_device_pool` and `remember_device_pool`.
 - `core/crates/ployzd-volplugin/src/volume_plugin/pool.rs`: `VolumeStorage::create`, `lock_mutation`, `one_usable`, `writable`, `inventory`, `admit`, `observe`, `recover`'s no-backing branch, `has_device_pool`, `has_held_a_pool`, `create` and `release`.
-- `core/crates/ployzd-volplugin/src/volume_plugin/storage.rs`: `pool_or_gate`, `creation_gate`.
+- `core/crates/ployzd-volplugin/src/volume_plugin/storage.rs`: `admit_mutation`, `pool_or_gate`, `creation_gate`.
 - `core/crates/ployzd-volplugin/src/volume_plugin/capacity.rs`: `prepare`, and `trash.rs`: `release_when_empty`, the other callers of `creation_gate`.
-- `core/crates/ployzd-volplugin/src/volume_plugin/mirror.rs`: `first_pool`.
+- `core/crates/ployzd-volplugin/src/volume_plugin/mirror.rs`: `admit` and `first_pool`.
 - `core/crates/ployzd-volplugin/src/machine_pool.rs`: `choose`, `writable`, `one_usable`, `importable_names`, `scanned_on_this_line`, `DevicePoolFiles` (with `has_held_a_pool`) and `CONFIRMED_DEVICE_POOL_MARKER`.
 - `core/crates/ployz-core/src/machine_layout.rs`: `machine_pool_file` and `device_pool_marker`.
 - `core/crates/ployzd-core/src/host_facts.rs`: `local_storage_at`.
