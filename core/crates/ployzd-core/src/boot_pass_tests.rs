@@ -437,23 +437,23 @@ mod alone {
     }
 
     #[test]
-    fn a_joiner_whose_bootstrap_peers_were_all_removed() {
+    fn a_joiner_whose_join_peers_were_all_removed() {
         let cluster = Cluster::new();
         let local = &cluster.local.id;
         let gone = MachineId::random();
-        let bootstrap = [cluster.peer.id, gone];
+        let join_peers = [cluster.peer.id, gone];
         let only_local = list(&[&cluster.local], Vec::new());
 
         assert!(alone(
             &only_local,
             local,
-            &bootstrap,
-            &BTreeSet::from(bootstrap)
+            &join_peers,
+            &BTreeSet::from(join_peers)
         ));
         assert!(!alone(
             &only_local,
             local,
-            &bootstrap,
+            &join_peers,
             &BTreeSet::from([gone])
         ));
         assert!(!alone(
