@@ -11,6 +11,9 @@ pub struct Schedule {
     pub day: Duration,
     pub week: Duration,
     pub month: Duration,
+    /// How long before its period ends a backup is due. Checks an hour apart reach a Volume
+    /// sooner or later in their pass, so one can come just short of an hour after the last.
+    pub early: Duration,
     pub hourly_kept: Duration,
     pub daily_kept: Duration,
     pub weekly_kept: Duration,
@@ -24,6 +27,7 @@ impl Schedule {
         day: DAY,
         week: Duration::from_secs(7 * 24 * 60 * 60),
         month: Duration::from_secs(30 * 24 * 60 * 60),
+        early: Duration::from_secs(10 * 60),
         hourly_kept: Duration::from_secs(2 * 24 * 60 * 60),
         daily_kept: Duration::from_secs(7 * 24 * 60 * 60),
         weekly_kept: Duration::from_secs(28 * 24 * 60 * 60),
@@ -76,7 +80,7 @@ pub fn due(schedule: &Schedule, newest: &Newest, now: SystemTime) -> Option<Tier
     let older = |since: Option<SystemTime>, period: Duration| {
         since.is_none_or(|since| {
             now.duration_since(since)
-                .is_ok_and(|elapsed| elapsed >= period)
+                .is_ok_and(|elapsed| elapsed + schedule.early >= period)
         })
     };
     if older(newest.at_least(Tier::Weekly), schedule.week) {
@@ -373,6 +377,56 @@ mod tests {
             ),
             Ok(Accept::Take)
         );
+    }
+
+    #[test]
+    fn hourly_checks_that_reach_a_volume_unevenly_take_every_backup_once() {
+        let schedule = Schedule::FIXED;
+        let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_765_000_000);
+        let mut newest = Newest::default();
+        let mut taken = Vec::new();
+        for check in 0..24 * 36 {
+            let into_the_pass = Duration::from_secs(
+                [265, 9, 41, 8, 0, 130]
+                    .into_iter()
+                    .cycle()
+                    .nth(check)
+                    .unwrap(),
+            );
+            let now = start + HOUR * u32::try_from(check).unwrap() + into_the_pass;
+            let tier = due(&schedule, &newest, now).unwrap();
+            let kept = match tier {
+                Tier::Hourly => &mut newest.hourly,
+                Tier::Daily => &mut newest.daily,
+                Tier::Weekly => &mut newest.weekly,
+                Tier::Monthly => &mut newest.monthly,
+            };
+            *kept = Some(now);
+            if tier != Tier::Hourly {
+                taken.push((check, tier));
+            }
+            for restarted in [1, 30, 49] {
+                assert_eq!(
+                    due(
+                        &schedule,
+                        &newest,
+                        now + Duration::from_secs(60 * restarted)
+                    ),
+                    None
+                );
+            }
+        }
+        let expected: Vec<_> = (0..36)
+            .map(|day| {
+                let tier = match day {
+                    0 | 35 => Tier::Monthly,
+                    _ if day % 7 == 0 => Tier::Weekly,
+                    _ => Tier::Daily,
+                };
+                (day * 24, tier)
+            })
+            .collect();
+        assert_eq!(taken, expected);
     }
 
     #[test]
