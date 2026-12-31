@@ -11,9 +11,7 @@ pub struct Schedule {
     pub day: Duration,
     pub week: Duration,
     pub month: Duration,
-    /// How long before its period ends a backup is due. Checks an hour apart reach a Volume
-    /// sooner or later in their pass, so one can come just short of an hour after the last.
-    pub early: Duration,
+    pub check_jitter: Duration,
     pub hourly_kept: Duration,
     pub daily_kept: Duration,
     pub weekly_kept: Duration,
@@ -27,7 +25,7 @@ impl Schedule {
         day: DAY,
         week: Duration::from_secs(7 * 24 * 60 * 60),
         month: Duration::from_secs(30 * 24 * 60 * 60),
-        early: Duration::from_secs(10 * 60),
+        check_jitter: Duration::from_secs(10 * 60),
         hourly_kept: Duration::from_secs(2 * 24 * 60 * 60),
         daily_kept: Duration::from_secs(7 * 24 * 60 * 60),
         weekly_kept: Duration::from_secs(28 * 24 * 60 * 60),
@@ -80,7 +78,7 @@ pub fn due(schedule: &Schedule, newest: &Newest, now: SystemTime) -> Option<Tier
     let older = |since: Option<SystemTime>, period: Duration| {
         since.is_none_or(|since| {
             now.duration_since(since)
-                .is_ok_and(|elapsed| elapsed + schedule.early >= period)
+                .is_ok_and(|elapsed| elapsed + schedule.check_jitter >= period)
         })
     };
     if older(newest.at_least(Tier::Weekly), schedule.week) {
