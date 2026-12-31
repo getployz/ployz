@@ -15,6 +15,23 @@ use tracing::{debug, trace, warn};
 
 use super::IpFamily;
 
+#[cfg(target_os = "linux")]
+mod route;
+
+fn send_direct(
+    socket: &tokio::net::UdpSocket,
+    state: &noq_udp::UdpSocketState,
+    transmit: &Transmit<'_>,
+) -> io::Result<()> {
+    // Drop just this datagram. A socket error could take down unrelated
+    // paths sharing the endpoint, including a working relay connection.
+    #[cfg(target_os = "linux")]
+    if !route::allowed(socket, transmit) {
+        return Ok(());
+    }
+    state.send(socket.into(), transmit)
+}
+
 /// Wrapper around a tokio UDP socket.
 #[derive(Debug)]
 pub struct UdpSocket {
@@ -344,7 +361,7 @@ impl UdpSocket {
             };
             let (socket, state) = guard.try_get_connected()?;
 
-            let res = socket.try_io(Interest::WRITABLE, || state.send(socket.into(), transmit));
+            let res = socket.try_io(Interest::WRITABLE, || send_direct(socket, state, transmit));
 
             match res {
                 Ok(()) => return Ok(()),
@@ -375,7 +392,7 @@ impl UdpSocket {
                 }
                 Poll::Ready(Ok(())) => {
                     let res =
-                        socket.try_io(Interest::WRITABLE, || state.send(socket.into(), transmit));
+                        socket.try_io(Interest::WRITABLE, || send_direct(socket, state, transmit));
                     if let Err(err) = res {
                         if err.kind() == io::ErrorKind::WouldBlock {
                             continue;
@@ -983,7 +1000,7 @@ impl UdpSender {
             result?;
 
             let (socket, state) = guard.try_get_connected()?;
-            let result = socket.try_io(Interest::WRITABLE, || state.send(socket.into(), transmit));
+            let result = socket.try_io(Interest::WRITABLE, || send_direct(socket, state, transmit));
 
             match result {
                 // We thought the socket was writable, but it wasn't, then retry so that either another
@@ -1004,7 +1021,7 @@ impl UdpSender {
         match self.socket.socket.try_read() {
             Ok(guard) => {
                 let (socket, state) = guard.try_get_connected()?;
-                socket.try_io(Interest::WRITABLE, || state.send(socket.into(), transmit))
+                socket.try_io(Interest::WRITABLE, || send_direct(socket, state, transmit))
             }
             Err(TryLockError::Poisoned(e)) => panic!("socket lock poisoned: {e}"),
             Err(TryLockError::WouldBlock) => {
@@ -1041,7 +1058,7 @@ impl Future for SendFutNoq<'_, '_> {
                 }
                 Poll::Ready(Ok(())) => {
                     let res = socket.try_io(Interest::WRITABLE, || {
-                        state.send(socket.into(), self.transmit)
+                        send_direct(socket, state, self.transmit)
                     });
 
                     if let Err(err) = res {
