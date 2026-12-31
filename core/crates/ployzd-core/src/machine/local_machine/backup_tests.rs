@@ -332,6 +332,7 @@ async fn store_backups(
     volume: VolumeOrigin,
     uploads: u64,
     bounds: u64,
+    first_chunks: usize,
 ) {
     use ployz_core::backup::{Catalog, CatalogEntry, Manifest, ManifestDigest, Tier};
     use uuid::Uuid;
@@ -348,7 +349,7 @@ async fn store_backups(
             base: None,
             record: RecordDigest::of_body("{}"),
             bound: bounds + upload,
-            chunks: vec![1],
+            chunks: vec![1; if upload == 0 { first_chunks } else { 1 }],
         };
         let sealed = keys.seal(&manifest).unwrap();
         listed.push(CatalogEntry {
@@ -390,7 +391,7 @@ async fn an_unreadable_backup_or_catalog_hides_and_shifts_no_other_in_the_listin
         (empty, 0, 300),
         (last, 4, 400),
     ] {
-        store_backups(&bucket, &keys, volume, uploads, bounds).await;
+        store_backups(&bucket, &keys, volume, uploads, bounds, 1).await;
     }
     bucket.delete(&manifest_key(first, 0)).await.unwrap();
     bucket
@@ -428,9 +429,9 @@ async fn an_unreadable_backup_or_catalog_hides_and_shifts_no_other_in_the_listin
 async fn a_listing_takes_as_long_as_the_bucket_keeps_answering() {
     let keys = SealingKey::generate().backup_keys();
     let volume = VolumeOrigin::from_bytes([1; 32]);
-    let backups = async |each| {
-        let bucket = Bucket::in_memory_reading_in(each);
-        store_backups(&bucket, &keys, volume, 100, 100).await;
+    let backups = async |each, byte, first_chunks| {
+        let bucket = Bucket::in_memory_reading_in(each, byte);
+        store_backups(&bucket, &keys, volume, 24, 100, first_chunks).await;
         let listed = listed_volumes(&bucket, &keys).await?;
         Ok::<_, BucketError>(
             listed
@@ -439,10 +440,13 @@ async fn a_listing_takes_as_long_as_the_bucket_keeps_answering() {
                 .sum::<usize>(),
         )
     };
+    let [steady, silent] = [3, 60].map(Duration::from_secs);
 
-    assert_eq!(backups(Duration::from_secs(2)).await.unwrap(), 100);
+    assert_eq!(backups(steady, Duration::ZERO, 1).await.unwrap(), 24);
+    let slow_first = backups(steady, Duration::from_micros(500), 8000).await;
+    assert_eq!(slow_first.unwrap(), 24);
     assert!(matches!(
-        backups(Duration::from_secs(60)).await,
+        backups(silent, Duration::ZERO, 1).await,
         Err(BucketError::Unanswered)
     ));
 }
