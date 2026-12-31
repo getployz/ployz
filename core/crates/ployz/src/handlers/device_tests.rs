@@ -259,8 +259,10 @@ fn join_of(joiner: char) -> JoinApproval {
 async fn a_waiting_join_is_found_while_another_server_never_answers() {
     let join = join_of('4');
     let held = join.clone();
+    let entry_asked = std::sync::Arc::new(std::sync::OnceLock::new());
+    let asked = entry_asked.clone();
     let (mut client, server) = routed(&['1', '2', '3'], move |rpc| {
-        let held = held.clone();
+        let (held, asked) = (held.clone(), asked.clone());
         async move {
             let target = rpc
                 .metadata()
@@ -296,13 +298,18 @@ async fn a_waiting_join_is_found_while_another_server_never_answers() {
                 RpcRequestBody::PendingJoins(_) if target.starts_with('2') => {
                     std::future::pending().await
                 }
-                RpcRequestBody::PendingJoins(_) => RpcResponse::from(ployz_core::PendingJoins {
-                    joins: (target.starts_with('3'))
-                        .then_some(held)
-                        .into_iter()
-                        .collect(),
-                    ..Default::default()
-                }),
+                RpcRequestBody::PendingJoins(_) => {
+                    if target.starts_with('1') {
+                        asked.set(tokio::time::Instant::now()).unwrap();
+                    }
+                    RpcResponse::from(ployz_core::PendingJoins {
+                        joins: (target.starts_with('3'))
+                            .then_some(held)
+                            .into_iter()
+                            .collect(),
+                        ..Default::default()
+                    })
+                }
                 other => panic!("unexpected request {other:?}"),
             };
             Ok(Response::new(response.encode().unwrap()))
@@ -311,9 +318,10 @@ async fn a_waiting_join_is_found_while_another_server_never_answers() {
     .await;
     let reach = Reach::of(&mut client).await.unwrap();
     let code = join.code();
+    let started = tokio::time::Instant::now();
     let looked = tokio::time::timeout(
         std::time::Duration::from_secs(15),
-        waiting_joins(&client, &reach, &code),
+        waiting_joins(&client, reach, &code),
     );
     let (found, gaps) = looked.await.expect("a silent Server held the read");
     server.abort();
@@ -322,6 +330,11 @@ async fn a_waiting_join_is_found_while_another_server_never_answers() {
         .collect();
     assert_eq!(found, [(id('3'), join)]);
     assert_eq!(gaps.listed(), "machine-2");
+    let entry_waited = *entry_asked.get().unwrap() - started;
+    assert!(
+        entry_waited < std::time::Duration::from_secs(1),
+        "the entry waited {entry_waited:?} behind the silent Server"
+    );
 }
 
 async fn approve_everywhere(client: &mut Client) -> Result<Settled, Error> {

@@ -7,8 +7,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CRATES = [f"core/crates/{crate}/src/*.rs" for crate in ("ployz", "ployz-client", "ployz-connect", "ployz-sdk")]
 TEST_FILE = re.compile(r"(_tests?\.rs|/tests\.rs|/test_support\.rs)$|/tests/|_tests/")
-LOOP = re.compile(r"^[ \t]*(?:'\w+: )?for\s+[^;{}]+?\s+in\s+[^;]*?\{\n", re.M)
+LOOP = re.compile(r"^[ \t]*(?:'\w+: )?for\s+([^;{}]+?)\s+in\s+[^;]*?\{\n", re.M)
 ASK = re.compile(r"\bCall::(?:target_read(?:_once)?\(|\w+\(\)\s*\.to(?:ward)?\()|\.supports\(\s*Some\(|\.open_stream::<")
+ASKS_NAMED = (r"(?:\bCall::target_read(?:_once)?\(|\bCall::\w+\(\)\s*\.to(?:ward)?\(|\.supports\(\s*Some\(|\bfleet\s*\.copies\()"
+              r"\s*[&*]*(?:%s)\b")
 ASYNC_BLOCK = re.compile(r"\basync move (?=\{)")
 FIX = ("asks one Server, waits, then asks the next, so a Server that is off holds up the rest. Ask them at once with "
        "ployz_connect::cluster::fan_out, or .buffered(n) when the order of answers matters. A loop that must go one at "
@@ -48,7 +50,9 @@ def loops(text):
     text = re.split(r"#\[cfg\(test\)\]\s*mod \w+ \{", text)[0]
     for loop in LOOP.finditer(text):
         body = outside_async_move_blocks(text[loop.end():block_end(text, loop.end() - 2)])
-        if "MachineTarget::" in body and ASK.search(body) and ".await" in body:
+        named = "|".join(re.findall(r"\b[a-z_]\w*", loop[1]))
+        builds_target = "MachineTarget::" in body and ASK.search(body)
+        if (builds_target or (named and re.search(ASKS_NAMED % named, body))) and ".await" in body:
             yield text.count("\n", 0, loop.start()) + 1, function_at(text, loop.start())
 
 

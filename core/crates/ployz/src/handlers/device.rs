@@ -221,7 +221,8 @@ struct WaitingJoin {
     first_key: Option<ployz_core::FirstKeyHint>,
 }
 
-async fn waiting_joins(client: &Client, reach: &Reach, code: &str) -> (Vec<WaitingJoin>, Gaps) {
+async fn waiting_joins(client: &Client, reach: Reach, code: &str) -> (Vec<WaitingJoin>, Gaps) {
+    let reach = reach.entry_with_the_rest();
     let (answers, gaps) = reach
         .fan_out(|machine_id| {
             let client = client.clone();
@@ -269,7 +270,7 @@ async fn approve_waiting_join(
         reach.asked = reach.entry.into_iter().collect();
         reach.silent.clear();
     }
-    let (mut matching, gaps) = waiting_joins(&client, &reach, code).await;
+    let (mut matching, gaps) = waiting_joins(&client, reach, code).await;
     let [
         WaitingJoin {
             admitting,
@@ -872,6 +873,14 @@ impl Reach {
             }
         }
         (joined, listed.failures)
+    }
+
+    /// For a read, which can't close this CLI's own path as a Device change can.
+    fn entry_with_the_rest(self) -> Self {
+        Self {
+            entry: None,
+            ..self
+        }
     }
 
     pub(super) async fn fan_out<T, F, Fut>(&self, call: F) -> (Vec<(MachineId, T)>, Gaps)

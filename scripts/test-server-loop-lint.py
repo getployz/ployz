@@ -16,6 +16,22 @@ async fn of(&self) {
     }
 }
 """
+ONE_TARGET_AT_A_TIME = """
+async fn of(&self) {
+    for target in &self.targets {
+        self.client.call_shared::<op::Inspect>(request, Call::target_read_once(target)).await;
+    }
+}
+"""
+THROUGH_THE_FLEET = """
+async fn no_copies<F: Fleet>(fleet: &F) {
+    for machine in every {
+        let Ok(inventory) = fleet.copies(*machine, lease).await else {
+            continue;
+        };
+    }
+}
+"""
 AT_ONCE = """
 async fn of(&self) {
     for server in &self.servers {
@@ -43,7 +59,8 @@ def problems(text, allowed=None):
 
 class ServerLoopLintTest(unittest.TestCase):
     def test_a_loop_that_waits_for_each_server_fails(self):
-        self.assertEqual(len(problems(ONE_AT_A_TIME)), 1)
+        for loop in (ONE_AT_A_TIME, ONE_TARGET_AT_A_TIME, THROUGH_THE_FLEET):
+            self.assertEqual(len(problems(loop)), 1, loop)
 
     def test_reads_at_once_one_server_asked_twice_and_tests_pass(self):
         self.assertEqual(problems(AT_ONCE), [])
