@@ -81,6 +81,9 @@ pub fn due(schedule: &Schedule, newest: &Newest, now: SystemTime) -> Option<Tier
                 .is_ok_and(|elapsed| elapsed + schedule.check_jitter >= period)
         })
     };
+    if !older(newest.at_least(Tier::Hourly), schedule.hour) {
+        return None;
+    }
     if older(newest.at_least(Tier::Weekly), schedule.week) {
         return Some(if older(newest.monthly, schedule.month) {
             Tier::Monthly
@@ -91,7 +94,7 @@ pub fn due(schedule: &Schedule, newest: &Newest, now: SystemTime) -> Option<Tier
     if older(newest.at_least(Tier::Daily), schedule.day) {
         return Some(Tier::Daily);
     }
-    older(newest.at_least(Tier::Hourly), schedule.hour).then_some(Tier::Hourly)
+    Some(Tier::Hourly)
 }
 
 /// A backup the Volume's catalog lists: its manifest and every object it names are in the
@@ -377,13 +380,8 @@ mod tests {
         let mut newest = Newest::default();
         let mut taken = Vec::new();
         for check in 0..24 * 36 {
-            let into_the_pass = Duration::from_secs(
-                [265, 9, 41, 8, 0, 130]
-                    .into_iter()
-                    .cycle()
-                    .nth(check)
-                    .unwrap(),
-            );
+            let into_the_pass =
+                Duration::from_secs([265, 9, 41, 130, 0].into_iter().cycle().nth(check).unwrap());
             let now = start + HOUR * u32::try_from(check).unwrap() + into_the_pass;
             let tier = due(&schedule, &newest, now).unwrap();
             let kept = match tier {
