@@ -570,7 +570,7 @@ impl Settings {
             (
                 self.control == Control::OwnHeadWins && fact.author == server,
                 fact.generation,
-                (self.head_read == HeadRead::Rule).then(|| fact.pick()),
+                self.head_read == HeadRead::Rule && fact.clears(),
                 fact.author,
                 *id,
             )
@@ -1147,7 +1147,7 @@ impl Model for Settings {
                                 state.frontier(one) != state.frontier(other)
                                     || model.counted_heads(state, one)
                                         != model.counted_heads(state, other)
-                                    || model.read(state, one) == model.read(state, other)
+                                    || model.newest(state, one) == model.newest(state, other)
                             })
                         })
                     },
