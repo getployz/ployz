@@ -5,19 +5,21 @@ covers:
   - core/crates/ployz-client/src/deploy.rs: PlanError::blocked_kind
   - core/crates/ployz-client/src/deploy/exec/mod.rs: Switches::finished
   - core/crates/ployz-client/src/deploy/planning.rs: preview_deploy, plan_operations, assemble_plan, plan_one_service, place_service, spread_machines, eligible_machines, placement_error, configured_regions
-  - core/crates/ployz-client/src/deploy/planning/placement.rs: Spread, Quota, select_replicated, plan_replicated, withdraw, remove_unused
+  - core/crates/ployz-client/src/deploy/planning/placement.rs: Spread, Quota, select_replicated, plan_replicated, withdraw, remove_unused, container_fate, InPlaceUpdaters
   - core/crates/ployz-client/src/deploy/planning/volumes.rs: refuse_volume_conflicts, shared_elsewhere, reserve_shared, place, constrain_candidates, planned_volume_constraints
+  - core/crates/ployz-core/src/rpc/container.rs: admit_placement
   - core/crates/ployz-core/src/service/eligibility.rs: Where
   - core/crates/ployz-model/src/config/lowering.rs: lower_snapshot, lower_placement
   - core/crates/ployz-model/src/domain/deploy.rs: DeployPreview::waits, WaitingReplicas, RegionWait, RowWait
   - core/crates/ployz-model/src/domain/placement.rs: Pool, ReplicaRowSpec::admits
+  - core/crates/ployz-model/src/domain/spec/comparison.rs: compare_specs, compare_observed
 removed:
   - core/crates/ployz-store/src/deployment/history.rs
   - core/crates/ployz-store/src/deployment/mod.rs
   - core/crates/ployz-store/src/deployment/outcomes.rs
   - core/crates/ployz-store/src/deployment/record.rs
   - core/crates/ployz-store/src/rules.rs
-sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
+sync: bb9a2f35c20eb6237dc8833356ffedf2853ef2be
 ---
 
 # Verify region placement
@@ -42,7 +44,7 @@ About 55 s warm on four threads (`plain_holds_but_for_its_findings` alone is abo
 
 It is green when all ten tests pass:
 
-- `plain_holds_but_for_its_findings`, `volume_holds_but_for_its_findings` and `shared_holds_but_for_its_findings` check every state of a scenario. Each property holds, except the ones its test names as findings, which must fail. Each outcome in `REACHED` must be reached, except the ones the test names as unreached in that scenario. Each prints its state count: about 241,200, 36,600 and 11,100.
+- `plain_holds_but_for_its_findings`, `volume_holds_but_for_its_findings` and `shared_holds_but_for_its_findings` check every state of a scenario. Each property holds, except the ones its test names as findings, which must fail. Each outcome in `REACHED` must be reached, except the ones the test names as unreached in that scenario. Each prints its state count: about 237,400, 35,600 and 11,000.
 - One test per finding replays a fixed schedule with `follow` and asserts that its last Deploy breaks the property. It prints the schedule as a story.
 - `nothing_applied_needs_the_partial_wait` sets `Broken::all_waiting_needs_unattempted`, the Store's `all_waiting` before R5's fix in 2e3364db24, and expects "a Deploy that changed nothing on the Servers and left a Wait reads nothing applied and does not move Live" to fail.
 
@@ -148,9 +150,9 @@ Each property that holds on the shipped code was seen failing on a scratch chang
 
 | Scratch change | Fails |
 | --- | --- |
-| `Spread::hold` keeps no Container in a waiting region's place (drop `kept.extend(in_its_place ...)`) | "never fewer running replicas" (Plain), the label-change removal property (Volume) |
+| `Spread::hold` keeps no Container in a waiting region's place (drop `kept.extend(in_its_place ...)`) | "never fewer running replicas" (Plain, Volume), "with only pools changed" (Plain), the label-change removal property (Volume) |
 | `Spread::hold` names every waiting region (`if settled < share.count` to `if true`) | "a Wait names only regions still short" |
-| `select_replicated` loses its holder-first round (`rounds` always `&[false]`) | the met-region property |
+| `select_replicated` loses its holder-first round (`holders` always `&[false]`) | the met-region property |
 | `PlanError::blocked_kind` returns Refusal for every error | "refused only when ... can never meet" |
 | `Spread::wait_for` puts every counted region in `waiting` | "waits only while a Server or label it needs is missing" |
 | Both Volume pins removed (above) | "runs only on the Volume writer's Server" |
@@ -162,9 +164,12 @@ Each property that holds on the shipped code was seen failing on a scratch chang
 | `plan_one_service` returns an empty plan for one count of 2 with a constraint and 2 running | the shortfall property (Plain), as fsn stays at 1 of 2 with no Wait |
 | `outside_region` returns `VolumeServerTakesNoServices` in place of `VolumeOutsideRegion`, while `one` takes services | the shortfall property (Volume) |
 | `shared_elsewhere` refuses whenever the Volume is outside the Service's region, with no sharer kept elsewhere (drop `&& plan.kept_elsewhere(name, region)`) | "refused only when ... can never meet" (Shared), "a Refusal clears only with a config change" (Volume) |
+| `InPlaceUpdaters::recounts` is true for every kept replica on a Server that can take a count in place | "repeat is a no-op" (Volume, Shared) |
+| No Service skips pooled Servers (`skips_pools` returns false) | "starts no copy on a pooled Server but a row's" (Plain) |
+| `ReplicaRowSpec::admits` ignores the pool | "starts a pooled row's copies only on the pooled Servers" and the shortfall property (Plain) |
 | `Broken::all_waiting_needs_unattempted` in the model | "reads nothing applied and does not move Live" |
 
-The other six fail on the shipped code. The stale-spec break now also fails the shortfall property in Volume, since a replacement left on the old version leaves its region short.
+The other six fail on the shipped code. The stale-spec break also fails the shortfall property in every scenario, since a replacement left on the old version leaves its region short.
 
 ## Keep the model in step
 
@@ -180,19 +185,21 @@ When a change alters region placement on purpose:
 
 Bounds: three Servers, two regions plus none, one pool and at most one row (with only a pool, never labels or `without`), up to two Services, counts up to 2 in a region and 3 in all, one Volume with its writer fixed on `one`, one version bump per Service, and 4 changes (3 in Shared) per path. A bug that needs more of any of these is invisible.
 
-Out of scope: execution failures, health checks and rollbacks (every operation completes); Bridge endpoint capacity (unbounded) and host ports (none); Global Services; dependencies between Services; a Server that doesn't answer or is Down; Drains; Volume moves; a Deploy by name; Interactive (non-runner) previews; an Ingress or hostname; the CLI and dashboard wording of a Wait. A green model says nothing about them.
+Out of scope: execution failures, health checks and rollbacks (every operation completes); Bridge endpoint capacity (unbounded) and host ports (none); Global Services; dependencies between Services; a Server that doesn't answer or is Down; Drains; Volume moves; a Volume a Deploy fills from a snapshot or a backup (`birth`); Services only tidied (`PlanOptions::tidied`, which removes the replaced copies a Deploy that failed left, and here none fails) or started again after every Server that ran them stopped answering (`PlanOptions::returning`); a Server too old to record a new count, placement or limits in place (every Server advertises those capabilities); a Deploy by name; Interactive (non-runner) previews; an Ingress or hostname; the CLI and dashboard wording of a Wait. A green model says nothing about them.
 
 ## Coverage
 
 The model calls these as they are, so a change to them is checked as written. Reread them when a diff touches them, to see whether a property's meaning moved:
 
 - `core/crates/ployz-client/src/deploy/planning.rs`: `preview_deploy`, `plan_operations`, `assemble_plan` (the errors it blocks), `plan_one_service`, `place_service`, `spread_machines`, `eligible_machines`, `placement_error`, `configured_regions`.
-- `core/crates/ployz-client/src/deploy/planning/placement.rs`: `Spread` (`of`, `wait_for`, `hold`, `standing`, `replicas`, `supplied`), `Quota`, `select_replicated`, `plan_replicated`, `withdraw`, `remove_unused`.
+- `core/crates/ployz-client/src/deploy/planning/placement.rs`: `Spread` (`of`, `wait_for`, `hold`, `standing`, `replicas`, `supplied`), `Quota`, `select_replicated`, `plan_replicated`, `withdraw`, `remove_unused`, `container_fate`, `InPlaceUpdaters` (which kept replicas change in place, a new count included; a new capability it reads must be added to `RegionPlacement::snapshot`).
 - `core/crates/ployz-client/src/deploy/planning/volumes.rs`: `refuse_volume_conflicts`, `shared_elsewhere`, `reserve_shared`, `place`, `constrain_candidates`, `planned_volume_constraints`.
 - `core/crates/ployz-client/src/deploy.rs`: `PlanError::blocked_kind`.
 - `core/crates/ployz-model/src/domain/deploy.rs`: `DeployPreview::waits`, `WaitingReplicas`, `RegionWait`, `RowWait`.
 - `core/crates/ployz-model/src/domain/placement.rs`: `Pool`, `ReplicaRowSpec::admits`.
 - `core/crates/ployz-core/src/service/eligibility.rs`: `Where` (rows, and the pooled-Server skip).
+- `core/crates/ployz-core/src/rpc/container.rs`: `admit_placement`.
+- `core/crates/ployz-model/src/domain/spec/comparison.rs`: `compare_specs` (the model's own count of old replicas calls it too) and `compare_observed`.
 
 These the model copies, and they drift unless you keep them in step:
 
