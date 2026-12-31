@@ -1040,6 +1040,10 @@ impl Transport for Pool {
             })
             .encode()
             .map_err(|_| AskError)?;
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "a pooled long poll, whose caller bounds each read"
+            )]
             let mut client = MachineRpcClient::new(lease.channel.clone());
             let answered = client
                 .read_routed_copies(tonic::Request::new(payload))

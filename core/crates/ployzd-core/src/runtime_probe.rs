@@ -238,10 +238,12 @@ impl Dialer {
             return false;
         };
         let call = async {
-            match MachineRpcClient::new(channel)
-                .read_cluster_name(payload)
-                .await
-            {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "keeps its connection between pings, each under the timeout below"
+            )]
+            let mut client = MachineRpcClient::new(channel);
+            match client.read_cluster_name(payload).await {
                 Ok(_) => true,
                 // A status the daemon sent carries no source; the client's own
                 // transport failures (refused, reset, unreachable) do.

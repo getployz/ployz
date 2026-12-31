@@ -28,6 +28,8 @@ const INVENTORY_WAIT: Duration = Duration::from_secs(3);
 pub(crate) enum PeerError {
     #[error("could not reach the peer")]
     Connect(#[from] tonic::transport::Error),
+    #[error("the peer didn't answer in time")]
+    TimedOut,
     #[error("the peer refused the request")]
     Rpc(#[from] tonic::Status),
     #[error("the peer's answer did not decode")]
@@ -40,7 +42,7 @@ impl PeerError {
     /// The peer gave no answer, as when its Server is off or cut off.
     fn is_silence(&self) -> bool {
         match self {
-            Self::Connect(_) => true,
+            Self::Connect(_) | Self::TimedOut => true,
             Self::Rpc(status) => status.code() == tonic::Code::Unavailable,
             Self::Codec(_) | Self::Inventory => false,
         }
@@ -78,14 +80,25 @@ pub(crate) fn proven_copy(view: VolumeCopyView) -> Result<Option<VolumeCopy>, Er
     Ok(view.copy)
 }
 
-/// A lazy client for `owner`'s Machine API on the private mesh. Each caller bounds
-/// its own read and stops it when the record no longer accepts `owner`.
-pub(crate) fn owner_client(
-    owner: &Machine,
-) -> Result<MachineRpcClient<Channel>, tonic::transport::Error> {
-    let address = SocketAddr::new(IpAddr::V6(owner.management_address().0), MACHINE_API_PORT);
+pub(crate) async fn ask<T, F>(
+    address: ManagementAddress,
+    wait: Duration,
+    read: impl FnOnce(MachineRpcClient<Channel>) -> F,
+) -> Result<T, PeerError>
+where
+    F: Future<Output = Result<T, PeerError>>,
+{
+    let address = SocketAddr::new(IpAddr::V6(address.0), MACHINE_API_PORT);
     let channel = Endpoint::from_shared(format!("http://{address}"))?.connect_lazy();
-    Ok(MachineRpcClient::new(channel).max_decoding_message_size(MACHINE_RPC_MESSAGE_SIZE_LIMIT))
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one client for a peer, bounded below"
+    )]
+    let client =
+        MachineRpcClient::new(channel).max_decoding_message_size(MACHINE_RPC_MESSAGE_SIZE_LIMIT);
+    crate::progress::remote(tokio::time::timeout(wait, read(client)))
+        .await
+        .unwrap_or(Err(PeerError::TimedOut))
 }
 
 pub(crate) async fn containers_on(
@@ -294,22 +307,22 @@ impl LocalMachine {
             .iter()
             .filter(|peer| peer.id != record.id() && !skipped.contains(&peer.id))
             .map(|peer| async move {
-                let asked = async { recall_on(owner_client(peer)?, request.clone()).await };
-                let bounded = tokio::time::timeout(INVENTORY_WAIT, asked);
-                (peer.id, crate::progress::remote(bounded).await)
+                let asked = ask(peer.management_address(), INVENTORY_WAIT, |client| {
+                    recall_on(client, request.clone())
+                });
+                (peer.id, asked.await)
             });
         let mut recalled = PeersRecalled::default();
         for (peer, answer) in join_all(asks).await {
             match answer {
-                Ok(Ok(Some(answer))) if answer.branch.is_some() || request.rule.is_none() => {
+                Ok(Some(answer)) if answer.branch.is_some() || request.rule.is_none() => {
                     recalled.answers.push(answer)
                 }
-                Ok(Ok(_)) => recalled.too_old = true,
-                Ok(Err(error)) => {
+                Ok(_) => recalled.too_old = true,
+                Err(error) => {
                     tracing::debug!(%peer, error = %ployz_core::error_chain::inline(&error), "could not ask a peer what it remembers");
                     recalled.silent.push(peer);
                 }
-                Err(_) => recalled.silent.push(peer),
             }
         }
         self.check_inventory_record(&record)?;
@@ -328,19 +341,14 @@ impl LocalMachine {
             .iter()
             .filter(|peer| peer.id != record.id())
             .map(|peer| async move {
-                let client = owner_client(peer).ok()?;
-                let asked = rule_copy_on(client, request.clone());
-                match crate::progress::remote(tokio::time::timeout(INVENTORY_WAIT, asked)).await {
-                    Ok(Ok(admitted)) => admitted,
-                    Ok(Err(error)) => {
-                        tracing::debug!(peer = %peer.id, error = %ployz_core::error_chain::inline(&error), "could not ask a peer for a rule's copy");
-                        None
-                    }
-                    Err(_) => {
-                        tracing::debug!(peer = %peer.id, "timed out asking a peer for a rule's copy");
-                        None
-                    }
-                }
+                ask(peer.management_address(), INVENTORY_WAIT, |client| {
+                    rule_copy_on(client, request.clone())
+                })
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::debug!(peer = %peer.id, error = %ployz_core::error_chain::inline(&error), "could not ask a peer for a rule's copy");
+                    None
+                })
             })
             .collect();
         while let Some(admitted) = asks.next().await {
@@ -389,19 +397,18 @@ impl LocalMachine {
         let record = &record;
         let asks = peers.map(|peer| async move {
             self.check_inventory_record(record)?;
-            let client =
-                owner_client(peer).map_err(|_| Error::Unavailable("invalid peer address"))?;
-            let result = crate::progress::remote(tokio::time::timeout(
-                INVENTORY_WAIT, read(peer.clone(), client),
-            )).await;
+            let result = ask(peer.management_address(), INVENTORY_WAIT, |client| {
+                read(peer.clone(), client)
+            })
+            .await;
             self.check_inventory_record(record)?;
             match result {
-                Ok(Ok(rows)) => Ok(Ok(rows)),
-                Ok(Err(error)) if !error.is_silence() => {
+                Ok(rows) => Ok(Ok(rows)),
+                Err(error) if !error.is_silence() => {
                     tracing::debug!(peer = %peer.id, error = %ployz_core::error_chain::inline(&error), "could not read peer inventory");
                     Err(Error::Unavailable("could not verify peer inventory"))
                 }
-                Ok(Err(_)) | Err(_) => Ok(Err(peer.name.clone())),
+                Err(_) => Ok(Err(peer.name.clone())),
             }
         });
         let answers = try_join_all(asks).await?;
@@ -429,32 +436,21 @@ pub(crate) async fn inspect_peer(
     container: ContainerId,
     bound: Duration,
 ) -> Option<ContainerDetails> {
-    let address = SocketAddr::new(IpAddr::V6(address.0), MACHINE_API_PORT);
-    match crate::progress::remote(tokio::time::timeout(bound, inspect_on(address, container))).await
-    {
-        Ok(Ok(copy)) => Some(copy),
-        Ok(Err(error)) => {
-            tracing::debug!(error = %ployz_core::error_chain::inline(&error), "could not inspect {container} on {peer}");
-            None
-        }
-        Err(_) => {
-            tracing::debug!("timed out inspecting {container} on {peer}");
-            None
-        }
-    }
+    ask(address, bound, |client| inspect_on(client, container))
+        .await
+        .inspect_err(|error| {
+            tracing::debug!(error = %ployz_core::error_chain::inline(error), "could not inspect {container} on {peer}");
+        })
+        .ok()
 }
 
 /// Only a targeted inspection returns environment and Config content.
 async fn inspect_on(
-    address: SocketAddr,
+    mut client: MachineRpcClient<Channel>,
     container_id: ContainerId,
 ) -> Result<ContainerDetails, PeerError> {
-    let channel = Endpoint::from_shared(format!("http://{address}"))?
-        .connect()
-        .await?;
     let request = InspectContainerRequest { container_id };
-    Ok(MachineRpcClient::new(channel)
-        .max_decoding_message_size(MACHINE_RPC_MESSAGE_SIZE_LIMIT)
+    Ok(client
         .inspect_container(op::InspectContainer::into_request(request).encode()?)
         .await?
         .into_inner()
@@ -614,7 +610,12 @@ mod inventory_tests {
             }))
             .await
             .unwrap();
-        (MachineRpcClient::new(channel), served.abort_handle())
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a client for the fake peer itself"
+        )]
+        let client = MachineRpcClient::new(channel);
+        (client, served.abort_handle())
     }
 
     async fn listed(
