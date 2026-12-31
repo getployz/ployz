@@ -3,12 +3,13 @@ name: verify-runtime-rows
 description: Model-check ployz.runtime.changes.v1 from the owner's snapshots to a reader's fold, across cuts and roster changes. Use when a change touches ployz-core's runtime_rows.rs, ployzd-core's runtime_changes.rs, or a reader's fold of the changes stream in the SDK or Cloud.
 covers:
   - core/crates/ployz-core/src/runtime_rows.rs: RuntimeRows, RuntimeRows::apply, RuntimeRows::publish, RuntimeRows::with_limits, RuntimeRows::ready, RuntimeRows::view, RuntimeLimits, RUNTIME_LIMITS, rows_pages, RuntimeView::snapshot_ops, RuntimeView::diff, RuntimeView::keys, RuntimeView::incomplete
-  - core/crates/ployz-sdk/src/lib.rs: RuntimeChangesStream, Client::runtime_changes
+  - core/crates/ployz-sdk/src/lib.rs: RuntimeChangesStream, Client::runtime_changes, RuntimeRows::apply, RuntimeRows::ready, RuntimeRows::view, RuntimeRows::machines
   - core/crates/ployzd-api/src/machine_api/local.rs: runtime_changes
-  - core/crates/ployzd-core/src/runtime_changes.rs: feed
-  - dashboard/src/modules/runtime/ployz.server.ts: RuntimeRowsFold, wrapClient
+  - core/crates/ployzd-core/src/runtime_changes.rs: feed, produce, same_roster, append_inventory, machine_rows
+  - dashboard/src/modules/runtime/ployz.server.ts: RuntimeRowsFold, wrapClient, foldRuntimeRows
   - dashboard/src/modules/runtime/runtime-hub.server.ts: makeRuntimeHubs
-sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
+  - dashboard/src/modules/runtime/runtime-row-projection.ts: rowOpsForBrowser, applyBrowserOps
+sync: bb9a2f35c20eb6237dc8833356ffedf2853ef2be
 ---
 
 # Verify runtime rows

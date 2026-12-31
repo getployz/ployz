@@ -1,15 +1,19 @@
 ---
 name: verify-service-path
-description: Model-check when a Server's proxy routes and dials a copy on another Machine, and when its ack stands. Use when a change touches route in ployz-decide's owner.rs, ployz-core's service.rs, service/reach.rs or service/serving.rs, or ployzd-core's serving.rs.
+description: Model-check when a Server's proxy routes and dials a copy on another Machine, and when its ack stands. Use when a change touches route in ployz-decide's owner.rs, ployz-core's service.rs, service/reach.rs or service/serving.rs, ployzd-core's serving.rs, or the gate that refuses a copy no proxy could confirm.
 covers:
   - core/crates/ployz-decide/src/owner.rs: Route, Route::confirms, route
   - core/crates/ployz-core/src/service/reach.rs: Reach, bind, keep, update_down, update_unmeasured, pass
   - core/crates/ployz-core/src/service.rs: service_containers
-  - core/crates/ployz-core/src/service/serving.rs: serving_containers, carried_in_view
+  - core/crates/ployz-core/src/service/serving.rs: serving_containers, carried_in_view, proxy_routes, reachable_routes
   - core/crates/ployzd-core/src/serving.rs: Serving, run, apply
-  - core/crates/ployzd-core/src/owners/refresh.rs: ViewedMachines::route, ViewedMachines::holding_up
+  - core/crates/ployzd-api/src/machine_api/local.rs: check_container
+  - core/crates/ployzd-core/src/owners.rs: ViewedMachines::reproject, ViewedMachines::project
+  - core/crates/ployzd-core/src/owners/refresh.rs: ViewedMachines::route, ViewedMachines::holding_up, ViewedMachines::collisions, ViewedMachines::reconcile
   - core/crates/ployzd-core/src/machine/local_machine.rs: holding_up_routes, require_confirmable_routes
-sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
+  - core/crates/ployzd-core/src/machine/local_machine/container.rs: admit_ensure
+  - core/crates/ployzd-core/src/runtime_probe.rs: probe_paths
+sync: bb9a2f35c20eb6237dc8833356ffedf2853ef2be
 ---
 
 # Verify the service path
@@ -18,7 +22,7 @@ The model in `core/crates/ployz-verify/src/service_path.rs` runs the daemon's ow
 
 Around the passes, independently: Local's copy is withdrawn and returns; Remote's control link, its daemon and each direction of its service path go up and down; a scan reads whole or partial while control and the daemon answer; the feed marks a scan unread after they stop; a probe is sent, and its result arrives late, or is lost; and Remote's binding changes once (removal or a key replaced under the same ID), which drops its scan, path result and copies.
 
-A second instance (`deploys: true`) adds deploys of Local's Service, over a Local that stays and one binding. A deploy starts its version only when `Route::confirms` allows an ack now, as `require_confirmable_routes` does before a copy is created, and is refused otherwise. One that started finishes on an ack, or gives up while no pass could give one and leaves its version serving. A deploy may be tried again at any point.
+A second instance (`deploys: true`) adds deploys of Local's Service, over a Local that stays and one binding. A deploy starts its version only when `Route::confirms` allows an ack now, as `admit_ensure` checks before it creates a copy of a Service that publishes a hostname, and `check_container` before a stop-first deploy takes the old copy out, and is refused otherwise. `require_confirmable_routes` first gives a scan or probe under way `ROUTES_SETTLE` to finish; here that is a refusal and another try. One that started finishes on an ack, or gives up while no pass could give one and leaves its version serving. A deploy may be tried again at any point.
 
 Properties, each about the last pass except `NO_STALE_ACK` and `RETRY_ADDS_NONE`, which hold in every state:
 
@@ -74,4 +78,5 @@ Left out:
 - a pass with no view at all, where `apply` marks every Machine pending and nothing is in view to carry;
 - DNS publication, the Publisher's Caddy load and certificates, and the proxy's own load;
 - a proxy whose own evidence is whole while another Server's isn't, such as a Server cut off from only some of the others: a deploy there can still start a version nobody else confirms;
+- what else makes `apply` withhold an ack: a disputed member in `incomplete_ids`, a Container ID two Machines report, and Local's own scan or ingress role behind the record. `holding_up` reads none of them, so while a dispute lasts a deploy starts a version nobody can confirm, and each retry adds one;
 - probe timing: a missing reply is a result of `Some(false)`.

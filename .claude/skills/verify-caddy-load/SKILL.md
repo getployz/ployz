@@ -2,19 +2,20 @@
 name: verify-caddy-load
 description: Check the Caddy load, its restart file, DNS confirmation and live route answers on a Server. Use after changing Publisher, Serving, CaddyLoad, RouteEvidence, proxy_proof or confirmed.
 covers:
-  - core/crates/ployz-core/src/private_fs.rs
+  - core/crates/ployz-core/src/private_fs.rs: replace_file, replace_through, open_temporary, write_temporary, sync_directory
   - core/crates/ployz-decide/src/caddy_load.rs: CaddyLoad, PassOutcome, RouteEvidence, CaddyFile, Probe, Applied, Through, CaddyLoad::skip, CaddyLoad::after, CaddyLoad::claim, RouteEvidence::settled, RouteEvidence::widened
   - core/crates/ployz-decide/src/caddy_load/serving.rs: ProxyProof, ProxySeen, proxy_proof, confirmed
-  - core/crates/ployz-model/src/domain/ingress.rs
+  - core/crates/ployz-model/src/domain/ingress.rs: joined_caddy_command, caddy_ingress_admin, caddy_service_spec, caddy_container, caddy_volume_graph, ingress_certs_dir
   - core/crates/ployzd-core/src/certificates/service.rs: prune_unserved
-  - core/crates/ployzd-core/src/dns/publication.rs
-  - core/crates/ployzd-core/src/dns/service.rs: DnsService::publish, DnsService::floor, Publish
+  - core/crates/ployzd-core/src/dns/forward.rs: served_at
+  - core/crates/ployzd-core/src/dns/publication.rs: Binding::of, Sources::of, Sources::waiting, Table::of, Publication::admission, PublicationFile::write, PublicationFile::read
+  - core/crates/ployzd-core/src/dns/service.rs: DnsService::publish, DnsService::publish_table, DnsService::confirmed, DnsService::converge, DnsService::floor, Publish
   - core/crates/ployzd-core/src/docker/mod.rs: runs_ingress_proxy
-  - core/crates/ployzd-core/src/ingress.rs: Publisher, Publisher::apply, Publisher::recheck, PublishedRoutes, through_admin, through_file, name_files, settle
-  - core/crates/ployzd-core/src/ingress/caddy.rs: Admin, Admin::load, Admin::marker_after, Admin::listening, write_config, Marker::fresh
-  - core/crates/ployzd-core/src/serving.rs: Serving, Serving::run
+  - core/crates/ployzd-core/src/ingress.rs: Caddy::of, Publisher, Publisher::apply, Publisher::recheck, Publisher::save, Publisher::restart_matches, PublishedRoutes, through_admin, through_file, name_files, settle
+  - core/crates/ployzd-core/src/ingress/caddy.rs: Admin, Admin::load, Admin::marker, Admin::marker_after, Admin::listening, write_config, Marker::fresh
+  - core/crates/ployzd-core/src/serving.rs: Serving, Serving::run, Serving::apply
   - core/crates/ployzd-volplugin/src/filesystem.rs: atomic_write, set_ployz_group
-sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
+sync: bb9a2f35c20eb6237dc8833356ffedf2853ef2be
 ---
 
 # Verify a serving change
