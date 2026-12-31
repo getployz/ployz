@@ -278,11 +278,9 @@ pub(super) fn restore(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
     runtime.block_on(async {
         loop {
             let seeded = client
-                .call_shared::<op::SeedCopy>(
+                .call::<op::SeedCopy>(
                     request.clone(),
-                    Call::once()
-                        .to(&target)
-                        .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+                    Call::keyed().to(&target).budget(crate::setup_retry::WAIT),
                 )
                 .await
                 .map_err(crate::connect::rpc_error)?;

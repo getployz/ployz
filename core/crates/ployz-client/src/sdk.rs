@@ -1333,7 +1333,7 @@ impl Session {
                     ployz_core::ListBucketBackupsRequest::default(),
                     Call::once()
                         .to(&target)
-                        .within(Deadline::Target(crate::connect::TARGET_RPC_TIMEOUT)),
+                        .within(Deadline::Target(crate::connect::BACKUP_LISTING_TIMEOUT)),
                 )
                 .await
                 .map_err(crate::connect::rpc_error)

@@ -16,7 +16,7 @@ use super::{Error, leaf_matches, recovery, route, runtime};
 use crate::cli::{base, positional, switch, value};
 use crate::cloud::account::Credential;
 use crate::cluster::{Call, Wait};
-use crate::connect::Client;
+use crate::connect::{BACKUP_LISTING_TIMEOUT, Client};
 use crate::enrollment::recovery::{KEEP_THE_CODE, shows_code, wrap_sealing_key};
 use crate::ui::{self, Cell, Fields, Table};
 
@@ -271,7 +271,7 @@ pub(crate) async fn listed(client: &mut Client, verb: &str) -> Result<BucketBack
     Ok(client
         .call::<op::ListBucketBackups>(
             ListBucketBackupsRequest {},
-            Call::read().waiting(Wait::standard()),
+            Call::read().budget(BACKUP_LISTING_TIMEOUT),
         )
         .await?)
 }
