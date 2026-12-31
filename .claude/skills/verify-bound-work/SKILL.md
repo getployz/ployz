@@ -3,9 +3,11 @@ name: verify-bound-work
 description: Model-check that a key change ends the exec, tunnel, Build or push the key started on a Machine. Use when a change touches ployz-decide's bound_work.rs, ployzd-core's local_machine/bound.rs or commit_manifest in management/build_grant.rs, or adds a way to see that work ended.
 covers:
   - core/crates/ployz-decide/src/bound_work.rs: Entry, Seen, ended, bound, is_ended, holders, doubts, hold, release, untie, end, confirm, settled, unconfirmed
-  - core/crates/ployzd-core/src/machine/local_machine/bound.rs: BoundWork, Tie, Bound, Binding, Locked, hold, stopped, unconfirmed, end_unheld
-  - core/crates/ployzd-core/src/management/build_grant.rs: commit_manifest
-sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
+  - core/crates/ployzd-core/src/machine/local_machine/bound.rs: BoundWork, Tie, Bound, Binding, Locked, bind, hold, stopped, unconfirmed, release, untie, confirm, forget_settled, drop, end_unheld
+  - core/crates/ployzd-core/src/docker/exec_watch.rs: look, hold, unless_none_new, stop, settle
+  - core/crates/ployz-build/src/execution.rs: confirm_ended
+  - core/crates/ployzd-core/src/management/build_grant.rs: commit_manifest, manifest_landed
+sync: bb9a2f35c20eb6237dc8833356ffedf2853ef2be
 ---
 
 # Verify bound work
