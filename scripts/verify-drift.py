@@ -10,8 +10,10 @@ SKILL_DIRS = [".claude/skills", ".agents/skills"]
 MODELS = "core/crates/ployz-verify/src"
 IMAGES = "docs/user/images"
 SHOTS = "dashboard/scripts/docs-shots/shots.json"
-COMMENT = re.compile(r"^\s*(//|/\*|\*|#)")
-RUST_COMMENT = re.compile(r"^\s*//")
+RUST_COMMENT = re.compile(r"\s*(//|/\*)")
+SCRIPT_COMMENT = re.compile(r"\s*(//|/\*|\*)")
+HASH_COMMENT = re.compile(r"\s*#")
+COMMENTS = {".rs": RUST_COMMENT, ".ts": SCRIPT_COMMENT, ".tsx": SCRIPT_COMMENT, ".mjs": SCRIPT_COMMENT}
 
 
 def header(text):
@@ -45,8 +47,8 @@ def tracked(root, path):
 
 
 def code(text, path):
-    comment = RUST_COMMENT if path.endswith(".rs") else COMMENT
-    return [line for line in text.splitlines() if not comment.match(line)]
+    comment = COMMENTS.get(Path(path).suffix, HASH_COMMENT)
+    return [line for line in text.splitlines() if line.strip() and not comment.match(line)]
 
 
 def end(lines, start):
@@ -54,7 +56,7 @@ def end(lines, start):
     if first.endswith((";", ",", "}")):
         return start + 1
     indent = re.match(r"\s*", first).group(0)
-    closes = re.compile(rf"{indent}[)}}\]]([)}}\]]*|.*[;,}}])$")
+    closes = re.compile(rf"{indent}([)}}\]]([)}}\]]*|.*[;,}}])|->.*;)$")
     for at in range(start + 1, len(lines)):
         if closes.match(lines[at]) or first.endswith(("=", "=>")) and lines[at].endswith(";"):
             return at + 1
@@ -84,7 +86,7 @@ def shipped(lines):
             continue
         kept.append(lines[at])
         at += 1
-    return " ".join(" ".join(kept).split())
+    return kept
 
 
 def changed(root, sync, covers):

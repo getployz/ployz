@@ -29,7 +29,7 @@ class VerifyDriftTest(unittest.TestCase):
             (root / "core").mkdir()
             for name in ["moved.rs", "kept.rs"]:
                 (root / "core" / name).write_text("fn a() {}\n")
-            (root / "core/symbols.rs").write_text("// fn gone() {}\nuse other::moved;\npub(crate) async fn kept() {\n    moved(1);\n"
+            (root / "core/symbols.rs").write_text("// fn gone() {}\n/* fn gone() {} */\nuse other::moved;\npub(crate) async fn kept() {\n    moved(1);\n"
                                                  "    let local = 2;\n}\nenum E {\n    Variant(u8),\n}\n")
             git("add", ".")
             git("commit", "-qm", "base")
@@ -93,6 +93,13 @@ class VerifyDriftTest(unittest.TestCase):
     }
 }
 
+trait Leaving {
+    fn withdraw(&self, id: u64)
+    -> Result<(), Error>;
+
+    fn target(&self) -> u64;
+}
+
 pub enum Work {
     Create(u64),
     Stop,
@@ -107,10 +114,13 @@ mod tests {
 }
 """
         script = "export const gate = Effect.fn(\"gate\")(function* (id: string) {\n  return yield* ask(`${id}`);\n});\n"
+        run = "#!/usr/bin/env python3\nstart(\n    *names,\n)\n"
         edits = [
             ("a comment", "Lasts a minute.", "Lasts two minutes.", []),
             ("a test", "fn proves_nothing() {}", "fn proves_something() {}", []),
             ("another function", 'self.write("released");', 'self.forget("released");', [("core/lease.rs", [])]),
+            ("the method after a wrapped signature", "fn target(&self) -> u64;", "fn target(&self) -> u32;", [("core/lease.rs", [])]),
+            ("a line a script starts with *", "*names", "*others", [("core/run", [])]),
             ("a caller", "self.renew(1);", "self.renew(2);", [("core/lease.rs", [])]),
             ("a line past the where clause", "*self.last = 1;", "*self.last = 2;", [("core/lease.rs", ["Lease::renew"]), ("core/lease.rs", [])]),
             ("the last line", 'self.write("a } b")', 'self.write("a } c")', [("core/lease.rs", ["Lease::renew"]), ("core/lease.rs", [])]),
@@ -130,13 +140,15 @@ mod tests {
                 with self.subTest(edit):
                     (root / "core/lease.rs").write_text(before)
                     (root / "core/gate.ts").write_text(script)
+                    (root / "core/run").write_text(run)
                     git("add", ".")
                     git("commit", "-qm", "before", "--allow-empty")
                     sync = git("rev-parse", "HEAD")
                     (root / "core/lease.rs").write_text(before.replace(old, new))
                     (root / "core/gate.ts").write_text(script.replace(old, new))
-                    skill(root, "verify-lease", ["core/lease.rs: Lease::renew, Work::Create, TTL", "core/gate.ts: gate",
-                                                 "core/lease.rs"], sync)
+                    (root / "core/run").write_text(run.replace(old, new))
+                    skill(root, "verify-lease", ["core/lease.rs: Lease::renew, Leaving::withdraw, Work::Create, TTL", "core/gate.ts: gate",
+                                                 "core/lease.rs", "core/run"], sync)
                     git("add", ".")
                     git("commit", "-qm", edit)
                     self.assertEqual(drift["drift"](root), ([], [("verify-lease", sync[:10], expected)] if expected else []))
