@@ -73,14 +73,59 @@ async fn api() -> GithubApi {
         .route("/repositories/{id}/git/ref/heads/{*branch}", get(head))
         .route("/repositories/{id}/compare/{*basehead}", get(compare))
         .route("/repositories/{id}/commits/{commit}/pulls", get(pulls));
+    serving(app).await
+}
+
+async fn serving(app: Router) -> GithubApi {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let client = ployz_core::http_client_builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .unwrap();
-    GithubApi::with(client, base)
+    GithubApi::built(
+        || ployz_core::http_client_builder().redirect(reqwest::redirect::Policy::none()),
+        base,
+    )
+    .unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_download_lasts_while_bytes_arrive_and_ends_when_they_stop() {
+    const STALLED: &str = "6666666666666666666666666666666666666666";
+    const CHUNKS: usize = 24;
+    tokio::spawn(async {
+        loop {
+            // real-wait: loopback sockets need real time to deliver bytes between clock steps.
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            tokio::time::advance(std::time::Duration::from_secs(1)).await;
+            tokio::task::yield_now().await;
+        }
+    });
+    let tarball = async |Path((_, commit)): Path<(u64, String)>| {
+        let chunks = futures_util::stream::unfold(0, move |sent| {
+            let stuck = commit == STALLED && sent == 1;
+            async move {
+                if stuck {
+                    std::future::pending::<()>().await;
+                }
+                tokio::time::sleep(super::super::head::DOWNLOAD_READ_TIMEOUT / 2).await;
+                (sent < CHUNKS).then(|| (Ok::<_, std::io::Error>("files"), sent + 1))
+            }
+        });
+        axum::body::Body::from_stream(chunks)
+    };
+    let api =
+        serving(Router::new().route("/repositories/{id}/tarball/{commit}", get(tarball))).await;
+    let download = async |commit| {
+        let mut into = tempfile::tempfile().unwrap();
+        let commit = CommitSha::parse(commit).unwrap();
+        api.tarball(REPOSITORY, commit, None, &mut into).await?;
+        Ok::<_, SourceError>(into.metadata().unwrap().len())
+    };
+
+    assert_eq!(download(ON_MAIN).await.unwrap(), 120);
+    assert!(matches!(
+        download(STALLED).await,
+        Err(SourceError::Unavailable(_))
+    ));
 }
 
 async fn reachable(commit: &str) -> Result<(), SourceError> {

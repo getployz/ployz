@@ -285,6 +285,8 @@ where
 
 /// [`fleet_client`] whose daemons answer the calls on `streams` with `stream`, and which
 /// also holds a route to each of `undialable`, whose dial is refused.
+/// A Machine confirms itself once; asked again, it answers only if `unary` does, so one whose
+/// `unary` never returns goes quiet.
 pub async fn fleet_routes<U, UFut, F, Fut, S>(
     entry: Connection,
     machines: &[ployz_core::MachineId],
@@ -307,12 +309,17 @@ where
     let mut channels = std::collections::BTreeMap::new();
     for &machine in machines {
         let unary = unary.clone();
+        let confirmed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let unary = tower::service_fn(move |request: Request<OpaquePayload>| {
             let unary = unary.clone();
+            let confirmed = Arc::clone(&confirmed);
             async move {
                 if let ployz_core::RpcRequestBody::DescribeContract(_) =
                     request.get_ref().decode_request().unwrap().body
                 {
+                    if confirmed.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        let _ = unary(machine, request).await;
+                    }
                     return Ok(Response::new(contract(machine).encode().unwrap()));
                 }
                 unary(machine, request).await

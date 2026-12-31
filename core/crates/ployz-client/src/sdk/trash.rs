@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::{Session, exact_target, resolve_target};
-use crate::cluster::{Call, Deadline};
-use crate::connect::{Client, TARGET_RPC_TIMEOUT};
+use crate::cluster::Call;
+use crate::connect::Client;
 use crate::volume::{restore::copies, trash::proven};
 
 /// What a restore of each entry an approval names came to: the entries restored, and why
@@ -245,7 +245,5 @@ async fn restore_call(
 }
 
 fn once(target: &MachineTarget) -> crate::cluster::Once<'_> {
-    Call::once()
-        .to(target)
-        .within(Deadline::Target(TARGET_RPC_TIMEOUT))
+    Call::once().to(target).while_answering()
 }

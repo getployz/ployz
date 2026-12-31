@@ -18,8 +18,8 @@ use crate::cli::{Rerun, base, config_path, positional};
 use crate::cloud;
 use crate::cloud::account::Credential;
 use crate::cloud::login::CredentialStore;
-use crate::cluster::{Call, Deadline, Peer, Routes};
-use crate::connect::{Client, TARGET_RPC_TIMEOUT};
+use crate::cluster::{Call, Peer, Routes};
+use crate::connect::Client;
 use crate::context::{Config, Connection};
 use crate::device::DeviceSigning;
 use crate::handlers::shared::disk::size;
@@ -896,7 +896,7 @@ async fn read(server: &Server) -> Result<TrashList, Error> {
 }
 
 fn once() -> crate::cluster::Once<'static> {
-    Call::once().within(Deadline::Target(TARGET_RPC_TIMEOUT))
+    Call::once().while_answering()
 }
 
 fn copy(entry: &TrashEntry) -> &'static str {

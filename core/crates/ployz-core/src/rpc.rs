@@ -214,7 +214,7 @@ fn validate_protocol_major(requested: u32) -> Result<(), CodecError> {
 macro_rules! define_request_body {
     (
         package $package:literal
-        unary { $($unary_variant:ident: ($unary_method:ident, $unary_request:ty, $unary_response:ty, $unary_capability:ident, $unary_capability_name:literal, $unary_advertisement:ident, $unary_scope:ident, $unary_resend:ident $(($unary_key:literal))? $(, $($unary_more:tt)*)?),)+ }
+        unary { $($unary_variant:ident: ($unary_method:ident, $unary_request:ty, $unary_response:ty, $unary_capability:ident, $unary_capability_name:literal, $unary_advertisement:ident, $unary_scope:ident, $unary_resend:ident $(($unary_key:literal))?, $unary_answer:ident $(, $($unary_more:tt)*)?),)+ }
         progress_streaming { $($progress_variant:ident: ($progress_method:ident, $progress_request:ty, $progress_response:ty, $progress_capability:ident, $progress_capability_name:literal, $progress_advertisement:ident, $progress_scope:ident, $progress_resend:ident $(($progress_key:literal))? $(, $($progress_more:tt)*)?),)+ }
         server_streaming { $($stream_variant:ident: ($stream_method:ident, $stream_request:ty, $stream_capability:ident, $stream_capability_name:literal, $stream_advertisement:ident, $stream_scope:ident $(, $($stream_more:tt)*)?),)+ }
         bidi_streaming { $($bidi_variant:ident: ($bidi_method:ident, $bidi_capability:ident, $bidi_capability_name:literal, $bidi_advertisement:ident, $bidi_scope:ident $(, $($bidi_more:tt)*)?),)+ }
@@ -276,6 +276,7 @@ macro_rules! define_request_body {
 
                 const PATH: &'static str = concat!("/", $package, ".MachineRpc/", stringify!($unary_variant));
                 type ResendKind = resend::$unary_resend;
+                type AnswerKind = answer::$unary_answer;
 
                 fn into_request(request: Self::Request) -> RpcRequest {
                     op::$unary_variant::into_request(request)
@@ -309,6 +310,7 @@ macro_rules! define_request_body {
 
                 const PATH: &'static str = concat!("/", $package, ".MachineRpc/", stringify!($progress_variant));
                 type ResendKind = resend::$progress_resend;
+                type AnswerKind = answer::Grows;
 
                 fn into_request(request: Self::Request) -> RpcRequest {
                     op::$progress_variant::into_request(request)
@@ -405,6 +407,10 @@ pub trait Rpc {
     /// How the Machine tells a resend of this RPC from a new request, as its catalog row
     /// declares it: a [`resend`] type, for a caller's bound to name.
     type ResendKind;
+
+    /// Whether the work behind the answer grows with what the user keeps, as the catalog row
+    /// declares it: an [`answer`] type. A progress route's always does.
+    type AnswerKind;
 
     fn into_request(request: Self::Request) -> RpcRequest;
 

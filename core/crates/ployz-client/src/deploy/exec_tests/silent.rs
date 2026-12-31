@@ -105,7 +105,7 @@ async fn destination_and_holder(image: &'static str, silent: Silent) -> Client {
                         port: ployz_core::UNREGISTRY_PORT,
                     },
                 }),
-                RpcRequestBody::AwaitPeerPullSent(_) => {
+                RpcRequestBody::AwaitPeerPullSent(_) | RpcRequestBody::DescribeContract(_) => {
                     return Err(Status::unimplemented("an older daemon"));
                 }
                 RpcRequestBody::PullImageFromMachine(_) if silent == Silent::PeerPull => {

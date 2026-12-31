@@ -8,7 +8,7 @@ use crate::context::{Connection, ConnectionSource, SelectedConnections, Transpor
 
 pub use crate::cluster::{
     Budgeted, Call, Carried, Client, Deadline, MachineImagesObservation, Once, Pacing, Repeat,
-    Replays, Wait, Waiting, connect_one, replay,
+    Replays, Wait, Waiting, WaitsFor, WhileAnswering, connect_one, patience, replay,
 };
 pub use crate::transport::*;
 

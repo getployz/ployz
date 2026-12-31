@@ -52,7 +52,10 @@ mod retry;
 pub mod routes;
 pub mod session;
 pub use call::setup_outcome;
-pub use call::{Budgeted, Call, Deadline, Once, Pacing, Repeat, Replays, Wait, Waiting, replay};
+pub use call::{
+    Budgeted, Call, Deadline, Once, Pacing, Repeat, Replays, Wait, Waiting, WaitsFor,
+    WhileAnswering, patience, replay,
+};
 pub use container_health::HealthWaitError;
 pub use fan_out::{fan_out, fan_out_entry_last};
 pub use routes::{Peer, Routes};
@@ -851,7 +854,9 @@ impl Client {
                             reference,
                             last_tagged: false,
                         },
-                        Call::target_read(&MachineTarget::from(&machine.id)),
+                        Call::read()
+                            .to(&MachineTarget::from(&machine.id))
+                            .while_answering(),
                     )
                     .await
                     .map_err(rpc_error)?;

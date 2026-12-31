@@ -1,6 +1,6 @@
 //! `ployz debug`: verification-only verbs.
 
-use crate::cluster::{Call, Deadline};
+use crate::cluster::Call;
 use clap::{ArgMatches, Command};
 use ployz_core::{
     MachineTarget, RowKind, RpcErrorCode, RpcRequest, RpcRequestBody, RpcResponseBody,
@@ -10,7 +10,6 @@ use serde_json::json;
 
 use crate::{
     cli::{base, positional, switch},
-    connect::TARGET_RPC_TIMEOUT,
     handlers::{Error, leaf_matches, with_client},
     ui,
 };
@@ -173,9 +172,7 @@ fn send(
                 .call_raw(
                     &request,
                     path,
-                    Call::once()
-                        .toward(target.as_ref())
-                        .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+                    Call::once().toward(target.as_ref()).while_answering(),
                 )
                 .await
                 .map_err(ployz_core::RpcError::from)?;
