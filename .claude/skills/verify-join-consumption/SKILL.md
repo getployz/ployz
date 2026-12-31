@@ -4,15 +4,15 @@ description: Model-check that a join approval gives one answer on the entry Mach
 covers:
   - core/crates/ployz-authority/src/authority/validity.rs: verify
   - core/crates/ployz-decide/src/join_consumption.rs: confirm, Confirmation
-  - core/crates/ployzd-core/src/machine/local_machine/consumption.rs: ConsumptionLog::approve_join, ConsumptionLog::release_join, ConsumptionLog::draft_join, ConsumptionLog::consume_join, ConsumptionLog::settle_join, observed_now, pass_or_keep_refusal
+  - core/crates/ployzd-core/src/machine/local_machine/consumption.rs: ConsumptionLog::approve_join, ConsumptionLog::release_join, ConsumptionLog::draft_join, ConsumptionLog::consume_join, ConsumptionLog::settle_join, ConsumptionLog::settled_join_approvals, keep_keyed_draft_unapproved, observed_now, pass_or_keep_refusal
   - core/crates/ployzd-core/src/machine/local_machine/directory.rs: publish_member, resume_membership
   - core/crates/ployzd-core/src/machine/local_machine/join_approval.rs: approve_join, verify_registration, require_replaceable, active_member, give_way_to_a_fresh_approval, enter_join, redraft_refused_join, admit_join, draft_join, consume_join
-  - core/crates/ployzd-core/src/machine/local_machine/register.rs: publish_assignment, require_unused, replay_join, confirm_registration
+  - core/crates/ployzd-core/src/machine/local_machine/register.rs: register, publish_assignment, admit_joiner, require_unused, replay_join, confirm_registration
   - core/crates/ployzd-core/src/machine/local_machine/sealing.rs: share_sealing_key
   - core/crates/ployzd-core/src/machine/local_machine/sealing_recovery.rs: held_cluster_key
   - core/crates/ployzd-core/src/machine/local_machine/turns.rs: finish_members, boot_members_claim
   - core/crates/ployzd-core/src/sealing_key.rs: restrict_join
-sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
+sync: bb9a2f35c20eb6237dc8833356ffedf2853ef2be
 ---
 
 # Verify join consumption
@@ -81,6 +81,7 @@ The model covers one entry, one keyed joiner, two approvals, three clock minutes
 - an approval carried in the Register request instead of the draft. That one leaves no draft, so nothing can replace its answer.
 - unkeyed joiners, whose drafts `consume_join` deletes.
 - the signature, bootstrap and Grant preflight checks, and Members removed.
+- the refusals at the top of `publish_assignment`, for a joiner that can't follow the Cluster's Doors (`admit_joiner`) or read its registry logins (`ever_kept_a_login`). They write nothing, but they also turn away a resend or a confirmation, even of a settled join, until the Register claims the capability or, for Doors, the Cluster declares only the Public Door.
 - an approval for another Cluster, which `publish_assignment` refuses after `admit_join` (`MismatchField::Cluster`). The model has one Cluster.
 - `JoinReply::Share` rows an older release stored. Register refuses them as consumed.
 

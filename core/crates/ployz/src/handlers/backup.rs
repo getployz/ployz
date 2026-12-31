@@ -25,7 +25,7 @@ use super::{Error, joined, leaf_matches, place, recovery, route, runtime, volume
 use crate::cli::{base, positional, switch, value};
 use crate::cloud::account::Credential;
 use crate::cluster::{Call, Wait};
-use crate::connect::Client;
+use crate::connect::{BACKUP_LISTING_TIMEOUT, Client};
 use crate::enrollment::recovery::{KEEP_THE_CODE, shows_code, wrap_sealing_key};
 use crate::ui::{self, Cell, Fields, Table};
 
@@ -586,22 +586,22 @@ fn by_origin(
 }
 
 pub(super) async fn listed(client: &mut Client, verb: &str) -> Result<ClusterBackups, Error> {
-    ask(client, verb, false).await
-}
-
-pub(super) async fn standing(client: &mut Client, verb: &str) -> Result<ClusterBackups, Error> {
-    ask(client, verb, true).await
-}
-
-async fn ask(
-    client: &mut Client,
-    verb: &str,
-    without_backups: bool,
-) -> Result<ClusterBackups, Error> {
     recovery::require(client, LIST_BUCKET_BACKUPS_CAPABILITY, verb).await?;
     Ok(client
         .call::<op::ListBucketBackups>(
-            ListBucketBackupsRequest { without_backups },
+            ListBucketBackupsRequest::default(),
+            Call::read().budget(BACKUP_LISTING_TIMEOUT),
+        )
+        .await?)
+}
+
+pub(super) async fn standing(client: &mut Client, verb: &str) -> Result<ClusterBackups, Error> {
+    recovery::require(client, LIST_BUCKET_BACKUPS_CAPABILITY, verb).await?;
+    Ok(client
+        .call::<op::ListBucketBackups>(
+            ListBucketBackupsRequest {
+                without_backups: true,
+            },
             Call::read().waiting(Wait::standard()),
         )
         .await?)

@@ -41,6 +41,23 @@ const askHolder = Effect.fn("Backups.askHolder")(function* <A>(
   );
 }, Effect.scoped);
 
+const listFromAnyHolder = Effect.fn("Backups.listFromAnyHolder")(function* (organizationId: string, ids: readonly MachineId[]) {
+  if (!isNonEmpty(ids)) return yield* unanswered();
+  const opened = yield* (yield* OrganizationRuntime).open(organizationId);
+  if (opened.status !== "connected") return yield* unanswered();
+  const unlisted: ClusterBackups[] = [];
+  return yield* Effect.raceAll(ids.map((machine) => opened.connected.listBucketBackups(machine, {}).pipe(
+    Effect.flatMap((listed) => {
+      if (listed.buckets.some(({ contents }) => contents.state === "read")) return Effect.succeed(listed);
+      unlisted.push(listed);
+      return Effect.fail(unanswered());
+    }),
+  ))).pipe(Effect.catch((error) => {
+    const best = unlisted.find(({ buckets }) => buckets.length > 0) ?? unlisted[0];
+    return best ? Effect.succeed(best) : Effect.fail(error);
+  }));
+}, Effect.scoped);
+
 const failures = Effect.fn("Backups.failures")(function* (organizationId: string, ids: readonly MachineId[]) {
   const opened = yield* (yield* OrganizationRuntime).open(organizationId);
   if (opened.status !== "connected") return [];
@@ -56,7 +73,7 @@ export const readBackups = Effect.fn("Backups.read")(function* (actor: Actor, in
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "volumes:read");
   const { ids } = yield* holders(organization.id);
   return yield* Effect.all([
-    askHolder(organization.id, ids, (connected, machine) => connected.listBucketBackups(machine, {})),
+    listFromAnyHolder(organization.id, ids),
     failures(organization.id, ids).pipe(Effect.orElseSucceed(() => [])),
   ], { concurrency: "unbounded" }).pipe(
     Effect.map(([listed, failed]) => overviewOf(listed, [...listed.failed ?? [], ...failed], environmentLabel)),

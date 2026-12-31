@@ -7,7 +7,7 @@ covers:
   - core/crates/ployz-decide/src/member_removal.rs: import, merge, permits_grant, removes_member, standings
   - core/crates/ployzd-api/src/machine_api/mesh.rs: MeshIo::incoming
   - core/crates/ployzd-core/src/machine/local_machine/departure.rs: LocalMachine::forget, admit_removal
-  - core/crates/ployzd-core/src/machine/local_machine/directory.rs: receive_facts, LocalMachineRecord::review, LocalMachineRecord::contact, resume_membership
+  - core/crates/ployzd-core/src/machine/local_machine/directory.rs: LocalMachine::withdraw, receive_facts, LocalMachineRecord::review, LocalMachineRecord::accepts_withdrawal, LocalMachineRecord::contact, publish_member, resume_membership
   - core/crates/ployzd-core/src/machine/local_machine/join_approval.rs: refuse_removed
   - core/crates/ployzd-core/src/machine/local_machine/mirror.rs: admission
   - core/crates/ployzd-core/src/machine/local_machine/register.rs: LocalMachine::register
@@ -15,17 +15,17 @@ covers:
   - core/crates/ployzd-core/src/machine/mod.rs: accepts_machine, removes_member
   - core/crates/ployzd-core/src/machine/record_owner.rs: RecordOwner::peer_disconnect, mesh_member_at
   - core/crates/ployzd-core/src/machine/record_watch.rs: LocalMachineStore::volume_source_disconnect, load_membership
-  - core/crates/ployzd-core/src/machine/store.rs: remove_members, hold_removed_grants
+  - core/crates/ployzd-core/src/machine/store.rs: LocalMachineStore::commit_facts, remove_members, hold_removed_grants
   - core/crates/ployzd-core/src/machine/waypost.rs: PeerUpdates::notice, Embedded::refresh, Embedded::follow
   - core/crates/ployzd-core/src/machine/waypost/directory.rs: Withdrawal::verified, Withdrawal::confirmed_by
-  - core/crates/ployzd-core/src/machine/waypost/visit.rs: pull, Server::serve
+  - core/crates/ployzd-core/src/machine/waypost/visit.rs: pull, offered_fact, newer_setting, Server::serve
   - core/crates/ployzd-core/src/network/linux.rs: NetworkPlane::start
   - core/crates/ployzd-core/src/network/linux/wireguard.rs: NetworkPlane::rebuild_latest, assigned_peers, poll_endpoints, apply_choice
-  - core/crates/ployzd-core/src/owners/refresh.rs
+  - core/crates/ployzd-core/src/owners/refresh.rs: ViewedMachines::reconcile, Request::read, run
   - core/crates/ployzd-volplugin/src/volume_plugin/mirror.rs: VolumeStorage::pull_stream
   - core/crates/ployzd-volplugin/src/volume_plugin/transfer.rs: Stop::watch_source, open_stream, receive_opened
-  - core/crates/ployzd/src/main.rs
-sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
+  - core/crates/ployzd/src/main.rs: run
+sync: bb9a2f35c20eb6237dc8833356ffedf2853ef2be
 ---
 
 # Verify member removal

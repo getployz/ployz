@@ -1259,15 +1259,18 @@ impl Session {
         machine: &str,
         request: ployz_core::ListBucketBackupsRequest,
     ) -> Result<ployz_core::ClusterBackups, RpcError> {
+        let within = if request.without_backups {
+            crate::connect::TARGET_RPC_TIMEOUT
+        } else {
+            crate::connect::BACKUP_LISTING_TIMEOUT
+        };
         let client = self.client()?;
         let target = exact_target(&client, machine).await?;
         self.until_closed(async {
             client
                 .call_shared::<op::ListBucketBackups>(
                     request,
-                    Call::once()
-                        .to(&target)
-                        .within(Deadline::Target(crate::connect::TARGET_RPC_TIMEOUT)),
+                    Call::once().to(&target).within(Deadline::Target(within)),
                 )
                 .await
                 .map_err(crate::connect::rpc_error)
