@@ -244,7 +244,7 @@ async fn restore_call(
         .map_err(crate::connect::rpc_error)
 }
 
-fn once(target: &MachineTarget) -> crate::cluster::Once<'_> {
+fn once(target: &MachineTarget) -> crate::cluster::Once<'_, crate::cluster::aim::LimitChosen> {
     Call::once()
         .to(target)
         .within(Deadline::Target(TARGET_RPC_TIMEOUT))

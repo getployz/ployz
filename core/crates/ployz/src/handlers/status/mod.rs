@@ -196,6 +196,7 @@ async fn cluster(
 }
 
 async fn waiting_trash(client: &mut crate::connect::Client, signed_in: bool) -> Vec<WaitingTrash> {
+    use crate::cluster::{Call, Deadline};
     use ployz_core::{Claim, MachineTarget, TRASH_WAITS_CAPABILITY, op};
 
     let Ok(Ok(machines)) = tokio::time::timeout(CLUSTER_WITHIN, client.machines()).await else {
@@ -206,13 +207,12 @@ async fn waiting_trash(client: &mut crate::connect::Client, signed_in: bool) -> 
         .filter(|seen| seen.machine.runtime.claim(TRASH_WAITS_CAPABILITY) == Claim::Advertises)
         .map(|seen| async move {
             let target = MachineTarget::from(&seen.machine.id);
-            let read = client.call_shared::<op::ListTrash>(
-                ployz_core::ListTrashRequest {},
-                crate::cluster::Call::once().to(&target),
-            );
-            let trash = tokio::time::timeout(CLUSTER_WITHIN, read)
+            let call = Call::once()
+                .to(&target)
+                .within(Deadline::Target(CLUSTER_WITHIN));
+            let trash = client
+                .call_shared::<op::ListTrash>(ployz_core::ListTrashRequest {}, call)
                 .await
-                .ok()?
                 .ok()?;
             WaitingTrash::of(seen.machine.name.as_str(), &trash, signed_in)
         });

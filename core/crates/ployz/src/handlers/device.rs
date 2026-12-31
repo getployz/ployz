@@ -12,7 +12,7 @@ use ployz_core::{
     CheckCode, DeviceCode, DeviceKey, DeviceSet, InspectRequest, KEY_STEP_CAPABILITY,
     MachineFailure, MachineId, MachineName, MachineTarget, Rpc, RpcError, RpcErrorCode,
     SET_DEVICE_CAPABILITY, SetDeviceRequest,
-    authority::{KeyRef, PasskeyAccount, PasskeyApprover},
+    authority::{JoinApproval, KeyRef, PasskeyAccount, PasskeyApprover},
     op,
 };
 use reqwest::Method;
@@ -215,45 +215,75 @@ fn confirm_device(root: &ArgMatches, code: CheckCode) -> Result<(), Error> {
     )
 }
 
-async fn approve_waiting_join(
-    leaf: &ArgMatches,
-    code: &str,
-    out: ui::Answer,
-) -> Result<ui::Done, Error> {
-    let mut client = route::connect_full(leaf, context(leaf)).await?;
-    let reach = Reach::of(&mut client).await?;
-    let signing = DeviceSigning::load(&key::path(&config_path(leaf)?))?.ok_or_else(|| {
-        Error::conflict("Approving a Server join needs this computer's approved Device key.")
-    })?;
+struct WaitingJoin {
+    admitting: MachineId,
+    body: JoinApproval,
+    first_key: Option<ployz_core::FirstKeyHint>,
+}
+
+async fn waiting_joins(client: &Client, reach: &Reach, code: &str) -> (Vec<WaitingJoin>, Gaps) {
+    let (answers, gaps) = reach
+        .fan_out(|machine_id| {
+            let client = client.clone();
+            async move {
+                client
+                    .call_shared::<op::PendingJoins>(
+                        ployz_core::PendingJoinsRequest::default(),
+                        Call::target_read_once(&MachineTarget::from(&machine_id)),
+                    )
+                    .await
+                    .map(Some)
+                    .map_err(crate::connect::rpc_error)
+            }
+        })
+        .await;
     let mut matching = Vec::new();
-    let asked = if crate::cli::connection(leaf).is_some() {
-        reach.entry.into_iter().collect()
-    } else {
-        reach.asked
-    };
-    for machine in &asked {
-        let target = MachineTarget::from(machine);
-        let pending = client
-            .call_shared::<op::PendingJoins>(
-                ployz_core::PendingJoinsRequest::default(),
-                Call::once().to(&target),
-            )
-            .await
-            .map_err(crate::connect::rpc_error)?;
+    for (admitting, pending) in answers {
         let first_keys = pending.first_keys;
         matching.extend(
             pending
                 .joins
                 .into_iter()
                 .filter(|body| body.code() == code)
-                .map(|body| {
-                    let hint = first_keys.get(&body.machine.id).copied();
-                    (*machine, body, hint)
+                .map(|body| WaitingJoin {
+                    admitting,
+                    first_key: first_keys.get(&body.machine.id).copied(),
+                    body,
                 }),
         );
     }
-    let [(admitting, body, first_key)] = matching.as_mut_slice() else {
-        return Err(if matching.is_empty() {
+    (matching, reach.named(gaps))
+}
+
+async fn approve_waiting_join(
+    leaf: &ArgMatches,
+    code: &str,
+    out: ui::Answer,
+) -> Result<ui::Done, Error> {
+    let mut client = route::connect_full(leaf, context(leaf)).await?;
+    let mut reach = Reach::of(&mut client).await?;
+    let signing = DeviceSigning::load(&key::path(&config_path(leaf)?))?.ok_or_else(|| {
+        Error::conflict("Approving a Server join needs this computer's approved Device key.")
+    })?;
+    if crate::cli::connection(leaf).is_some() {
+        reach.asked = reach.entry.into_iter().collect();
+        reach.silent.clear();
+    }
+    let (mut matching, gaps) = waiting_joins(&client, &reach, code).await;
+    let [
+        WaitingJoin {
+            admitting,
+            body,
+            first_key,
+        },
+    ] = matching.as_mut_slice()
+    else {
+        return Err(if matching.is_empty() && !gaps.is_complete() {
+            Error::unavailable(format!(
+                "{} didn't answer, and no other Server has a join waiting for {code}.",
+                gaps.listed()
+            ))
+        } else if matching.is_empty() {
             Error::not_found(format!(
                 "No Server join is waiting for {code}. Run the Server's join command again."
             ))
@@ -488,7 +518,7 @@ where
     })
 }
 
-async fn set_on<T: Rpc<Response = DeviceSet>>(
+async fn set_on<T: Rpc<Response = DeviceSet, ResendKind = ployz_core::resend::WantedState>>(
     client: Client,
     machine_id: MachineId,
     capability: &'static str,
@@ -550,7 +580,7 @@ async fn keys_on(
         return Ok(None);
     }
     let details = client
-        .call_shared::<op::Inspect>(InspectRequest::default(), Call::once().to(&target))
+        .call_shared::<op::Inspect>(InspectRequest::default(), Call::target_read_once(&target))
         .await
         .map_err(crate::connect::rpc_error)?;
     let devices = details
@@ -612,7 +642,7 @@ async fn remove_on(
             request = SetDeviceRequest::RemoveKey { key };
         }
         let details = client
-            .call_shared::<op::Inspect>(InspectRequest::default(), Call::once().to(&target))
+            .call_shared::<op::Inspect>(InspectRequest::default(), Call::target_read_once(&target))
             .await
             .map_err(crate::connect::rpc_error)?;
         grant = details
@@ -663,7 +693,7 @@ async fn devices_on(
         return Ok(None);
     }
     let details = client
-        .call_shared::<op::Inspect>(InspectRequest::default(), Call::once().to(&target))
+        .call_shared::<op::Inspect>(InspectRequest::default(), Call::target_read_once(&target))
         .await
         .map_err(crate::connect::rpc_error)?;
     let devices = details

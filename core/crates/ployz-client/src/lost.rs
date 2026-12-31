@@ -106,9 +106,11 @@ impl Copies {
             let target = MachineTarget::from(&seen.machine.id);
             let read = client.call_shared::<op::ListPeerSpecs>(
                 ListPeerSpecsRequest {},
-                Call::once().to(&target),
+                Call::once()
+                    .to(&target)
+                    .within(Deadline::Target(COPIES_WITHIN)),
             );
-            tokio::time::timeout(COPIES_WITHIN, read).await.ok()?.ok()
+            read.await.ok()
         });
         let answers: Vec<_> = futures_util::future::join_all(asked).await;
         answers.into_iter().flatten().collect::<Vec<_>>().into()

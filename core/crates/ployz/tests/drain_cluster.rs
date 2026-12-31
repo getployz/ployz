@@ -609,7 +609,7 @@ async fn image_ids(
         let details = client
             .call::<op::InspectContainer>(
                 InspectContainerRequest { container_id: *id },
-                Call::read().to(&MachineTarget::from(&container.machine_id)),
+                Call::target_read(&MachineTarget::from(&container.machine_id)),
             )
             .await
             .unwrap();

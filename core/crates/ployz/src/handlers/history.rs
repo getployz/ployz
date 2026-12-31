@@ -129,24 +129,22 @@ async fn read(
     let mut failed: BTreeMap<MachineId, RpcError> = BTreeMap::new();
     let mut histories = Vec::new();
     for (service_id, service, running) in services {
-        let reads = (servers.iter()).map(|(machine, name)| {
-            let client = authoring.client.clone();
+        let answering = (servers.iter()).filter(|(machine, _)| !failed.contains_key(machine));
+        let reads = answering.map(|(machine, name)| {
+            let (mut asking, mut also_asking) =
+                (authoring.client.clone(), authoring.client.clone());
             async move {
                 let target = MachineTarget::from(machine);
-                let versions = client
-                    .clone()
-                    .call::<op::ListServiceVersions>(
+                let (versions, history) = tokio::join!(
+                    asking.call::<op::ListServiceVersions>(
                         ListServiceVersionsRequest { service_id },
-                        Call::read().to(&target),
-                    )
-                    .await;
-                let history = client
-                    .clone()
-                    .call::<op::ListDeployHistory>(
+                        Call::target_read(&target),
+                    ),
+                    also_asking.call::<op::ListDeployHistory>(
                         ListDeployHistoryRequest { service_id },
-                        Call::read().to(&target),
-                    )
-                    .await;
+                        Call::target_read(&target),
+                    ),
+                );
                 (*machine, name.clone(), versions, history)
             }
         });

@@ -1588,21 +1588,23 @@ async fn no_copies<F: Fleet>(
     every: &BTreeSet<MachineId>,
     first_copies: &FirstCopies,
 ) -> Result<(), PatchDeployError> {
+    let read = crate::cluster::fan_out(every, |machine| async move {
+        let Some(lease) = leases.lease(machine) else {
+            return Ok(None);
+        };
+        fleet.copies(*machine, lease).await.map(Some)
+    })
+    .await;
     let mut listed = BTreeSet::new();
     let mut elsewhere = BTreeMap::<DockerVolumeName, Vec<MachineId>>::new();
-    for machine in every {
-        let Some(lease) = leases.lease(machine) else {
-            continue;
-        };
-        let Ok(inventory) = fleet.copies(*machine, lease).await else {
-            continue;
-        };
-        listed.insert(*machine);
+    for answer in read.successes {
+        let (machine, inventory) = (answer.machine_id, answer.value);
+        listed.insert(machine);
         let held = (inventory.volumes.iter().map(|volume| &volume.id.name))
             .chain(inventory.failures.iter().map(|failure| &failure.id.name));
         for name in held {
-            if first_copies.get(name).is_some_and(|home| home != machine) {
-                elsewhere.entry(name.clone()).or_default().push(*machine);
+            if first_copies.get(name).is_some_and(|home| *home != machine) {
+                elsewhere.entry(name.clone()).or_default().push(machine);
             }
         }
     }

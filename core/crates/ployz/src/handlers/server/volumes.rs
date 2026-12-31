@@ -134,7 +134,10 @@ async fn list(
     server: &str,
 ) -> Result<Vec<KeptVolume>, Error> {
     client
-        .call_shared::<op::ListKeptVolumes>(ListKeptVolumesRequest {}, Call::once().to(target))
+        .call_shared::<op::ListKeptVolumes>(
+            ListKeptVolumesRequest {},
+            Call::target_read_once(target),
+        )
         .await
         .map(|kept| kept.volumes)
         .map_err(|error| {

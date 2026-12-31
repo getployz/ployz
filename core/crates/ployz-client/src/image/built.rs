@@ -5,6 +5,8 @@
 //! for that destination. Build delivery and Deploy's peer lookup route through
 //! it.
 
+use std::time::Duration;
+
 use crate::cluster::Call;
 use ployz_build::{BuiltImage, checkout::platform_compatible};
 use ployz_core::{ListImagesRequest, MachineObservation};
@@ -117,6 +119,8 @@ pub async fn push_from_machine_using_machines(
     Ok(result)
 }
 
+const STORE_READ_WAIT: Duration = Duration::from_secs(60);
+
 /// A Machine whose actual image store was read and whose image server is open.
 /// It serves a destination only a variant that store demonstrably holds.
 #[derive(Debug)]
@@ -141,10 +145,10 @@ impl Source {
         // Docker's reference filter does not match repository@digest; read the
         // whole store and compare identities.
         let store = cancellation
-            .race(
-                client
-                    .call::<op::ListImages>(ListImagesRequest::default(), Call::read().to(&target)),
-            )
+            .race(client.call::<op::ListImages>(
+                ListImagesRequest::default(),
+                Call::read().to(&target).budget(STORE_READ_WAIT),
+            ))
             .await??;
         if !store.containerd_store {
             return Err(PushError::UnsupportedImageStore);

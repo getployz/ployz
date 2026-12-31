@@ -108,7 +108,7 @@ async fn add_here(
                 let details = client
                     .call_shared::<op::Inspect>(
                         InspectRequest::default(),
-                        Call::once().to(&MachineTarget::from(&machine_id)),
+                        Call::target_read_once(&MachineTarget::from(&machine_id)),
                     )
                     .await
                     .map_err(crate::connect::rpc_error)?;

@@ -32,6 +32,33 @@ pub mod replay {
     /// A mutation nothing protects: a lost reply is reported, never repeated.
     #[derive(Clone, Copy, Debug)]
     pub struct Once;
+    #[derive(Clone, Copy, Debug)]
+    pub struct Unlimited<R>(std::marker::PhantomData<R>);
+}
+
+pub mod aim {
+    use super::replay::Unlimited;
+
+    #[derive(Clone, Copy, Debug)]
+    pub struct Entry;
+    #[derive(Clone, Copy, Debug)]
+    pub struct ServerWithoutLimit;
+    #[derive(Clone, Copy, Debug)]
+    pub struct LimitChosen;
+
+    pub trait Aim {
+        type Sends<R>;
+    }
+
+    impl Aim for Entry {
+        type Sends<R> = R;
+    }
+    impl Aim for ServerWithoutLimit {
+        type Sends<R> = Unlimited<R>;
+    }
+    impl Aim for LimitChosen {
+        type Sends<R> = R;
+    }
 }
 
 /// A [`replay`] that may send an RPC whose catalog row declares `R`, a
@@ -39,7 +66,8 @@ pub mod replay {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot send an RPC whose catalog row declares `{R}`",
     label = "this call's constructor doesn't match the route's declared resend",
-    note = "Call::read() needs a route the catalog declares Read, Call::keyed() one it declares Keyed and Call::converging() one it declares WantedState; use the constructor matching the row, or Call::once()"
+    note = "Call::read() needs a route the catalog declares Read, Call::keyed() one it declares Keyed and Call::converging() one it declares WantedState; use the constructor matching the row, or Call::once()",
+    note = "an `Unlimited` call names one Server and no time limit, and can't send a read: a Server that is off would hold it for over a minute. Use Call::target_read(&target) or Call::target_read_once(&target), add .budget(..) or .within(..), or say why it waits with .without_limit(..)"
 )]
 pub trait Replays<R> {}
 
@@ -47,6 +75,12 @@ impl Replays<resend::Read> for replay::Read {}
 impl Replays<resend::Keyed> for replay::Keyed {}
 impl Replays<resend::WantedState> for replay::Converging {}
 impl<R> Replays<R> for replay::Once {}
+impl Replays<resend::Keyed> for replay::Unlimited<replay::Keyed> {}
+impl Replays<resend::WantedState> for replay::Unlimited<replay::Converging> {}
+impl Replays<resend::Keyed> for replay::Unlimited<replay::Once> {}
+impl Replays<resend::WantedState> for replay::Unlimited<replay::Once> {}
+impl Replays<resend::CompareAndSet> for replay::Unlimited<replay::Once> {}
+impl Replays<resend::Once> for replay::Unlimited<replay::Once> {}
 
 /// Where a call waits for a Machine that is restarting, in the Machine's own words.
 #[derive(Clone, Copy, Debug)]
@@ -93,6 +127,12 @@ impl Deadline {
     const SETUP_READ: Duration = Duration::from_secs(5);
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NoLimit {
+    ServerAsksItsPeers,
+    CallerStopsWaiting,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Call;
 
@@ -110,6 +150,14 @@ impl Call {
         Self::read()
             .to(target)
             .budget(crate::transport::target_read_timeout())
+    }
+
+    /// [`Self::target_read`] on a client shared by reference: sent once.
+    #[must_use]
+    pub fn target_read_once(target: &MachineTarget) -> Once<'_, aim::LimitChosen> {
+        Self::once()
+            .to(target)
+            .within(Deadline::Target(crate::transport::target_read_timeout()))
     }
 
     /// A mutation whose request carries its key, sent again after a failure a resend can fix.
@@ -150,18 +198,18 @@ pub trait Pacing: sealed::Sealed + Sized {
 
 mod sealed {
     pub trait Sealed {}
-    impl<R> Sealed for super::Repeat<'_, R> {}
+    impl<R, A> Sealed for super::Repeat<'_, R, A> {}
     impl<R> Sealed for super::Budgeted<'_, R> {}
     impl<R> Sealed for super::Waiting<'_, R> {}
-    impl Sealed for super::Once<'_> {}
+    impl<A> Sealed for super::Once<'_, A> {}
 }
 
 /// A call that goes out again: [`Call::read`], [`Call::keyed`] or [`Call::converging`]. Sent
 /// as it is, it takes the entry's default retries; a budget or a wait changes how long it
 /// keeps trying.
 #[derive(Clone, Copy, Debug)]
-pub struct Repeat<'a, R> {
-    replay: PhantomData<R>,
+pub struct Repeat<'a, R, A = aim::Entry> {
+    replay: PhantomData<(R, A)>,
     target: Option<&'a MachineTarget>,
 }
 
@@ -174,16 +222,19 @@ impl<R> Repeat<'static, R> {
     }
 }
 
-impl<'a, R> Repeat<'a, R> {
+impl<'a, R, A> Repeat<'a, R, A> {
     /// Send to `target` over this client's own connection to it.
     #[must_use]
-    pub const fn to<'b>(self, target: &'b MachineTarget) -> Repeat<'b, R> {
+    pub const fn to<'b>(self, target: &'b MachineTarget) -> Repeat<'b, R, aim::ServerWithoutLimit> {
         self.toward(Some(target))
     }
 
     /// [`Self::to`], when the call may be for the entry itself.
     #[must_use]
-    pub const fn toward<'b>(self, target: Option<&'b MachineTarget>) -> Repeat<'b, R> {
+    pub const fn toward<'b>(
+        self,
+        target: Option<&'b MachineTarget>,
+    ) -> Repeat<'b, R, aim::ServerWithoutLimit> {
         Repeat {
             replay: PhantomData,
             target,
@@ -211,8 +262,18 @@ impl<'a, R> Repeat<'a, R> {
     }
 }
 
-impl<R> Pacing for Repeat<'_, R> {
-    type Replay = R;
+impl<'a, R> Repeat<'a, R, aim::ServerWithoutLimit> {
+    #[must_use]
+    pub const fn without_limit(self, _why: NoLimit) -> Repeat<'a, R, aim::LimitChosen> {
+        Repeat {
+            replay: PhantomData,
+            target: self.target,
+        }
+    }
+}
+
+impl<R, A: aim::Aim> Pacing for Repeat<'_, R, A> {
+    type Replay = A::Sends<R>;
 
     async fn send(
         self,
@@ -271,7 +332,8 @@ impl<R> Pacing for Waiting<'_, R> {
 
 /// A call made once: [`Call::once`].
 #[derive(Clone, Copy, Debug)]
-pub struct Once<'a> {
+pub struct Once<'a, A = aim::Entry> {
+    aim: PhantomData<A>,
     target: Option<&'a MachineTarget>,
     deadline: Option<Deadline>,
 }
@@ -279,6 +341,7 @@ pub struct Once<'a> {
 impl<'a> Once<'a> {
     const fn new() -> Once<'static> {
         Once {
+            aim: PhantomData,
             target: None,
             deadline: None,
         }
@@ -286,31 +349,60 @@ impl<'a> Once<'a> {
 
     /// Send to `target` over this client's own connection to it.
     #[must_use]
-    pub const fn to<'b>(self, target: &'b MachineTarget) -> Once<'b> {
+    pub const fn to<'b>(self, target: &'b MachineTarget) -> Once<'b, aim::ServerWithoutLimit> {
         self.toward(Some(target))
     }
 
     /// [`Self::to`], when the call may be for the entry itself.
     #[must_use]
-    pub const fn toward<'b>(self, target: Option<&'b MachineTarget>) -> Once<'b> {
+    pub const fn toward<'b>(
+        self,
+        target: Option<&'b MachineTarget>,
+    ) -> Once<'b, aim::ServerWithoutLimit> {
         Once {
+            aim: PhantomData,
             target,
+            deadline: None,
+        }
+    }
+}
+
+impl<'a> Once<'a, aim::LimitChosen> {
+    #[must_use]
+    pub const fn to<'b>(self, target: &'b MachineTarget) -> Once<'b, aim::LimitChosen> {
+        Once {
+            aim: PhantomData,
+            target: Some(target),
             deadline: self.deadline,
         }
     }
+}
 
+impl<'a, A> Once<'a, A> {
     /// Give up when `deadline` passes.
     #[must_use]
-    pub const fn within(self, deadline: Deadline) -> Self {
-        Self {
+    pub const fn within(self, deadline: Deadline) -> Once<'a, aim::LimitChosen> {
+        Once {
+            aim: PhantomData,
             target: self.target,
             deadline: Some(deadline),
         }
     }
 }
 
-impl Pacing for Once<'_> {
-    type Replay = replay::Once;
+impl<'a> Once<'a, aim::ServerWithoutLimit> {
+    #[must_use]
+    pub const fn without_limit(self, _why: NoLimit) -> Once<'a, aim::LimitChosen> {
+        Once {
+            aim: PhantomData,
+            target: self.target,
+            deadline: None,
+        }
+    }
+}
+
+impl<A: aim::Aim> Pacing for Once<'_, A> {
+    type Replay = A::Sends<replay::Once>;
 
     async fn send(
         self,
@@ -359,7 +451,7 @@ impl Client {
     pub async fn call_shared<T: Rpc>(
         &self,
         request: T::Request,
-        once: Once<'_>,
+        once: Once<'_, impl aim::Aim<Sends<replay::Once>: Replays<T::ResendKind>>>,
     ) -> Result<T::Response, ConnectError> {
         let payload = T::into_request(request).encode()?;
         self.attempt_once(T::PATH, payload, once.target, Limit::of(once.deadline))
@@ -374,7 +466,7 @@ impl Client {
         &self,
         request: &ployz_core::RpcRequest,
         path: &'static str,
-        once: Once<'_>,
+        once: Once<'_, impl Sized>,
     ) -> Result<ployz_core::RpcResponse, ConnectError> {
         let payload = request.encode().map_err(ConnectError::Codec)?;
         self.attempt_once(path, payload, once.target, Limit::of(once.deadline))

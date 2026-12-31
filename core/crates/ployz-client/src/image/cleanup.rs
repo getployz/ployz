@@ -87,7 +87,10 @@ async fn clean(
 ) -> Result<MachineCleanupResult, RpcError> {
     let target = MachineTarget::from(&machine_id);
     let contract = client
-        .call_shared::<op::DescribeContract>(DescribeContractRequest {}, Call::once().to(&target))
+        .call_shared::<op::DescribeContract>(
+            DescribeContractRequest {},
+            Call::target_read_once(&target),
+        )
         .await
         .map_err(crate::connect::rpc_error)?;
     if !contract.supports(PRUNE_IMAGES_CAPABILITY) {
