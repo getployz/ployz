@@ -42,7 +42,7 @@ A decision a model checks lives in `ployz-decide` as a pure function; the model 
 
 Any Server can be off or hung, so nothing the others can do waits for it.
 
-- A read of one Server has a time limit, or names why it can't in a `NoLimit`. One without either does not compile.
+- A read of one Server has a time limit, waits `.while_answering()`, or names why it can do neither in a `NoLimit`. Any other does not compile.
 - Ask several Servers at once with `cluster::fan_out`. Its `PartialResult` names the Servers that didn't answer, and the caller says what each missing answer means. `scripts/server-loop-lint.py` refuses a loop that asks them one at a time.
 - A step that is safe only when every Server answered, such as a Volume's first copy, refuses and names the silent ones. Never shorten that wait or treat silence as "no".
 
