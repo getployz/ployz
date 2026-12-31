@@ -41,10 +41,19 @@ const askHolder = Effect.fn("Backups.askHolder")(function* <A>(
   );
 }, Effect.scoped);
 
+const askEveryHolder = Effect.fn("Backups.askEveryHolder")(function* <A>(
+  organizationId: string, ids: readonly MachineId[], call: (connected: PloyzSession, machine: MachineId) => Effect.Effect<A, PloyzSdkError>,
+) {
+  if (!isNonEmpty(ids)) return yield* unanswered();
+  const opened = yield* (yield* OrganizationRuntime).open(organizationId);
+  if (opened.status !== "connected") return yield* unanswered();
+  return yield* Effect.raceAll(ids.map((machine) => call(opened.connected, machine)));
+}, Effect.scoped);
+
 export const readBackups = Effect.fn("Backups.read")(function* (actor: Actor, input: { readonly organizationSlug: string }) {
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "volumes:read");
   const { ids } = yield* holders(organization.id);
-  return yield* askHolder(organization.id, ids, (connected, machine) => connected.listBucketBackups(machine, {})).pipe(
+  return yield* askEveryHolder(organization.id, ids, (connected, machine) => connected.listBucketBackups(machine, {})).pipe(
     Effect.map((listed) => overviewOf(listed, environmentLabel)),
     Effect.orElseSucceed((): BackupsOverview => ({ state: "unreachable" })),
   );

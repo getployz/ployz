@@ -113,6 +113,21 @@ impl Bucket {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn in_memory_reading_in(each: Duration) -> Self {
+        use object_store::throttle::{ThrottleConfig, ThrottledStore};
+        let slow = ThrottleConfig {
+            wait_get_per_call: each,
+            ..ThrottleConfig::default()
+        };
+        Self {
+            store: Arc::new(ThrottledStore::new(
+                object_store::memory::InMemory::new(),
+                slow,
+            )),
+        }
+    }
+
     pub(crate) async fn read(&self, key: &Path) -> Result<Option<Versioned>, BucketError> {
         let got = match self.store.get(key).await {
             Ok(got) => got,

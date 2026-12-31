@@ -35,7 +35,8 @@ use crate::volume_copy::{
 };
 
 const HELD_FILE: &str = "backups.json";
-const LISTING_TIMEOUT: Duration = Duration::from_secs(7);
+/// How long a listing waits for the bucket's next answer.
+const NEXT_ANSWER: Duration = Duration::from_secs(7);
 /// The catalogs or manifests one listing reads from the bucket at once.
 const READS_AT_ONCE: usize = 8;
 
@@ -503,6 +504,12 @@ fn open_stored(bytes: &[u8], key: &SealingKey) -> Result<BucketApproval, BackupE
     Ok(approval)
 }
 
+async fn answered<T>(read: impl Future<Output = T>) -> Result<T, BucketError> {
+    tokio::time::timeout(NEXT_ANSWER, read)
+        .await
+        .map_err(|_| BucketError::Unanswered)
+}
+
 /// Every Volume in `bucket` whose catalog opens, in the bucket's order, with each listed
 /// backup whose manifest opens, newest first. Each read carries the place its answer goes,
 /// so the order the bucket answers in changes nothing.
@@ -510,7 +517,7 @@ async fn listed_volumes(
     bucket: &Bucket,
     keys: &BackupKeys,
 ) -> Result<Vec<BucketVolume>, BucketError> {
-    let volumes = bucket.volumes().await?;
+    let volumes = answered(bucket.volumes()).await??;
     let mut catalogs = stream::iter(volumes.into_iter().enumerate())
         .map(|(place, volume)| async move {
             let backups = VolumeBackups {
@@ -524,7 +531,7 @@ async fn listed_volumes(
         .boxed();
     let mut found = BTreeMap::new();
     let mut entries = Vec::new();
-    while let Some((place, volume, listed)) = catalogs.next().await {
+    while let Some((place, volume, listed)) = answered(catalogs.next()).await? {
         let listed = match listed {
             Ok(listed) => listed,
             Err(error) => {
@@ -577,7 +584,7 @@ async fn listed_volumes(
         })
         .buffered(READS_AT_ONCE)
         .boxed();
-    while let Some((place, nth, upload, listed)) = manifests.next().await {
+    while let Some((place, nth, upload, listed)) = answered(manifests.next()).await? {
         let Some((volume, backups)) = found.get_mut(&place) else {
             continue;
         };
@@ -898,22 +905,12 @@ impl LocalMachine {
                     why: error.to_string(),
                 },
                 Ok(_) if without_backups => BucketContents::NotAsked,
-                Ok(opened) => {
-                    match tokio::time::timeout(
-                        LISTING_TIMEOUT,
-                        opened.contents(&buckets.key, &keys),
-                    )
-                    .await
-                    {
-                        Ok(Ok(backups)) => BucketContents::Read(backups),
-                        Ok(Err(error)) => BucketContents::Unread {
-                            why: error.to_string(),
-                        },
-                        Err(_) => BucketContents::Unread {
-                            why: BucketError::Unanswered.to_string(),
-                        },
-                    }
-                }
+                Ok(opened) => match opened.contents(&buckets.key, &keys).await {
+                    Ok(backups) => BucketContents::Read(backups),
+                    Err(error) => BucketContents::Unread {
+                        why: error.to_string(),
+                    },
+                },
             };
             ListedBucket {
                 place: place.clone(),
