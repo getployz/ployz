@@ -114,10 +114,11 @@ impl Bucket {
     }
 
     #[cfg(test)]
-    pub(crate) fn in_memory_reading_in(each: Duration) -> Self {
+    pub(crate) fn in_memory_reading_in(each: Duration, byte: Duration) -> Self {
         use object_store::throttle::{ThrottleConfig, ThrottledStore};
         let slow = ThrottleConfig {
             wait_get_per_call: each,
+            wait_get_per_byte: byte,
             ..ThrottleConfig::default()
         };
         Self {

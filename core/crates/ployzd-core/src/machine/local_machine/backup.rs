@@ -526,7 +526,7 @@ async fn listed_volumes(
             };
             (place, volume, backups.listed().await)
         })
-        .buffered(READS_AT_ONCE)
+        .buffer_unordered(READS_AT_ONCE)
         .boxed();
     let mut found = BTreeMap::new();
     let mut entries = Vec::new();
@@ -581,7 +581,7 @@ async fn listed_volumes(
                 });
             (place, nth, entry.upload, listed)
         })
-        .buffered(READS_AT_ONCE)
+        .buffer_unordered(READS_AT_ONCE)
         .boxed();
     while let Some((place, nth, upload, listed)) = answered(manifests.next()).await? {
         let Some((volume, backups)) = found.get_mut(&place) else {

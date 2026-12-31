@@ -41,19 +41,27 @@ const askHolder = Effect.fn("Backups.askHolder")(function* <A>(
   );
 }, Effect.scoped);
 
-const askEveryHolder = Effect.fn("Backups.askEveryHolder")(function* <A>(
-  organizationId: string, ids: readonly MachineId[], call: (connected: PloyzSession, machine: MachineId) => Effect.Effect<A, PloyzSdkError>,
-) {
+const listFromAnyHolder = Effect.fn("Backups.listFromAnyHolder")(function* (organizationId: string, ids: readonly MachineId[]) {
   if (!isNonEmpty(ids)) return yield* unanswered();
   const opened = yield* (yield* OrganizationRuntime).open(organizationId);
   if (opened.status !== "connected") return yield* unanswered();
-  return yield* Effect.raceAll(ids.map((machine) => call(opened.connected, machine)));
+  const unlisted: ClusterBackups[] = [];
+  return yield* Effect.raceAll(ids.map((machine) => opened.connected.listBucketBackups(machine, {}).pipe(
+    Effect.flatMap((listed) => {
+      if (listed.buckets.some(({ contents }) => contents.state === "read")) return Effect.succeed(listed);
+      unlisted.push(listed);
+      return Effect.fail(unanswered());
+    }),
+  ))).pipe(Effect.catch((error) => {
+    const best = unlisted.find(({ buckets }) => buckets.length > 0) ?? unlisted[0];
+    return best ? Effect.succeed(best) : Effect.fail(error);
+  }));
 }, Effect.scoped);
 
 export const readBackups = Effect.fn("Backups.read")(function* (actor: Actor, input: { readonly organizationSlug: string }) {
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "volumes:read");
   const { ids } = yield* holders(organization.id);
-  return yield* askEveryHolder(organization.id, ids, (connected, machine) => connected.listBucketBackups(machine, {})).pipe(
+  return yield* listFromAnyHolder(organization.id, ids).pipe(
     Effect.map((listed) => overviewOf(listed, environmentLabel)),
     Effect.orElseSucceed((): BackupsOverview => ({ state: "unreachable" })),
   );
