@@ -24,7 +24,7 @@ ployz-ui = ["tls", "masked-output", "writer-handouts", "clap-output", "foreign-h
 ployz-verify = ["tls"]
 ployzd = ["tls", "host-programs"]
 ployzd-api = ["tls", "host-programs"]
-ployzd-core = ["tls", "host-programs"]
+ployzd-core = ["tls", "host-programs", "peer-clients"]
 ployzd-volplugin = ["tls", "host-programs"]
 sqlite-probe = ["tls"]
 
@@ -104,6 +104,9 @@ host-programs = [
     { path = "bollard::Docker::start_container", reason = "start through crate::docker::holder::start, which refuses a second running holder of a Volume" },
     { path = "std::process::Command::new", reason = "run host programs through crate::host_command, which bounds each call and fences one that hangs" },
     { path = "tokio::process::Command::new", reason = "run host programs through crate::host_command, which bounds each call and fences one that hangs" },
+]
+peer-clients = [
+    { path = "ployz_core::MachineRpcClient::new", reason = "ask another Server through crate::mesh_peer::ask, which ends the read when it doesn't answer in time" },
 ]
 writer-handouts = [
     { path = "ployz_ui::out::Answer::unlisted", reason = "a writer comes from the command's declared kind; only dispatch's own answers take one here; name why" },
