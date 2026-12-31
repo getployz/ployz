@@ -59,7 +59,10 @@ impl Session {
             }
             let here = MachineTarget::from(&observed.machine.id);
             client
-                .call_shared::<op::ListTrash>(ListTrashRequest {}, once(&here))
+                .call_shared::<op::ListTrash>(
+                    ListTrashRequest {},
+                    Call::once().to(&here).while_answering(),
+                )
                 .await
                 .map_err(crate::connect::rpc_error)
         })
@@ -197,7 +200,7 @@ impl Session {
         };
         self.until_closed(async {
             client
-                .call_shared::<op::EmptyTrash>(request, once(&target))
+                .call_shared::<op::EmptyTrash>(request, Call::once().to(&target).while_answering())
                 .await
                 .map_err(crate::connect::rpc_error)
         })
@@ -244,7 +247,7 @@ async fn restore_call(
         .map_err(crate::connect::rpc_error)
 }
 
-fn once(target: &MachineTarget) -> crate::cluster::Once<'_> {
+fn once(target: &MachineTarget) -> crate::cluster::Once<'_, crate::cluster::patience::Total> {
     Call::once()
         .to(target)
         .within(Deadline::Target(TARGET_RPC_TIMEOUT))

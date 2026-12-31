@@ -87,10 +87,11 @@ async fn api() -> GithubApi {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await });
-    GithubApi::with(
-        ployz_core::http_client(),
+    GithubApi::built(
+        ployz_core::http_client_builder,
         Url::parse(&format!("http://{address}")).unwrap(),
     )
+    .unwrap()
 }
 
 fn token(text: &str) -> GithubToken {
@@ -171,7 +172,7 @@ async fn a_name_git_does_not_allow_is_never_asked_for() {
 
 #[test]
 fn a_branch_name_is_escaped_into_path_segments() {
-    let api = GithubApi::with(ployz_core::http_client(), Url::parse(API).unwrap());
+    let api = GithubApi::built(ployz_core::http_client_builder, Url::parse(API).unwrap()).unwrap();
     assert_eq!(
         api.ref_url(7, "feature/a b?#").unwrap().as_str(),
         "https://api.github.com/repositories/7/git/ref/heads/feature/a%20b%3F%23"

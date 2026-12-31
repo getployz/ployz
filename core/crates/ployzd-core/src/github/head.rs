@@ -19,6 +19,7 @@ use zeroize::Zeroizing;
 
 const API: &str = "https://api.github.com";
 const TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const DOWNLOAD_READ_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// A GitHub token that may read the repository, such as an installation token narrowed to
 /// `contents: read` and that one repository. Its Debug never prints it.
@@ -72,40 +73,46 @@ struct GitObject {
 /// GitHub's REST API as this Machine reads it.
 pub struct GithubApi {
     pub(super) client: reqwest::Client,
+    pub(super) downloads: reqwest::Client,
     pub(super) base: Url,
 }
 
 impl GithubApi {
-    /// `api.github.com` over HTTPS, each request bounded by 10 seconds.
+    /// `api.github.com` over HTTPS.
     ///
     /// # Errors
     /// Returns [`HeadError::Unavailable`] when the HTTPS client cannot be built.
     pub fn github() -> Result<Self, HeadError> {
-        let client = ployz_core::http_client_builder()
-            .https_only(true)
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(TIMEOUT)
-            .user_agent("ployzd")
-            .build()
-            .map_err(HeadError::Unavailable)?;
-        Ok(Self::with(
-            client,
+        Self::built(
+            || {
+                ployz_core::http_client_builder()
+                    .https_only(true)
+                    .redirect(reqwest::redirect::Policy::none())
+                    .user_agent("ployzd")
+            },
             Url::parse(API).expect("the API URL is a constant"),
-        ))
+        )
     }
 
     #[cfg(feature = "verify-faults")]
     pub fn lab(base: Url) -> Result<Self, HeadError> {
-        let client = ployz_core::http_client_builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(TIMEOUT)
-            .build()
-            .map_err(HeadError::Unavailable)?;
-        Ok(Self::with(client, base))
+        Self::built(
+            || ployz_core::http_client_builder().redirect(reqwest::redirect::Policy::none()),
+            base,
+        )
     }
 
-    pub(super) fn with(client: reqwest::Client, base: Url) -> Self {
-        Self { client, base }
+    pub(super) fn built(
+        builder: impl Fn() -> reqwest::ClientBuilder,
+        base: Url,
+    ) -> Result<Self, HeadError> {
+        let build =
+            |builder: reqwest::ClientBuilder| builder.build().map_err(HeadError::Unavailable);
+        Ok(Self {
+            client: build(builder().timeout(TIMEOUT))?,
+            downloads: build(builder().read_timeout(DOWNLOAD_READ_TIMEOUT))?,
+            base,
+        })
     }
 
     /// The commit `branch` of repository `repository_id` points at now, at the time GitHub

@@ -5,7 +5,7 @@
 //! URL, so a commit counts only when the signed ref reaches it or a pull request of the
 //! repository holds it. Neither answer takes Cloud's word.
 
-use std::{io::Write as _, time::Duration};
+use std::io::Write as _;
 
 use futures_util::StreamExt as _;
 use ployz_core::authority::CommitSha;
@@ -16,7 +16,6 @@ use url::Url;
 
 use super::head::{GithubApi, GithubToken};
 
-const TARBALL_TIMEOUT: Duration = Duration::from_secs(600);
 const TARBALL_LIMIT: u64 = 2 << 30;
 /// The only host GitHub redirects a tarball to.
 const CODELOAD: &str = "codeload.github.com";
@@ -193,8 +192,8 @@ impl GithubApi {
             .pop_if_empty()
             .push("repos")
             .extend(repository.split('/'));
-        let answer =
-            (self.request(url, credential).send().await).map_err(SourceError::Unavailable)?;
+        let answer = (self.request(&self.client, url, credential).send().await)
+            .map_err(SourceError::Unavailable)?;
         let moved = (answer.headers().get(header::LOCATION))
             .filter(|_| answer.status().is_redirection())
             .and_then(|location| self.base.join(location.to_str().ok()?).ok());
@@ -237,8 +236,7 @@ impl GithubApi {
             .expect("the API URL has a path")
             .extend(["tarball", &commit.to_string()]);
         let response = self
-            .request(url, credential)
-            .timeout(TARBALL_TIMEOUT)
+            .request(&self.downloads, url, credential)
             .send()
             .await
             .map_err(SourceError::Unavailable)?;
@@ -254,9 +252,8 @@ impl GithubApi {
                             || location.origin() == self.base.origin()
                     })
                     .ok_or(SourceError::Malformed)?;
-                self.client
+                self.downloads
                     .get(location)
-                    .timeout(TARBALL_TIMEOUT)
                     .send()
                     .await
                     .map_err(SourceError::Unavailable)?
@@ -295,9 +292,13 @@ impl GithubApi {
         url
     }
 
-    fn request(&self, url: Url, credential: Option<&GithubToken>) -> reqwest::RequestBuilder {
-        let mut request = self
-            .client
+    fn request(
+        &self,
+        client: &reqwest::Client,
+        url: Url,
+        credential: Option<&GithubToken>,
+    ) -> reqwest::RequestBuilder {
+        let mut request = client
             .get(url)
             .header(header::ACCEPT, "application/vnd.github+json")
             .header("X-GitHub-Api-Version", "2022-11-28");
@@ -314,7 +315,7 @@ impl GithubApi {
         credential: Option<&GithubToken>,
     ) -> Result<Option<bytes::Bytes>, SourceError> {
         let response = self
-            .request(url, credential)
+            .request(&self.client, url, credential)
             .send()
             .await
             .map_err(SourceError::Unavailable)?;

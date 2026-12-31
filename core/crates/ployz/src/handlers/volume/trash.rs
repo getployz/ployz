@@ -621,7 +621,10 @@ pub(in crate::handlers) fn empty(
     let mut emptied = runtime.block_on(async {
         match &server.reach {
             Reach::Socket(client) => client
-                .call_shared::<op::EmptyTrash>(empty_request(root, ids), once())
+                .call_shared::<op::EmptyTrash>(
+                    empty_request(root, ids),
+                    Call::once().while_answering(),
+                )
                 .await
                 .map_err(|error| Error::from(crate::connect::rpc_error(error))),
             Reach::Cloud(cloud) => empty_through(cloud, &server, ids).await,
@@ -879,7 +882,7 @@ async fn read(server: &Server) -> Result<TrashList, Error> {
         Reach::Cloud(cloud) => return Ok(cloud.trash.clone()),
     };
     client
-        .call_shared::<op::ListTrash>(ListTrashRequest {}, once())
+        .call_shared::<op::ListTrash>(ListTrashRequest {}, Call::once().while_answering())
         .await
         .map_err(|error| {
             let error = Error::from(crate::connect::rpc_error(error));
@@ -895,7 +898,7 @@ async fn read(server: &Server) -> Result<TrashList, Error> {
         })
 }
 
-fn once() -> crate::cluster::Once<'static> {
+fn once() -> crate::cluster::Once<'static, crate::cluster::patience::Total> {
     Call::once().within(Deadline::Target(TARGET_RPC_TIMEOUT))
 }
 

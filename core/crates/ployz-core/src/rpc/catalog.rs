@@ -48,6 +48,15 @@ pub mod resend {
     pub struct Once;
 }
 
+/// Whether the work behind a route's answer grows with what the user keeps on the Machine, as
+/// types a caller's bound can name.
+pub mod answer {
+    #[derive(Clone, Copy, Debug)]
+    pub struct Bounded;
+    #[derive(Clone, Copy, Debug)]
+    pub struct Grows;
+}
+
 /// What the catalog names about one route.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RouteRow {

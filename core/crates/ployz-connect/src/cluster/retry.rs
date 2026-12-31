@@ -10,7 +10,7 @@ use std::{
 
 use ployz_core::{
     ContractDescription, DockerVolumeName, ListMachinesRequest, MachineId, MachineList,
-    OpaquePayload, RpcRequestBody, RpcResponse, SnapshotGuid,
+    OpaquePayload, RpcRequestBody, RpcResponse, SnapshotGuid, answer,
     mirror::{SnapshotAsk, SnapshotVolumeRequest, VolumeSnapshotTaken},
     op, resend,
 };
@@ -18,7 +18,7 @@ use tokio::time::Instant;
 
 use super::{
     Call, Client, Wait,
-    call::{Pacing, Replays},
+    call::{Pacing, Replays, WaitsFor},
 };
 use crate::transport::{ConnectError, UNARY_RETRY_DELAYS, target_read_timeout};
 
@@ -108,7 +108,7 @@ async fn drops(drops: usize) -> (Client, Record, Server) {
 
 async fn ask(
     client: &mut Client,
-    pacing: impl Pacing<Replay: Replays<resend::Read>>,
+    pacing: impl Pacing<Replay: Replays<resend::Read>, Patience: WaitsFor<answer::Bounded>>,
 ) -> Result<MachineList, ConnectError> {
     client
         .call::<op::ListMachines>(ListMachinesRequest::default(), pacing)
@@ -274,5 +274,38 @@ async fn a_wait_that_runs_out_says_how_long_it_waited() {
         matches!(answer, Err(ConnectError::Exhausted(_))),
         "{answer:?}"
     );
+    server.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_long_answer_is_waited_for_while_the_machine_answers_other_calls() {
+    let (mut client, record, server) = daemon(|_| async {
+        tokio::time::sleep(Duration::from_secs(1800)).await;
+        Ok(listed())
+    })
+    .await;
+
+    let answer = ask(&mut client, Call::read().while_answering()).await;
+
+    assert_eq!(answer.unwrap(), listed());
+    assert_eq!(record.sent().len(), 1);
+    server.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_long_answer_is_given_up_once_the_machine_answers_nothing() {
+    let (mut client, server) =
+        crate::connect::test_support::rpc_client(|_: tonic::Request<OpaquePayload>| {
+            std::future::pending::<Result<tonic::Response<OpaquePayload>, tonic::Status>>()
+        })
+        .await;
+    client.enter_at(machine());
+    let started = Instant::now();
+
+    let answer = ask(&mut client, Call::read().while_answering()).await;
+
+    let error = answer.unwrap_err();
+    assert!(error.timed_out(), "{error:?}");
+    assert_eq!(started.elapsed(), target_read_timeout());
     server.abort();
 }
