@@ -65,6 +65,7 @@
     "anti-slop/no-widen-then-assert": "error",
     "anti-slop/postgres-clock-in-queries": "error",
     "anti-slop/require-safety-comment-for-type-assertion": "error",
+    "anti-slop/servers-answer-in-time": "error",
     "anti-slop/unique-step-id-per-iteration": "error",
     "settings-rows/section-children-are-primitives": "error",
     "settings-rows/no-hand-drawn-staged": "error",

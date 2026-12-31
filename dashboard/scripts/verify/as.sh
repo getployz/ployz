@@ -17,5 +17,7 @@ cookie=$(node -e 'const v = JSON.parse(require("fs").readFileSync(process.argv[1
   || { echo "as.sh: seed.json has no $key; rerun scripts/verify/up.sh" >&2; exit 1; }
 base=http://localhost:$(sed -n 's/^PORT=//p' "$run/env")
 session=$(cat "$run/session")
-agent-browser --session "$session" cookies set better-auth.session_token "$cookie" --url "$base" --httpOnly --sameSite Lax
+name=$(cat "$run/cookie-name")
+case "$name" in __Secure-*) secure=--secure ;; *) secure= ;; esac
+agent-browser --session "$session" cookies set "$name" "$cookie" --url "$base" $secure --httpOnly --sameSite Lax
 agent-browser --session "$session" open "$base/cloud/ada/~"

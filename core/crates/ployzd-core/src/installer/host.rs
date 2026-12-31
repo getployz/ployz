@@ -833,9 +833,14 @@ pub(super) async fn verify_daemon_contract(
                 ployz_core::error_chain::inline(&error)
             ))
         })?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this Server's own daemon over its socket"
+    )]
+    let mut client = MachineRpcClient::new(channel);
     let response = tokio::time::timeout(
         std::time::Duration::from_secs(10),
-        MachineRpcClient::new(channel).describe_contract(tonic::Request::new(payload)),
+        client.describe_contract(tonic::Request::new(payload)),
     )
     .await
     .map_err(|_| Error::Verification("Machine API readiness timed out after 10s".into()))?

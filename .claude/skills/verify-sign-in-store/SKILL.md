@@ -5,18 +5,18 @@ covers:
   - core/crates/ployz-client/src/atomic_file.rs: replace
   - core/crates/ployz-client/src/cloud/account/credential.rs: credential
   - core/crates/ployz-client/src/cloud/account/org.rs: use_organization, new_organization
-  - core/crates/ployz-client/src/cloud/login.rs: CredentialStore, CredentialStore::load, CredentialStore::stored_sign_in, CredentialStore::replaceable, CredentialStore::save, CredentialStore::clear, CredentialStore::set_organization, signed_in, start, wait, logout, request_code, poll_once, poll, finish, session, forget
+  - core/crates/ployz-client/src/cloud/login.rs: LoginError, LoginError::hints, CredentialStore, CredentialStore::load, CredentialStore::stored_sign_in, CredentialStore::replaceable, CredentialStore::save, CredentialStore::clear, CredentialStore::set_organization, signed_in, start, wait, logout, request_code, poll_once, poll, finish, session, forget
   - core/crates/ployz-client/src/cloud/login/wire.rs: DeviceTokenError, DeviceTokenError::from_wire
-  - core/crates/ployz-client/src/failure.rs
+  - core/crates/ployz-client/src/failure.rs: Failure::from
   - core/crates/ployz/src/handlers/key.rs: person
   - core/crates/ployz/src/handlers/key/login.rs: trust_this_device
   - core/crates/ployz/src/handlers/login.rs: login, announce, logout
   - core/crates/ployz/src/handlers/login/agent.rs: logout
   - dashboard/pnpm-lock.yaml
-  - dashboard/src/modules/identity/auth.server.ts
+  - dashboard/src/modules/identity/auth.server.ts: cliSignInPlugins, deviceGrantSigned, session
 removed:
   - core/crates/ployz/src/handlers/login/agent.rs: login
-sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
+sync: bb9a2f35c20eb6237dc8833356ffedf2853ef2be
 ---
 
 # Verify the Cloud sign-in store

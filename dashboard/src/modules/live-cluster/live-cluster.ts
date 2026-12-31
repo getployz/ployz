@@ -66,14 +66,13 @@ export async function approveVisit(terms: Terms): Promise<{ readonly step: Signe
   return { step, until: now + VISIT_MS };
 }
 
-/** A Machine RPC's answer, typed as the Machine's RPC catalog names it for `command`. */
-export async function ask<Answer>(machine: Pick<Machine, "call">, command: string, payload: Readonly<Record<string, string>>): Promise<Answer> {
-  // SAFETY: the daemon answers each command with the payload its catalog entry names; callers name that type.
-  return (await machine.call(command, payload)) as Answer;
-}
-
 export const within = <T,>(work: Promise<T>, ms: number) =>
   Promise.race([work, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("The Server didn't answer in time.")), ms))]);
+
+export async function ask<Answer>(machine: Pick<Machine, "call">, command: string, payload: Parameters<Machine["call"]>[1], ms = ANSWER_MS): Promise<Answer> {
+  // SAFETY: the daemon answers each command with the payload its catalog entry names; callers name that type.
+  return (await within(machine.call(command, payload), ms)) as Answer;
+}
 
 /** The field the generated type skips: a Server's Management Identity as 64 hex digits, which `ployz` dials it by. */
 const Dialable = Schema.Struct({ management_identity: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/u)) });
@@ -144,7 +143,7 @@ const sealingKey = (details: MachineDetails) =>
   details.sealing?.kind === "held" || details.sealing?.kind === "awaits_recovery" ? details.sealing.public_key : null;
 
 const listMachines = async (machine: Machine) =>
-  (await within(ask<{ machines: MachineObservation[] }>(machine, "list_machines", {}), ANSWER_MS)).machines;
+  (await ask<{ machines: MachineObservation[] }>(machine, "list_machines", {})).machines;
 
 /**
  * Connect to the Servers Cloud names, in its order, until one lists the Cluster's Servers. That list is the Fleet's: the
@@ -210,7 +209,7 @@ export async function openFleet(
     let machine: Machine | null = null;
     try {
       machine = identity === opened.identity ? opened.machine : await reach(identity);
-      const key = sealingKey(await within(ask<MachineDetails>(machine, "inspect", {}), ANSWER_MS));
+      const key = sealingKey(await ask<MachineDetails>(machine, "inspect", {}));
       if (key === null) throw new Error("It doesn't hold your cluster's key.");
       if (key !== (reported ??= key)) {
         disagreed = true;
@@ -265,6 +264,16 @@ export async function openFleet(
   return new Fleet(links.map((link) => ({ ...link, machine: null, problem })), null, true, visit);
 }
 
+export async function askAll<Answer>(fleet: Fleet, command: string, payload: Readonly<Record<string, string>>) {
+  const asked = await Promise.all(fleet.servers.map(async ({ name, machine }) => ({
+    server: name, answer: machine === null ? null : await ask<Answer>(machine, command, payload).catch(() => null),
+  })));
+  return {
+    answers: asked.flatMap(({ server, answer }) => answer === null ? [] : [{ server, answer }]),
+    unread: asked.flatMap(({ server, answer }) => answer === null ? [server] : []),
+  };
+}
+
 const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 
 /** Why `machine` didn't prove it holds the Cluster's Sealing key `cluster`, or null when it did. */
@@ -273,7 +282,7 @@ export async function proves(machine: Pick<Machine, "call">, cluster: string): P
   const nonce = crypto.getRandomValues(new Uint8Array(32));
   try {
     const proof = sealClusterProof(cluster, secret(), nonce);
-    const answer = await within(ask<ClusterProven>(machine, "prove_cluster", { proof }), ANSWER_MS);
+    const answer = await ask<ClusterProven>(machine, "prove_cluster", { proof });
     return answer.nonce === base64(nonce) ? null : "It didn't prove it holds your cluster's key.";
   } catch (error) {
     return `It didn't prove it holds your cluster's key: ${problemOf(error)}`;
@@ -389,8 +398,8 @@ export async function readNamespace(fleet: Fleet, namespace: string): Promise<Li
     if (server.machine === null) return { server, problem: server.problem };
     try {
       const [listed, volumes] = await Promise.all([
-        within(ask<{ containers: ContainerObservation[] }>(server.machine, "list_containers", { environment: "included", namespace }), ANSWER_MS),
-        within(ask<{ volumes?: DockerVolume[] }>(server.machine, "list_volumes", {}), ANSWER_MS),
+        ask<{ containers: ContainerObservation[] }>(server.machine, "list_containers", { environment: "included", namespace }),
+        ask<{ volumes?: DockerVolume[] }>(server.machine, "list_volumes", {}),
       ]);
       return { server, containers: listed.containers.filter((copy) => copy.namespace === namespace), volumes: volumes.volumes ?? [] };
     } catch (error) {
@@ -433,12 +442,12 @@ export type LiveVolume = {
 };
 
 export async function readVolumes(fleet: Fleet): Promise<{ fleet: Fleet; volumes: LiveVolume[] }> {
-  const [{ volumeOrigin }, { environmentLabel }, answers] = await Promise.all([import("@ployz/sdk/config"), import("#/modules/places/places"), Promise.allSettled(fleet.reached.map((server) =>
-    within(ask<{ containers: ContainerObservation[] }>(server.machine, "list_containers", {}), ANSWER_MS)))]);
-  const read = answers.filter((answer) => answer.status === "fulfilled");
-  if (read.length === 0) throw new Error("Your servers didn't answer. Try again.");
+  const [{ volumeOrigin }, { environmentLabel }, { answers }] = await Promise.all([
+    import("@ployz/sdk/config"), import("#/modules/places/places"), askAll<{ containers: ContainerObservation[] }>(fleet, "list_containers", {}),
+  ]);
+  if (answers.length === 0) throw new Error("Your servers didn't answer. Try again.");
   const volumes = new Map<string, LiveVolume>();
-  for (const { namespace, resolved_spec: spec } of read.flatMap((answer) => answer.value.containers)) {
+  for (const { namespace, resolved_spec: spec } of answers.flatMap(({ answer }) => answer.containers)) {
     for (const { source } of spec.volumes ?? []) {
       if (source.kind !== "provisioned") continue;
       const origin = volumeOrigin(source.name, source.birth ?? null);
@@ -461,12 +470,10 @@ export type NamedService = { readonly namespace: string; readonly place: Place; 
 
 /** Every Service the Servers that answered run, by name in its Namespace, read redacted. */
 export async function readNamespaces(fleet: Fleet): Promise<{ fleet: Fleet; services: NamedService[]; complete: boolean }> {
-  const [{ placeOf }, answers] = await Promise.all([import("@ployz/sdk/config"), Promise.allSettled(fleet.reached.map((server) =>
-    within(ask<{ containers: ContainerObservation[] }>(server.machine, "list_containers", {}), ANSWER_MS)))]);
+  const [{ placeOf }, { answers, unread }] = await Promise.all([import("@ployz/sdk/config"), askAll<{ containers: ContainerObservation[] }>(fleet, "list_containers", {})]);
   const services = new Map<string, NamedService>();
-  for (const answer of answers) {
-    if (answer.status !== "fulfilled") continue;
-    for (const copy of answer.value.containers) {
+  for (const { answer } of answers) {
+    for (const copy of answer.containers) {
       if (copy.kind !== "service_container") continue;
       const { namespace } = copy;
       const { name } = copy.resolved_spec;
@@ -477,6 +484,6 @@ export async function readNamespaces(fleet: Fleet): Promise<{ fleet: Fleet; serv
   return {
     fleet,
     services: named,
-    complete: fleet.complete && answers.every((answer) => answer.status === "fulfilled"),
+    complete: unread.length === 0,
   };
 }

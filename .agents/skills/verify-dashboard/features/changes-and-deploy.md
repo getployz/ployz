@@ -15,5 +15,6 @@ Files: `dashboard/src/modules/live-cluster/use-deploy.ts`, `ui/deploy-bar.tsx`, 
 
 Entry: **History** in the Environment nav (`ENV/history.tsx`, `dashboard/src/modules/live-cluster/ui/history-page.tsx`). Click it: a full load asks to connect again.
 
-- Per Service: **Versions** each Server keeps (digest, image, signed time, `Running` on the newest started), each but the running one with **Roll back to this**, and **Deploys** from every Server.
-- **Roll back to this** stages the edits from the running spec to the kept one and shows a toast with `link "Review and deploy"`. Details shows it as an ordinary change, current value → kept value. A version that differs in a way no edit carries refuses with a toast that says to roll back with `ployz`.
+- **Deploy on push** heads the page while a branch rule covers the Environment: what each push deploys, how the last push went, and `button "Turn off deploy on push from <repo> <branch>"`, which asks once more and then signs with the passkey.
+- Per Service: **Versions** each Server keeps (digest, image, signed time, `Running` on the newest started), each but the running one with **Roll back to this**, and **Deploys** from every Server, each with a **Logs** link.
+- **Roll back to this** stages the edits from the running spec to the kept one, says so in a toast, and shows `link "Review and deploy"` under the versions, which opens the canvas. Details shows it as an ordinary change, current value → kept value. A version that differs in a way no edit carries refuses in place with a line that says to roll back with `ployz`.

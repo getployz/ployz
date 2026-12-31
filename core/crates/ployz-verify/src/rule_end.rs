@@ -8,8 +8,10 @@
 //! (`AdmittedSpec::still_holds`), then started (`LocalMachine::operator_start_refusal`), then
 //! started again whenever it stops. `Standing::rule_live` decides the first two; a copy that
 //! ran asks nothing of its rule. A run may hold that copy out of rotation, and it may stop
-//! In or Held. Cloud asks for more of it with nothing signed, which
-//! `LocalMachine::find_rule_copy` answers.
+//! In or Held. Cloud asks for another of it with nothing signed, which
+//! `LocalMachine::find_rule_copy` answers. That other copy is created whatever became of the
+//! rule since, and first starts under a live rule or while the first still serves
+//! (`LocalMachine::first_run_refusal`).
 
 use ployz_decide::rule_mark::Mark;
 use stateright::{Model, Property};
@@ -54,6 +56,7 @@ struct RuleEnd {
     restart_reads_mark: bool,
     repeats_held: bool,
     repeats_stopped: bool,
+    repeat_waits_on_rule: bool,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -61,6 +64,12 @@ enum Copy {
     Pulling,
     Created,
     Ran { held: bool, running: bool },
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum UnsignedRepeat {
+    Created,
+    Ran,
 }
 
 #[derive(Clone, Debug, Default, Hash, PartialEq, Eq)]
@@ -72,6 +81,7 @@ struct State {
     approvals: u8,
     revoked: bool,
     copy: Option<Copy>,
+    repeat: Option<UnsignedRepeat>,
     refresh_after_revoke: bool,
     first_ran_superseded: bool,
     restart_refused: bool,
@@ -79,6 +89,8 @@ struct State {
     approved_again: bool,
     repeated_unserved: bool,
     repeated_after_revoke: bool,
+    repeat_refused: bool,
+    repeat_ran_after_revoke: bool,
 }
 
 impl State {
@@ -93,6 +105,16 @@ impl State {
     /// Whether a person's newer answer reached this Machine, marked or only held.
     fn superseded(&self) -> bool {
         self.revoked || self.approvals > 0
+    }
+
+    const fn serves(&self) -> bool {
+        matches!(
+            self.copy,
+            Some(Copy::Ran {
+                held: false,
+                running: true,
+            })
+        )
     }
 
     fn send(&mut self, body: Body) -> &mut u8 {
@@ -115,6 +137,7 @@ enum Action {
     HoldCopy,
     Route,
     Repeat,
+    StartRepeat,
 }
 
 impl RuleEnd {
@@ -140,6 +163,12 @@ impl RuleEnd {
         } else {
             mark.admits(generation)
         }
+    }
+
+    /// `LocalMachine::find_rule_copy`.
+    fn finds_rule_copy(self, state: &State) -> bool {
+        matches!(state.copy, Some(Copy::Ran { held, running })
+            if (self.repeats_held || !held) && (self.repeats_stopped || running))
     }
 
     /// `Standing::rule_live` for the refresh's generation.
@@ -168,6 +197,9 @@ impl Model for RuleEnd {
                     actions.push(Action::Hold(body));
                 }
             }
+        }
+        if state.repeat == Some(UnsignedRepeat::Created) {
+            actions.push(Action::StartRepeat);
         }
         match state.copy {
             None => {}
@@ -260,12 +292,20 @@ impl Model for RuleEnd {
                 }
             }
             Action::Repeat => {
-                if let Some(Copy::Ran { held, running }) = state.copy
-                    && (self.repeats_held || !held)
-                    && (self.repeats_stopped || running)
-                {
-                    next.repeated_unserved |= held || !running;
+                if self.finds_rule_copy(state) {
+                    next.repeat = next.repeat.or(Some(UnsignedRepeat::Created));
+                    next.repeated_unserved |= !state.serves();
                     next.repeated_after_revoke |= state.revoked;
+                }
+            }
+            Action::StartRepeat => {
+                let repeats = self.finds_rule_copy(state) && !self.repeat_waits_on_rule;
+                if self.first_start_unchecked || self.live(state) || repeats {
+                    next.repeat = Some(UnsignedRepeat::Ran);
+                    next.first_ran_superseded |= state.superseded() && !state.serves();
+                    next.repeat_ran_after_revoke |= state.revoked;
+                } else {
+                    next.repeat_refused |= state.serves();
                 }
             }
         }
@@ -286,6 +326,11 @@ impl Model for RuleEnd {
             Property::always(ONLY_SERVED_REPEATS, |_, state: &State| {
                 !state.repeated_unserved
             }),
+            Property::always(SERVED_MOVES, |_, state: &State| !state.repeat_refused),
+            Property::sometimes(
+                "another copy of what serves first runs after the revoke",
+                |_, state: &State| state.repeat_ran_after_revoke,
+            ),
             Property::sometimes(
                 "the refresh deploys before the revoke",
                 |_, state: &State| matches!(state.copy, Some(Copy::Ran { .. })) && !state.revoked,
@@ -306,11 +351,11 @@ impl Model for RuleEnd {
     }
 }
 
-const FIRST_RUN_IS_LIVE: &str =
-    "no copy runs for the first time once a revoke or a newer approval is here";
+const FIRST_RUN_IS_LIVE: &str = "no copy runs for the first time once a revoke or a newer approval is here, unless one like it serves";
 const RAN_KEEPS_STARTING: &str = "a copy that ran starts again whatever became of its rule";
 const ONLY_SERVED_REPEATS: &str =
     "with nothing signed, only a copy running in rotation gets another";
+const SERVED_MOVES: &str = "another copy of what serves first starts whatever became of its rule";
 
 impl Narrated for RuleEnd {
     fn story(&self, path: &[(State, Option<Action>)]) -> String {
@@ -339,6 +384,10 @@ impl Narrated for RuleEnd {
                     Action::Repeat => {
                         format!("Cloud asks for another of {:?}, nothing signed", state.copy)
                     }
+                    Action::StartRepeat => format!(
+                        "start the other for the first time at mark {:?}, holding {:?}, beside {:?}",
+                        state.mark, state.held, state.copy
+                    ),
                 })
             })
             .collect::<Vec<_>>()
@@ -391,6 +440,17 @@ mod tests {
     }
 
     #[test]
+    fn another_copy_that_waits_on_its_rule_never_replaces_the_one_that_serves() {
+        breaks(
+            RuleEnd {
+                repeat_waits_on_rule: true,
+                ..RuleEnd::default()
+            },
+            SERVED_MOVES,
+        );
+    }
+
+    #[test]
     fn a_copy_held_or_stopped_makes_no_other() {
         for broken in [
             RuleEnd {
@@ -403,6 +463,7 @@ mod tests {
             },
         ] {
             breaks(broken, ONLY_SERVED_REPEATS);
+            breaks(broken, FIRST_RUN_IS_LIVE);
         }
     }
 

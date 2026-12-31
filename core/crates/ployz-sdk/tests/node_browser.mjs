@@ -12,7 +12,7 @@ export default async function init() {
   if (globalThis.wasmInits === 1) throw new Error('the WASM fetch failed');
 }
 export async function connect() {
-  const inner = { freed: 0, async close() {}, free() { inner.freed += 1; } };
+  const inner = { freed: 0, async close() {}, free() { inner.freed += 1; }, stream: () => new Promise((open) => { inner.open = open; }) };
   globalThis.inner = inner;
   return inner;
 }
@@ -33,4 +33,18 @@ test('a failed WASM load is retried on the next connect, and close frees the cli
   assert.equal(globalThis.wasmInits, 2);
   await machine.close();
   assert.equal(globalThis.inner.freed, 1);
+});
+
+test('an abort ends a stream its Server never opened, and frees it if it opens later', { timeout: 5_000 }, async () => {
+  const { connect } = await browserModule();
+  globalThis.wasmInits = 1;
+  const machine = await connect({ capability: 'ployz1:x' });
+  const stop = new AbortController();
+  const read = machine.stream('runtime_changes', {}, { signal: stop.signal }).next();
+  stop.abort();
+  assert.deepEqual(await read, { value: undefined, done: true });
+  let freed = 0;
+  globalThis.inner.open({ cancel() {}, free() { freed += 1; } });
+  await new Promise(setImmediate);
+  assert.equal(freed, 1);
 });

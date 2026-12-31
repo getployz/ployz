@@ -2,9 +2,10 @@
 name: verify-held-rows
 description: Model-check that a Container row a Machine holds between scans never stays wrong. Use when a change touches the scan loop in ployzd-core's docker/observe.rs (watch_docker_events, sync_observations, Scope, Held, Seen) or which spec_store.rs writes republish.
 covers:
+  - core/crates/ployzd-core/src/docker/mod.rs: inspect_managed_run
   - core/crates/ployzd-core/src/docker/observe.rs: Scope, Held, Seen, watch_docker_events, sync_observations, retry_watch
-  - core/crates/ployzd-core/src/docker/spec_store.rs: republish, republish_replaced_copy, set_rotation_from
-sync: 0e66e919d3cb260b74c0174bc10bec805cd7ab05
+  - core/crates/ployzd-core/src/docker/spec_store.rs: republish, republish_replaced_copy, set_rotation_from, put_created, adopt_restored, remove_keeping, release_handoff, end_handoff, replace_spec, set_stopped
+sync: bb9a2f35c20eb6237dc8833356ffedf2853ef2be
 ---
 
 # Verify held rows

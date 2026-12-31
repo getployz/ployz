@@ -7,8 +7,9 @@ covers:
   - core/crates/ployzd-core/src/machine/local_machine/sealing.rs: install_admitted, assigned, take_removals
   - core/crates/ployzd-core/src/machine/local_machine/consumption.rs: install_floors
   - core/crates/ployzd-core/src/machine/store.rs: set_sealing_key
+  - core/crates/ployzd-core/src/sealing_key.rs: SealingKey::read, SealingKey::set
   - core/crates/ployz-core/src/recovery_copy.rs: open_hand_off
-sync: 5c0d402a7d42ab13f09f61509bcd3ae641aff85c
+sync: bb9a2f35c20eb6237dc8833356ffedf2853ef2be
 ---
 
 # Verify Sealing Key recovery

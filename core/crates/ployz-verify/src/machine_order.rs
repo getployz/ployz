@@ -41,10 +41,11 @@
 //!   and one effect, by a caller the key change keeps.
 //! - **Register** (`register` in register.rs through `finish_members`, `Work::Members`):
 //!   the membership lock and the gate shared, the caller's access, `refuse_removed`'s check
-//!   of the Member's removal, then the answer that admits it (`consume_join`, or the row
-//!   write of a confirmed join).
+//!   of the Member's removal, then the answer that admits it (`consume_join`, or
+//!   `publish_member` for a confirmed join).
 //! - **Forget** (`forget` in departure.rs through `finish_members`): the same claims, the
-//!   caller's access, then `remove_members` and the row's delete, and the answer.
+//!   caller's access, then `LocalMachine::withdraw` (directory.rs), which commits the
+//!   signed denial of the Member, and the answer.
 //!
 //! The key change removes the caller of every actor but Alone. A join approval takes the
 //! same claims as a Register and orders nothing they don't, so it has no actor. Register
@@ -55,8 +56,8 @@
 //! modelled two ways: any free side may be taken, and, as tokio's fair `RwLock` does, a
 //! writer that found the lock held keeps new readers out while it stays held.
 //!
-//! Out of scope: the replicated reads `guard_reads` makes before the claim and the peer
-//! round trips of `LastIn`, a listing's adoption (`adopt_unrotated`, which the
+//! Out of scope: the replicated reads `guard_reads` makes before the claim, the peer
+//! round trips of `LastIn` and of a start's `repeated`, a listing's adoption (`adopt_unrotated`, which the
 //! compare-and-set covers), the installation guard and `close_when_idle`, the switch held
 //! by a Volume step across a create, a crash, stops of A1, whose withdraw takes A's claim
 //! shared as Stop B1's does B's, a Volume delete by its copy (`Work::VolumeDelete`), whose
@@ -232,9 +233,9 @@ enum Op {
     /// `refuse_removed`: the Register is refused when this Machine recorded the Member
     /// removed.
     RefuseRemoved,
-    /// The Register's answer: the join consumed, or the confirmed joiner's row written.
+    /// The Register's answer: the join consumed, or the confirmed joiner published.
     AdmitMember,
-    /// `remove_members` and the row's delete.
+    /// `LocalMachine::withdraw`: the Member's signed denial, committed to the directory.
     ForgetMember,
     /// Every claim the actor holds is dropped.
     Release,
@@ -1104,7 +1105,7 @@ impl MachineOrder {
             Op::AloneEffect => "acts alone".to_owned(),
             Op::RefuseRemoved => "refuse_removed checks the Member's removal".to_owned(),
             Op::AdmitMember => "admits the Member".to_owned(),
-            Op::ForgetMember => "records the Member removed and deletes its row".to_owned(),
+            Op::ForgetMember => "withdraw commits the Member's signed denial".to_owned(),
             Op::Release => "drops its claims".to_owned(),
             Op::Unclaim => "drops its withdrawal's claim".to_owned(),
         };

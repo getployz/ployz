@@ -7,7 +7,7 @@ import type { AddedFromGithub, RulesAsked, RuleSummary } from "@ployz/sdk/author
 import { Schema } from "effect";
 import { toErrorMessage } from "#/lib/error-message";
 import { stagedServices } from "#/modules/drafts/staged-source";
-import { ANSWER_MS, ask, type Fleet, type LiveNamespace, within } from "./live-cluster";
+import { ask, type Fleet, type LiveNamespace } from "./live-cluster";
 
 export type HeldRules = {
   /** Every rule a Server that answered holds, ended ones too. */
@@ -25,7 +25,7 @@ const refusesAsUnknown = Schema.is(Schema.Struct({ code: Schema.Literal("unsuppo
 export async function readHeldRules(fleet: Fleet): Promise<HeldRules> {
   const answers = await Promise.all(fleet.reached.map(async ({ name, machine }) => {
     try {
-      return { name, rules: (await within(ask<{ rules: RuleInstall[] }>(machine, "list_rules", {}), ANSWER_MS)).rules };
+      return { name, rules: (await ask<{ rules: RuleInstall[] }>(machine, "list_rules", {})).rules };
     } catch (error) {
       return { name, rules: refusesAsUnknown(error) ? "too_old" as const : null };
     }

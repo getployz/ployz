@@ -246,7 +246,8 @@ def pair_cloud(private, commands, owns, rule_builds=False):
     if owns:
         environment = {key: value for key, value in os.environ.items() if key != "SERVERS"}
         if rule_builds:
-            environment.update(FAKE_GITHUB="1", FAKE_GITHUB_PLOYZ=str(private.parent / "artifacts" / "ployz"))
+            environment.update(FAKE_GITHUB="1", FAKE_GITHUB_PLOYZ=str(private.parent / "artifacts" / "ployz"),
+                               FAKE_GITHUB_CLUSTER=str(private / "ployz-cluster"))
         commands([DASHBOARD / "scripts" / "verify" / "up.sh"], env={**environment, "VERIFY_REAL_SERVERS": "1", "VERIFY_IDLE_TIMEOUT": "0"}, timeout=1800)
     url, seed = dashboard_state(DASHBOARD)
     # down stops only the instance this run started, not one a later up.sh started in its place.
@@ -270,6 +271,14 @@ def attach_fake_github(run, backend, nodes):
                 raise RuntimeError(f"{node['name']} cannot reach the fake GitHub at {origin} through its forward")
             time.sleep(1)
     save(run)
+
+
+def write_ployz_cluster_variable(run, commands, backend):
+    entry = run["machines"][0]
+    key = json.loads(backend.exec(entry, ["cat", "/var/lib/ployz/machine.json"]).stdout)["membership_cluster"]
+    servers = json.loads(cli(run, commands, ["--json", "server", "ls"]).stdout)["servers"]
+    identity = next(item["machine"]["runtime"]["management_identity"] for item in servers if item["machine"]["id"] == entry["machine_id"])
+    (Path(run["manifest"]).parent / "private" / "ployz-cluster").write_text(f"{key}:{identity}@{entry['address']}\n")
 
 
 def dashboard_instance(dashboard):
@@ -315,11 +324,12 @@ def sign_in(run, commands):
     if started.returncode:
         raise RuntimeError("ployz login: " + started.stderr.decode(errors="replace").strip()[-500:])
     code, url = json.loads(started.stdout)["code"], run["cloud"]["url"]
-    cookie = dashboard_state(Path(run["cloud"]["dashboard"]))[1]["cookie"]
+    dashboard = Path(run["cloud"]["dashboard"])
+    cookie = (dashboard / ".verify" / "run" / "cookie-name").read_text().strip() + "=" + dashboard_state(dashboard)[1]["cookie"]
 
     def browser(path, body=None):
         request = urllib.request.Request(url + path, data=body and json.dumps(body).encode(), headers={
-            "Cookie": "better-auth.session_token=" + cookie, "Origin": url, "Content-Type": "application/json"})
+            "Cookie": cookie, "Origin": url, "Content-Type": "application/json"})
         with urllib.request.urlopen(request, timeout=30) as response:
             return json.loads(response.read() or "null")
     # What the browser does on the page `ployz login` links: claim the code, then approve it into the
@@ -1085,6 +1095,8 @@ def launch(args, run, private, total_started):
                 approve_device(run, commands)
             except Exception as error:  # noqa: BLE001 - the run is ready either way
                 print(f"The device isn't approved on every Server, so probe, exec and port-forward won't work: {str(error).splitlines()[0]}", file=sys.stderr)
+        if run.get("rule_builds"):
+            write_ployz_cluster_variable(run, commands, backend)
         run["timings"]["join_and_ready"] = round(time.monotonic() - started, 3)
         run["timings"]["total"] = round(time.monotonic() - total_started, 3)
         advance(run, (RunState.STARTING,), RunState.READY)

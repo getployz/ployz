@@ -209,7 +209,7 @@ impl Request {
         let result = tokio::select! {
             biased;
             _ = revoked => Scans::default(),
-            result = tokio::time::timeout(DEADLINE, self.fetch(local.record().id(), &scans)) => result.unwrap_or_default(),
+            result = self.fetch(local.record().id(), &scans) => result,
         };
         (self, result)
     }
@@ -218,33 +218,38 @@ impl Request {
         if self.machine.id == entry {
             return scans.borrow().clone();
         }
-        let Ok(client) = mesh_peer::owner_client(&self.machine) else {
-            return Scans::default();
-        };
-        let (containers, volumes) = tokio::join!(
-            async {
-                let observed = self.containers.as_ref()?.stamp;
-                let request = ListContainersRequest {
-                    observed: Some(observed),
-                    ..Default::default()
-                };
-                mesh_peer::containers_on(&self.machine, client.clone(), request)
-                    .await
-                    .ok()
-                    .map(Arc::new)
+        mesh_peer::ask(
+            self.machine.management_address(),
+            DEADLINE,
+            |client| async move {
+                let (containers, volumes) = tokio::join!(
+                    async {
+                        let observed = self.containers.as_ref()?.stamp;
+                        let request = ListContainersRequest {
+                            observed: Some(observed),
+                            ..Default::default()
+                        };
+                        mesh_peer::containers_on(&self.machine, client.clone(), request)
+                            .await
+                            .ok()
+                            .map(Arc::new)
+                    },
+                    async {
+                        let observed = self.volumes.as_ref()?.stamp;
+                        mesh_peer::volumes_on(&self.machine, client.clone(), Some(observed))
+                            .await
+                            .ok()
+                            .map(Arc::new)
+                    }
+                );
+                Ok(Scans {
+                    containers,
+                    volumes,
+                })
             },
-            async {
-                let observed = self.volumes.as_ref()?.stamp;
-                mesh_peer::volumes_on(&self.machine, client.clone(), Some(observed))
-                    .await
-                    .ok()
-                    .map(Arc::new)
-            }
-        );
-        Scans {
-            containers,
-            volumes,
-        }
+        )
+        .await
+        .unwrap_or_default()
     }
 }
 

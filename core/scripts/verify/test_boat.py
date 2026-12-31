@@ -71,11 +71,11 @@ class Limits(unittest.TestCase):
         self.assertIn("Starts this minute: need up to 3, 2 left", problems)
 
     def test_the_minute_budgets_one_start_per_machine(self):
-        self.assertEqual(boat.shortfalls(8, self.limits(minute=12, hour=60, day=200)), [])
+        self.assertEqual(boat.shortfalls(8, self.limits(minute=12, hour=96, day=200)), [])
 
     def test_hour_and_day_budget_every_relaunch(self):
-        problems = boat.shortfalls(3, self.limits(hour=8, day=9))
-        self.assertEqual(problems, ["Starts this hour: need up to 9, 8 left"])
+        problems = boat.shortfalls(3, self.limits(hour=35, day=36))
+        self.assertEqual(problems, ["Starts this hour: need up to 36, 35 left"])
 
     def test_an_unlimited_account_skips_the_start_budget(self):
         limits = self.limits(hour=0)
@@ -391,6 +391,17 @@ class Registry(unittest.TestCase):
                 self.assertFalse(self.provider.place("machine-1", sandbox))
         with unittest.mock.patch.dict(os.environ, PLOYZ_VERIFY_BOAT_AVOID_NODES="198.51.100.7"):
             self.assertTrue(self.provider.place("machine-1", sandbox))
+
+    def test_only_a_run_with_peers_refuses_a_node_without_public_ipv6(self):
+        self.registered(**{"machine-1": dict(id="bx_a", state="running")})
+        private = dict(ip="fdb0:a7:0:1607:100::22", sshEndpoint="109.109.166.18:19034")
+        parks = [dict(parked("bx_b", 1, at=1), ip="fdb0:a7:0:1625:100::34"), parked("bx_c", 2)]
+        self.run["machines"] = [dict(name="machine-1"), dict(name="machine-2")]
+        self.assertFalse(self.provider.place("machine-1", private))
+        self.assertEqual([entry["id"] for entry in boat.pick(parks, "bake-a", 2)], ["bx_c"])
+        self.run["machines"].pop()
+        self.assertTrue(self.provider.place("machine-1", private))
+        self.assertEqual([entry["id"] for entry in boat.pick(parks, "bake-a", 1)], ["bx_b"])
 
 
 def locked(name):
@@ -815,7 +826,7 @@ class Pool(unittest.TestCase):
         provider.run["cloud_relay"] = True
         scripts.clear()
         provider.power_on(dict(name="machine-1"))
-        self.assertNotIn(" -I ", scripts[0], "a run paired with Cloud keeps the relay open")
+        self.assertNotRegex(scripts[0], r" -I .*REJECT", "a run paired with Cloud keeps the relay open")
 
     def test_down_deletes_a_bare_sandbox_and_never_pools_it(self):
         provider = self.provider("machine-1")
@@ -1228,7 +1239,7 @@ state="$STATE/$(basename "$0")"; touch "$state"
 op=$1; shift; rule=$(echo "$*" | sed 's/^OUTPUT 1 /OUTPUT /')
 case $op in
   -C) grep -qxF "$rule" "$state" ;;
-  -I) [ -z "$FAIL_INSERT" ] || exit 4; echo "$rule" >> "$state" ;;
+  -I) [ -z "$FAIL_INSERT" ] || exit 4; { echo "$rule"; cat "$state"; } > "$state.new"; mv "$state.new" "$state" ;;
   -D) grep -vxF "$rule" "$state" > "$state.new" || true; mv "$state.new" "$state" ;;
 esac
 """
@@ -1262,8 +1273,13 @@ esac
                 for table in ["iptables", "ip6tables"] if (self.root / "state" / table).exists()}
 
     def refused(self):
-        return {(line.split(" -d ")[1].split()[0], line.split(" -p ")[1].split()[0])
-                for lines in self.rules().values() for line in lines}
+        verdicts = {}
+        for table in ["iptables", "ip6tables"]:
+            state = self.root / "state" / table
+            for line in state.read_text().splitlines() if state.exists() else []:
+                match, verdict = line.split(" -j ")
+                verdicts.setdefault((match.split(" -d ")[1].split()[0], match.split(" -p ")[1].split()[0]), verdict)
+        return {key for key, verdict in verdicts.items() if verdict == "REJECT"}
 
     def known(self, *extra):
         return {(address, protocol) for address in [*boat.RELAY_ADDRESSES, *extra] for protocol in ["tcp", "udp"]}
@@ -1313,6 +1329,17 @@ esac
         left = [path for path in (self.root / "etc/systemd/system").rglob("*") if path.is_file()]
         self.assertEqual(left, [])
         self.assertFalse((self.root / "usr/local/sbin/verify-relay-block").exists())
+
+    def test_boat_restoring_the_bakes_rules_leaves_a_paired_run_open_and_a_later_run_blocked(self):
+        self.run_(self.script())
+        baked = {table: (self.root / "state" / table).read_text() for table in ["iptables", "ip6tables"]}
+        self.assertEqual(self.run_(self.script(blocked=False)).returncode, 0)
+        for table, rules in baked.items():
+            with (self.root / "state" / table).open("a") as state:
+                state.write(rules)
+        self.assertEqual(self.refused(), set())
+        self.assertEqual(self.run_(self.script()).returncode, 0)
+        self.assertEqual(self.refused(), self.known())
 
 
 if __name__ == "__main__":
