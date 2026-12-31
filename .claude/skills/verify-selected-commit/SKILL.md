@@ -14,10 +14,10 @@ covers:
   - core/crates/ployzd-core/src/build.rs: still_approved
   - core/crates/ployzd-core/src/build/source.rs: captured
   - core/crates/ployzd-core/src/docker/branch_heads.rs: keep
-  - core/crates/ployzd-core/src/docker/service_versions.rs: KeptVersion::pushed
+  - core/crates/ployzd-core/src/docker/service_versions.rs: keep, KeptVersion::pushed
   - core/crates/ployzd-core/src/docker/spec_store.rs: put_created, keep_branch_head
   - core/crates/ployzd-core/src/docker/version_ledger.rs: signing, made, went_in, runs, serving_copies, recall
-  - core/crates/ployzd-core/src/machine/local_machine/admission.rs: Standing::admits, KeptSelected, AdmittedBy, approved_spec
+  - core/crates/ployzd-core/src/machine/local_machine/admission.rs: Standing::admits, KeptSelected, AdmittedBy, admit_spec, approved_spec
   - core/crates/ployzd-core/src/machine/local_machine/replaced.rs: repeats_serving
   - core/crates/ployzd-core/src/machine/local_machine/rule_copy.rs: repeated, find_rule_copy
   - core/crates/ployzd-core/src/mesh_peer.rs: peer_rule_copy, peers_recall, PeersRecalled::heads

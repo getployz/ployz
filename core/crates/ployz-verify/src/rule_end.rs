@@ -165,6 +165,12 @@ impl RuleEnd {
         }
     }
 
+    /// `LocalMachine::find_rule_copy`.
+    fn finds_rule_copy(self, state: &State) -> bool {
+        matches!(state.copy, Some(Copy::Ran { held, running })
+            if (self.repeats_held || !held) && (self.repeats_stopped || running))
+    }
+
     /// `Standing::rule_live` for the refresh's generation.
     fn live(self, state: &State) -> bool {
         let refresh = Body::Refresh.mark();
@@ -286,17 +292,14 @@ impl Model for RuleEnd {
                 }
             }
             Action::Repeat => {
-                if let Some(Copy::Ran { held, running }) = state.copy
-                    && (self.repeats_held || !held)
-                    && (self.repeats_stopped || running)
-                {
+                if self.finds_rule_copy(state) {
                     next.repeat = next.repeat.or(Some(UnsignedRepeat::Created));
-                    next.repeated_unserved |= held || !running;
+                    next.repeated_unserved |= !state.serves();
                     next.repeated_after_revoke |= state.revoked;
                 }
             }
             Action::StartRepeat => {
-                let repeats = state.serves() && !self.repeat_waits_on_rule;
+                let repeats = self.finds_rule_copy(state) && !self.repeat_waits_on_rule;
                 if self.first_start_unchecked || self.live(state) || repeats {
                     next.repeat = Some(UnsignedRepeat::Ran);
                     next.first_ran_superseded |= state.superseded() && !state.serves();
@@ -460,6 +463,7 @@ mod tests {
             },
         ] {
             breaks(broken, ONLY_SERVED_REPEATS);
+            breaks(broken, FIRST_RUN_IS_LIVE);
         }
     }
 

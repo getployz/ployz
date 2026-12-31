@@ -7,7 +7,8 @@ covers:
   - core/crates/ployzd-core/src/machine/local_machine/rule_deploy.rs: mark_rule, superseded_by_held, rule_deploy_admitted
   - core/crates/ployzd-core/src/machine/local_machine/rule_copy.rs: find_rule_copy, repeated
   - core/crates/ployzd-core/src/machine/local_machine/rule_runner.rs: hold_rule, check_hold
-  - core/crates/ployzd-core/src/machine/local_machine/admission.rs: Standing, rule_live, still_holds, operator_start_refusal, first_run_refusal, start_checked, approved_spec
+  - core/crates/ployzd-core/src/machine/local_machine/admission.rs: Standing, Standing::admits, rule_live, still_holds, operator_start_refusal, first_run_refusal, start_checked, approved_spec
+  - core/crates/ployzd-core/src/machine/local_machine/container.rs: never_started
   - core/crates/ployzd-core/src/machine/waypost/setting.rs: HeldRule::supersedes, rule_heads
 sync: bb9a2f35c20eb6237dc8833356ffedf2853ef2be
 ---
@@ -49,7 +50,7 @@ Green is all seven tests passing in under a second:
 - `a_copy_that_never_ran_waits_on_its_rule` skips the check at the first start (`first_start_unchecked`): a copy created before the Revoke runs for the first time after it. The create's check alone has no counterexample, since the first start repeats it; it spares a Container that could never run.
 - `a_restart_that_reads_the_mark_loses_a_copy_that_ran` puts the mark back into every start (`restart_reads_mark`, the code before this guard moved), which breaks `RAN_KEEPS_STARTING`.
 - `another_copy_that_waits_on_its_rule_never_replaces_the_one_that_serves` drops the `repeated` question from the first start (`repeat_waits_on_rule`), which breaks `SERVED_MOVES`.
-- `a_copy_held_or_stopped_makes_no_other` lets a Held copy (`repeats_held`), then a stopped one (`repeats_stopped`), answer for another, which breaks `ONLY_SERVED_REPEATS`.
+- `a_copy_held_or_stopped_makes_no_other` lets a Held copy (`repeats_held`), then a stopped one (`repeats_stopped`), answer for another, which breaks `ONLY_SERVED_REPEATS`, and `FIRST_RUN_IS_LIVE` once that other starts.
 
 ## Read a counterexample
 
