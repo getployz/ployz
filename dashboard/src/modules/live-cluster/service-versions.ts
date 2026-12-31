@@ -3,7 +3,7 @@ import type { ResolvedServiceSpec, Signed } from "@ployz/sdk";
 import { Option, Schema } from "effect";
 import { shortSha } from "#/lib/short-sha";
 import { isBuiltImage } from "#/modules/drafts/staged-source";
-import { ANSWER_MS, ask, type Fleet, within } from "./live-cluster";
+import { ask, type Fleet } from "./live-cluster";
 
 type Kept = {
   readonly digest: string;
@@ -27,7 +27,7 @@ const retentionTag = (image: string) => image.replace("@sha256:", ":ployz-sha256
 /** Every version a Server that answers keeps of `serviceId`, the last one run first. */
 export async function readVersions(fleet: Fleet, serviceId: string): Promise<KeptVersion[]> {
   const read = <Answer>(machine: Fleet["reached"][number]["machine"], command: string, payload: Readonly<Record<string, string>>) =>
-    within(ask<Answer>(machine, command, payload), ANSWER_MS).catch(() => null);
+    ask<Answer>(machine, command, payload).catch(() => null);
   const answers = await Promise.all(fleet.reached.map(async ({ machine }) => {
     const [kept, held] = await Promise.all([
       read<{ versions: Kept[] }>(machine, "list_service_versions", { service_id: serviceId }),

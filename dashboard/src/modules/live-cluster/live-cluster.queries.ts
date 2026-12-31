@@ -3,7 +3,7 @@ import { type QueryClient, queryOptions, skipToken } from "@tanstack/react-query
 import type { RowOp, RuntimeChange } from "@ployz/sdk";
 import { listGithubRepositoriesServerFn } from "#/modules/github/github.functions";
 import { type BranchRules, readBranchRules } from "./deploy-on-push";
-import { ANSWER_MS, ask, type Fleet, type LiveNamespace, readNamespace, readNamespaces, readVolumes, within } from "./live-cluster";
+import { ANSWER_MS, ask, askAll, type Fleet, type LiveNamespace, readNamespace, readNamespaces, readVolumes, within } from "./live-cluster";
 import { readHeldRules, type RepositoryName } from "./push-rules";
 import { readVersions } from "./service-versions";
 
@@ -66,13 +66,10 @@ export type DeployRecord = {
   readonly outcome: { outcome: "started" | "unhealthy"; container_id: string } | { outcome: "refused"; reason: unknown } | { outcome: "failed"; message: string };
 };
 
-/** Every Server's record of the copies of `serviceId` it made, newest first. */
-async function readHistory(fleet: Fleet, serviceId: string): Promise<DeployRecord[]> {
-  const answers = await Promise.allSettled(fleet.reached.map(async (server) => {
-    const { deploys } = await ask<{ deploys: Array<Omit<DeployRecord, "server">> }>(server.machine, "list_deploy_history", { service_id: serviceId });
-    return deploys.map((deploy) => ({ ...deploy, server: server.name }));
-  }));
-  return answers.flatMap((answer) => answer.status === "fulfilled" ? answer.value : []).sort((left, right) => right.at - left.at);
+async function readHistory(fleet: Fleet, serviceId: string): Promise<{ deploys: DeployRecord[]; unread: string[] }> {
+  const { answers, unread } = await askAll<{ deploys: Array<Omit<DeployRecord, "server">> }>(fleet, "list_deploy_history", { service_id: serviceId });
+  const deploys = answers.flatMap(({ server, answer }) => answer.deploys.map((deploy) => ({ ...deploy, server })));
+  return { deploys: deploys.sort((left, right) => right.at - left.at), unread };
 }
 
 export const deployHistoryQuery = (fleet: Fleet | null, serviceId: string) => queryOptions({
@@ -81,17 +78,8 @@ export const deployHistoryQuery = (fleet: Fleet | null, serviceId: string) => qu
   staleTime: 10_000,
 });
 
-/** The Cluster's name as the first Server that answers says it, or null while it has none. */
-async function readClusterName(fleet: Fleet): Promise<string | null> {
-  for (const server of fleet.reached) {
-    try {
-      return (await ask<{ name?: string | null }>(server.machine, "read_cluster_name", {})).name ?? null;
-    } catch {
-      continue;
-    }
-  }
-  return null;
-}
+const readClusterName = (fleet: Fleet): Promise<string | null> =>
+  Promise.any(fleet.reached.map(async ({ machine }) => (await ask<{ name?: string | null }>(machine, "read_cluster_name", {})).name ?? null)).catch(() => null);
 
 export const clusterNameQuery = (fleet: Fleet | null) => queryOptions({
   queryKey: ["live-cluster-name", fleet] as const,
