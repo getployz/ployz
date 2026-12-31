@@ -1,19 +1,22 @@
 #!/usr/bin/env node
-// Merging to main deploys ployz.sh for every release line. Fails when ployz.sh, as this checkout would deploy
-// it, stops serving something a released version of a supported line downloads. Reads release tags, not the network.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// When a line's support ends, remove it here. With none left, delete this script and its step in ci.yml.
 const SUPPORTED_LINES = ["0.4"];
+if (SUPPORTED_LINES.length === 0) throw new Error("no older line is supported: delete this script and its step in ci.yml");
 
 const ROOT = join(import.meta.dirname, "..");
 const SITE = join(ROOT, "core/site");
 const git = (...args) => execFileSync("git", args, { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 26 });
 
 const INSTALLER = readFileSync(join(ROOT, "core/install.sh"), "utf8");
+
+const daemonImagePins = (tag) =>
+  git("grep", "-hoE", '"ghcr\\.io/[^"]+@sha256:[0-9a-f]{64}"', tag, "--", "core/crates/ployzd*/src/*").matchAll(
+    /"ghcr\.io\/([^":@]+)[^"@]*@(sha256:[0-9a-f]{64})"/g,
+  );
 
 const needs = [];
 const need = (path, what, tag) => needs.push({ path, what, tag });
@@ -36,9 +39,7 @@ for (const line of SUPPORTED_LINES) {
         need(`/${pointer}`, "a release channel", tag);
       }
     }
-    // The same pins core/scripts/check-pinned-images.sh pulls when a release is cut.
-    const pins = git("grep", "-hoE", '"ghcr\\.io/[^"]+@sha256:[0-9a-f]{64}"', tag, "--", "core/crates/ployzd*/src/*");
-    for (const [, repository, digest] of pins.matchAll(/"ghcr\.io\/([^":@]+)[^"@]*@(sha256:[0-9a-f]{64})"/g)) {
+    for (const [, repository, digest] of daemonImagePins(tag)) {
       need(`/v2/${repository}/manifests/${digest}`, `the image ${repository}`, tag);
       need(`/v2/${repository}/blobs/${digest}`, `the image ${repository}`, tag);
     }
