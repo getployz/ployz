@@ -3,9 +3,11 @@ name: verify-backup-chain
 description: Model-check one Volume's backups in its bucket, from reservation and publish to prune and sweep. Use when a change touches ployz-decide's backup.rs, or ployzd-core's backup_catalog.rs, backup_upload.rs or local_machine/backup.rs.
 covers:
   - core/crates/ployz-decide/src/backup.rs: due, plan, plan_against_base, uploads_to_hold, newest_from, publishes, prune, kept_until, swept, Schedule
+  - core/crates/ployz-decide/src/snapshots.rs: backup_released
   - core/crates/ployzd-core/src/backup_catalog.rs: reserve, next_unused_in_any_bucket, publish, uploads_to_hold, retire, prune, sweep, write
   - core/crates/ployzd-core/src/backup_upload.rs: settle_and_reserve, finish, upload
   - core/crates/ployzd-core/src/machine/local_machine/backup.rs: back_up_hourly, backup_now, after_upload, refresh_holds, tidy
+  - core/crates/ployzd-volplugin/src/volume_plugin/snapshots.rs: backup_keep
 sync: bb9a2f35c20eb6237dc8833356ffedf2853ef2be
 ---
 
@@ -62,9 +64,9 @@ Left out:
 
 - Back up now (`When::Now`), which reserves an hourly whether or not one is due;
 - one attempt per upload number: the sweep's extra clause for an attempt the catalog doesn't name, and `put_manifest`'s check of a manifest already stored, are not modelled;
-- a base snapshot gone from this Server (`Since::Elsewhere`, `Uploaded::BaseElsewhere`) and a full Pool (`Uploaded::PoolFull`), which stop an upload before its objects, as a crash does;
+- a base snapshot gone from this Server: before the reservation (`Since::Elsewhere`) the upload goes up as a full, which the held property rules out while the holds stand; after it, `Uploaded::BaseElsewhere`, like a full Pool (`Uploaded::PoolFull`), stops the upload before its objects, as a crash does;
 - a crash between a publish landing and the kept reservation's removal, and a crashed reservation left until a prune abandons it: `retire` answers both without a write;
-- which Volumes a person backs up, and to which bucket: `next_unused_in_any_bucket` starts upload numbers at the time, so a Volume moved to another bucket never reuses a snapshot name, while the model counts from 0 in one bucket;
+- which Volumes a person backs up, and to which bucket: `next_unused_in_any_bucket` starts upload numbers at the time, so a Volume moved to another bucket doesn't reuse a snapshot name unless the clock went back, while the model counts from 0 in one bucket;
 - the bucket record and the Sealing Key copy;
 - a refresh of the holds whose catalog read is stale by the time the plugin releases them, one whose read failed (`BackupKeep::Unread`, which releases nothing), and the holds of a Volume no longer backed up on this Server;
 - the bytes of a send and a restore.
