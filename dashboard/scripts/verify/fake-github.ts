@@ -359,6 +359,7 @@ export async function run() {
 
   const ruleRuns = new Map<number, RuleRun>();
   const ployz = process.env["FAKE_GITHUB_PLOYZ"];
+  const ployzClusterVariableFile = process.env["FAKE_GITHUB_CLUSTER"];
   const ruleWorkflow = (r: Repository) => r.files[BUILD_WORKFLOW] === GITHUB_RULE_WORKFLOW;
 
   function startRun(i: Installation, r: Repository, input: { branch: string; head: string; commit: string; event: string; actor: User }) {
@@ -367,6 +368,14 @@ export async function run() {
     ruleRuns.set(id, { installation: i, repository: r, commit: input.commit, actor: input.actor });
     runJob(id);
     return id;
+  }
+
+  function mintJobGithubToken({ installation: i, repository: r }: RuleRun) {
+    const minted = token("ghs");
+    installationTokens.set(minted, i.id);
+    tokenPermissions.set(minted, { contents: "read", metadata: "read" });
+    tokenRepositories.set(minted, [r.id]);
+    return minted;
   }
 
   function runJob(id: number) {
@@ -402,10 +411,12 @@ export async function run() {
       complete(1);
       return;
     }
-    const child = spawn(ployz, ["build", "--cloud", cloud, "--commit", rule.commit, "--source", `${work}/source`, "--events", `${work}/events.jsonl`], {
+    const cluster = ployzClusterVariableFile && existsSync(ployzClusterVariableFile) ? readFileSync(ployzClusterVariableFile, "utf8").trim() : "";
+    const child = spawn(ployz, ["build", "--cluster", cluster, "--commit", rule.commit, "--source", `${work}/source`, "--events", `${work}/events.jsonl`], {
       env: {
         ...environment, TMPDIR: `${work}/tmp`, PLOYZ_CONFIG: `${work}/config.yaml`,
         ACTIONS_ID_TOKEN_REQUEST_URL: `${origin}/_fake/actions/token?run_id=${id}`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: attempt.secret,
+        PLOYZ_GITHUB_READER: mintJobGithubToken(rule), GITHUB_RUN_ID: String(id), GITHUB_RUN_ATTEMPT: String(attempt.number),
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -413,7 +424,7 @@ export async function run() {
     let result = "";
     child.stdout.on("data", (chunk: Buffer) => { result += chunk.toString(); });
     child.stderr.pipe(log, { end: false });
-    console.log(`${new Date().toISOString()} run ${id} attempt ${attempt.number}: ployz build --cloud ${cloud} --commit ${rule.commit} (log ${logPath})`);
+    console.log(`${new Date().toISOString()} run ${id} attempt ${attempt.number}: ployz build --cluster ${cluster} --commit ${rule.commit} (log ${logPath})`);
     child.on("error", (error) => {
       if (child.pid !== undefined) return;
       log.write(`spawn failed: ${String(error)}\n`);

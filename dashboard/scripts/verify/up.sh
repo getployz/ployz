@@ -216,6 +216,9 @@ seed=$(printf '%s\n' "$seed_out" | sed -n 's/^VERIFY_SEED //p')
 echo "$name" > "$run/session"
 json() { node -e 'console.log(JSON.parse(process.argv[1])[process.argv[2]])' "$seed" "$1"; }
 org=$(json organizationSlug); cookie=$(json cookie)
+hosted=${BILLING:-0}
+if [ "$hosted" = 1 ]; then cookie_name=__Secure-better-auth.session_token secure=" --secure"; else cookie_name=better-auth.session_token secure=; fi
+echo "$cookie_name" > "$run/cookie-name"
 (umask 077; printf '%s\n' "$seed" > "$run/seed.json"; printf '%s\n' "$cookie" > "$run/cookie")
 
 if [ "$with_inngest" = 1 ]; then
@@ -230,7 +233,7 @@ fi
 where=
 deadline=$((SECONDS + 180))
 while [ "$SECONDS" -lt "$deadline" ]; do
-  where=$(curl -s -o /dev/null -w '%{redirect_url}' -H "Cookie: better-auth.session_token=$cookie" "http://127.0.0.1:$port/cloud" || true)
+  where=$(curl -s -o /dev/null -w '%{redirect_url}' -H "Cookie: $cookie_name=$cookie" "http://127.0.0.1:$port/cloud" || true)
   [ -n "$where" ] && break; sleep 0.5
 done
 case "$where" in */cloud/$org*) ;; *) echo "up.sh: session check failed: /cloud -> '$where' (see $run/vite.log)" >&2; exit 1 ;; esac
@@ -247,7 +250,7 @@ if [ "${VERIFY_IDLE_TIMEOUT:-900}" != 0 ]; then
   echo $! > "$run/idle.pid"
 fi
 base=http://localhost:$port
-curl -s -o /dev/null -H "Cookie: better-auth.session_token=$cookie" "$base/cloud/$org/shop/production" || true
+curl -s -o /dev/null -H "Cookie: $cookie_name=$cookie" "$base/cloud/$org/shop/production" || true
 grep -sh 'stale main@' "$run/sdk.log" >&2 || true
 
 cat <<EOF | tee "$run/info"
@@ -256,7 +259,7 @@ Ployz Cloud verify: $base  (billing $([ "${BILLING:-0}" = 1 ] && echo on || echo
   home        $base/cloud/$org/~
   servers     $base/cloud/$org/~/servers
 browser:
-  agent-browser --session $name cookies set better-auth.session_token "\$(cat '$run/cookie')" --url $base --httpOnly --sameSite Lax
+  agent-browser --session $name cookies set $cookie_name "\$(cat '$run/cookie')" --url $base$secure --httpOnly --sameSite Lax
   agent-browser --session $name open $base/cloud/$org/~/servers
   $dash/scripts/verify/as.sh grace  # or ada (owner), linus (member): switches this session to that person in $org
 EOF
@@ -270,14 +273,14 @@ if [ "${FAKE_GITHUB:-0}" = 1 ]; then
   bob_credentials=$(node -e 'const { bob } = JSON.parse(process.argv[1]); process.stdout.write(JSON.stringify(bob))' "$seed")
   bob_email=$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).email)' "$bob_credentials")
   bob_cookie=$(curl -s -o /dev/null -D - -X POST "$base/api/auth/sign-in/email" -H 'content-type: application/json' \
-    -H "origin: $base" -d "$bob_credentials" | tr -d '\r' | sed -n 's/^set-cookie: better-auth\.session_token=\([^;]*\).*/\1/Ip')
+    -H "origin: $base" -d "$bob_credentials" | tr -d '\r' | sed -n "s/^set-cookie: $cookie_name=\([^;]*\).*/\1/Ip")
   [ -n "$bob_cookie" ] || { echo "up.sh: Bob's email sign-in returned no session cookie" >&2; exit 1; }
   (umask 077; printf '%s\n' "$bob_cookie" > "$run/bob-cookie")
   cat <<EOF | tee -a "$run/info"
 github origin: $fake_github (PLOYZ_VERIFY_GITHUB_ORIGIN), every GitHub URL Cloud builds points at this fake
 fake github on $fake_github (requests $run/fake-github.log, fixtures $dash/.verify/github.json)
   bob ($bob_email, password in $run/seed.json .bob, signed in through POST $base/api/auth/sign-in/email):
-  agent-browser --session $name-bob cookies set better-auth.session_token "\$(cat '$run/bob-cookie')" --url $base --httpOnly --sameSite Lax
+  agent-browser --session $name-bob cookies set $cookie_name "\$(cat '$run/bob-cookie')" --url $base$secure --httpOnly --sameSite Lax
   agent-browser --session $name-bob open $base/cloud
   webhook: curl -X POST $fake_github/_fake/webhook -d '{"event":"installation_repositories","action":"added","installation":7,"repositories":["acme/docs"]}'
 EOF
