@@ -46,7 +46,7 @@ Each reader's Machine list can be complete, missing one proxy, or unread. A Mach
 ## Trace the rollout
 
 1. C0 starts on P1. The run brings C1 In on P2. Either copy can publish a hostname. The entry may initially lack C0's row. Each reader can see changes at a different time.
-2. The entry waits for C1, and P1 checks its own view too. The run can report a gap if one proxy confirms and another stays silent. It then leaves C0 running, and sends it Out if LastIn allows that. The wait for a dependent on P1 uses P1's view.
+2. The entry waits for C1, and P1 checks its own view too. The run can report a gap if one proxy confirms and another stays silent. It then leaves C0 running, and sends a publishing C0 Out if LastIn allows that. The wait for a dependent on P1 uses P1's view.
 3. LastIn checks C1 on its owner before C0 goes Out. For a publishing C0 it needs fresh answers that route C1. A route refusal requires new answers before another attempt. The model floors LastIn at the first Out request. Production starts a fresh read on each attempt. A proxy on a Server that answers nothing holds back no Out when C1 runs beside C0: a Machine's copies reach another in one scan, so that proxy hears of both together. C0 keeps running for it, and a later Deploy stops it once no proxy routes it.
 4. The run waits for C0 to disappear from every proxy before stopping it. For fenced retirement, the plan may have missed a stopped copy C2 that P2 still routes. The run asks for every routed copy and calls `fenced_retry_has_nothing_stale` before skipping the wait. When the wait ends with only silent proxies left, C0 stays Out and running for a later Deploy.
 

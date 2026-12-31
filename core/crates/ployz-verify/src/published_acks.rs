@@ -1270,7 +1270,11 @@ impl Model for PublishedAcks {
             {
                 actions.push(Action::SendOut);
             }
-            Run::Gapped if state.copy(OLD).is_in() && self.last_in_allows(state) => {
+            Run::Gapped
+                if state.publishes(OLD)
+                    && state.copy(OLD).is_in()
+                    && self.last_in_allows(state) =>
+            {
                 actions.push(Action::KeepOut);
             }
             Run::Fencing => actions.push(Action::Fence),
@@ -1407,7 +1411,7 @@ impl Model for PublishedAcks {
                         running: true,
                     },
                 );
-                state.old_left_running_out = true;
+                state.old_left_running_out = !self.cut || state.cut;
                 state.run = Run::SentOut;
             }
             Action::Heal => state.cut = false,
