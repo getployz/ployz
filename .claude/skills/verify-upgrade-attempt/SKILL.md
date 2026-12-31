@@ -41,7 +41,7 @@ Paths below are under `core/crates/ployzd-core/src/` unless they say otherwise. 
 
 ## What the model copies
 
-**The data directory check.** `LocalMachineStore::check_data_dir` (`machine/store.rs`) refuses a record this release can't read. Daemon start runs it before anything else (`Daemon::start`), `work` under the lock and before it reads the receipt (`installer/upgrade.rs:372`), and `install_at` under the lock and before `reconcile_for_install`. So on such a Machine each of them stops with the receipt and the marker as they were. `INCOMPATIBLE_UNTOUCHED` says so: "an incompatible Machine keeps its receipt and marker and never starts or installs". `HEALTHY_INSTALL` is its `sometimes`: a compatible Machine can install while its daemon serves.
+**The data directory check.** `LocalMachineStore::check_data_dir` (`machine/store.rs`) refuses a record this release can't read. Daemon start runs it before anything else (`Daemon::start`), `work` under the lock and before it reads the receipt (`installer/upgrade.rs:372`), and `install_at` under the lock and before `reconcile_for_install`. `INCOMPATIBLE_UNTOUCHED` is the property: "an incompatible Machine keeps its receipt and marker and never starts or installs". `HEALTHY_INSTALL` is its `sometimes`: a compatible Machine can install while its daemon serves.
 
 **The processes.**
 - **The daemon** runs `request_locked` in a task that holds the lock (`installer/upgrade.rs:213-215`). It also hosts every RPC: Inspect, a resend, Leave, a new upgrade request, and the mutations that admit through `admit_installation`.
