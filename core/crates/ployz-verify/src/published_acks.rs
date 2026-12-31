@@ -546,9 +546,7 @@ pub(crate) struct State {
     new_on: Replica,
     /// P2's Server hears no other Machine and answers none.
     cut: bool,
-    /// The run took the old copy out of rotation past an unconfirmed proxy and left it
-    /// running. Its removal is a later Deploy's, which waits for every proxy to drop it.
-    kept: bool,
+    old_left_running_out: bool,
 }
 
 /// What LastIn read of each proxy for the new copy: `None` for a proxy its list doesn't
@@ -1189,7 +1187,7 @@ impl PublishedAcks {
             refused_on: None,
             new_on: Replica::P2,
             cut: false,
-            kept: false,
+            old_left_running_out: false,
         }
     }
 
@@ -1278,7 +1276,7 @@ impl Model for PublishedAcks {
             Run::Fencing => actions.push(Action::Fence),
             Run::SentOut
                 if self.none_listed(state)
-                    || (state.kept && self.mutated(Mutation::KeptCopyStopped)) =>
+                    || (state.old_left_running_out && self.mutated(Mutation::KeptCopyStopped)) =>
             {
                 actions.push(Action::Unlisted);
             }
@@ -1409,7 +1407,7 @@ impl Model for PublishedAcks {
                         running: true,
                     },
                 );
-                state.kept = true;
+                state.old_left_running_out = true;
                 state.run = Run::SentOut;
             }
             Action::Heal => state.cut = false,
@@ -1692,13 +1690,13 @@ impl Model for PublishedAcks {
                 Property::always(DOOR_STAYS, |_, state: &State| !state.broke.door_shut),
                 Property::sometimes(KEPT_FOR_THE_SILENT, |_, state: &State| {
                     let dials = |proxy| state.proxy(proxy).dials;
-                    state.kept
+                    state.old_left_running_out
                         && state.cut
                         && dials(ProxyAt::P1) == Copies::of(NEW)
                         && dials(ProxyAt::P2) == Copies::of(OLD)
                 }),
                 Property::sometimes(KEPT_THEN_REMOVED, |_, state: &State| {
-                    state.kept && state.run == Run::Removed
+                    state.old_left_running_out && state.run == Run::Removed
                 }),
                 Property::sometimes(NOT_BESIDE, |_, state: &State| {
                     state.new_on != OWNER && state.cut && state.run == Run::Gapped
@@ -1716,7 +1714,7 @@ impl Model for PublishedAcks {
             Property::sometimes(UNPUBLISHED_SKIPS, |_, state: &State| state.skipped),
             Property::sometimes(GIVES_UP, |_, state: &State| state.run == Run::Gapped),
             Property::sometimes(KEPT_THEN_REMOVED, |_, state: &State| {
-                state.kept && state.run == Run::Removed
+                state.old_left_running_out && state.run == Run::Removed
             }),
             Property::sometimes(DEPENDENT_STARTS, |_, state: &State| {
                 !state.publishes(NEW) && state.dependent_started
