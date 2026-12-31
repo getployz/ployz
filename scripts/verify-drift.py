@@ -11,6 +11,7 @@ MODELS = "core/crates/ployz-verify/src"
 IMAGES = "docs/user/images"
 SHOTS = "dashboard/scripts/docs-shots/shots.json"
 COMMENT = re.compile(r"^\s*(//|/\*|\*|#)")
+RUST_COMMENT = re.compile(r"^\s*//")
 
 
 def header(text):
@@ -43,14 +44,62 @@ def tracked(root, path):
     return bool(git(root, "ls-files", "--error-unmatch", "--", path).stdout)
 
 
-def defines(root, path, name):
+def code(text, path):
+    comment = RUST_COMMENT if path.endswith(".rs") else COMMENT
+    return [line for line in text.splitlines() if not comment.match(line)]
+
+
+def end(lines, start):
+    first = lines[start].rstrip()
+    if first.endswith((";", ",", "}")):
+        return start + 1
+    indent = re.match(r"\s*", first).group(0)
+    closes = re.compile(rf"{indent}[)}}\]]([)}}\]]*|.*[;,}}])$")
+    for at in range(start + 1, len(lines)):
+        if closes.match(lines[at]) or first.endswith(("=", "=>")) and lines[at].endswith(";"):
+            return at + 1
+    return len(lines)
+
+
+def declarations(lines, name):
     name = re.escape(name.split("::")[-1])
     keyword = re.compile(rf"\b(fn|struct|enum|trait|type|const|static|mod|union|macro_rules!|function|class|interface)"
                          rf"\s+{name}\b")
     member = re.compile(rf"^\s*(pub(\([^)]*\))?\s+|export\s+|async\s+|static\s+)*{name}\s*(<[^>]*>)?"
                         rf"(\(.*\)\s*([:-]>?[^;=]*)?\{{?,?|[,{{]|:\s.*)\s*$")
-    lines = [line for line in (root / path).read_text().splitlines() if not COMMENT.match(line)]
-    return any(keyword.search(line) or member.match(line) for line in lines)
+    starts = [at for at, line in enumerate(lines) if keyword.search(line)]
+    starts = starts or [at for at, line in enumerate(lines) if member.match(line)]
+    return [" ".join(" ".join(lines[at:end(lines, at)]).split()) for at in starts]
+
+
+def defines(root, path, name):
+    return bool(declarations(code((root / path).read_text(), path), name))
+
+
+def shipped(lines):
+    kept, at = [], 0
+    while at < len(lines):
+        if lines[at].strip() == "#[cfg(test)]" and at + 1 < len(lines) and re.match(r"\s*mod \w+", lines[at + 1]):
+            at = end(lines, at + 1)
+            continue
+        kept.append(lines[at])
+        at += 1
+    return " ".join(" ".join(kept).split())
+
+
+def changed(root, sync, covers):
+    found = []
+    for path, names in covers:
+        if git(root, "diff", "--quiet", sync, "HEAD", "--", path).returncode == 0:
+            continue
+        if (root / path).is_dir():
+            found.append((path, []))
+            continue
+        then, now = (code(git(root, "show", f"{commit}:{path}").stdout, path) for commit in (sync, "HEAD"))
+        moved = [name for name in names if declarations(then, name) != declarations(now, name)]
+        if moved or not names and shipped(then) != shipped(now):
+            found.append((path, moved))
+    return found
 
 
 def missing(root, name, covers):
@@ -98,17 +147,16 @@ def drift(root, base=None):
             continue
         problems += missing(root, name, covers)
         problems += returned(root, name, removed)
-        paths = [path for path, _ in covers]
         if not sync:
             problems.append(f"{name}: empty sync:; set it to the commit you last checked the model against")
         elif git(root, "merge-base", "--is-ancestor", f"{sync}^{{commit}}", "HEAD").returncode != 0:
             problems.append(f"{name}: sync {sync} is not a commit on this branch")
         else:
-            commits = git(root, "rev-list", "--count", f"{sync}..HEAD", "--", *paths).stdout.strip()
-            if commits != "0":
-                stale.append((int(commits), name, sync[:10]))
+            found = changed(root, sync, covers)
+            if found:
+                stale.append((name, sync[:10], found))
     problems += unskilled(root, texts, base)
-    return problems, sorted(stale, key=lambda row: (-row[0], row[1]))
+    return problems, sorted(stale, key=lambda row: (-sum(max(1, len(names)) for _, names in row[2]), row[0]))
 
 
 def screenshots(root):
@@ -137,8 +185,9 @@ def screenshots(root):
 def report(problems, stale, stale_images):
     lines = [f"- {problem}" for problem in problems]
     if stale:
-        lines += ["", "| Skill | Sync | Commits since on covered code |", "|---|---|---|"]
-        lines += [f"| {name} | {sync} | {commits} |" for commits, name, sync in stale]
+        lines += ["", "| Skill | Sync | Covered code changed since |", "|---|---|---|"]
+        lines += [f"| {name} | {sync} | {'<br>'.join(': '.join(filter(None, (path, ', '.join(names)))) for path, names in found)} |"
+                  for name, sync, found in stale]
     if stale_images:
         lines += ["", f"| Screenshot in {IMAGES} | Taken | Commits since on covered code |", "|---|---|---|"]
         lines += [f"| {image} | {taken} | {commits} |" for commits, image, taken in stale_images]
