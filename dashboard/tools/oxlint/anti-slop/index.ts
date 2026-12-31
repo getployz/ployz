@@ -17,6 +17,7 @@ import { noUnsafeDictionaryTypeRule } from "./rules/no-unsafe-dictionary-type.ts
 import { noWidenThenAssertRule } from "./rules/no-widen-then-assert.ts";
 import { postgresClockInQueriesRule } from "./rules/postgres-clock-in-queries.ts";
 import { requireSafetyCommentForTypeAssertionRule } from "./rules/require-safety-comment-for-type-assertion.ts";
+import { serversAnswerInTimeRule } from "./rules/servers-answer-in-time.ts";
 import { uniqueStepIdPerIterationRule } from "./rules/unique-step-id-per-iteration.ts";
 
 /** Generic Oxlint rules that reject low-evidence and low-signal implementation patterns. */
@@ -40,6 +41,7 @@ const antiSlopPlugin = eslintCompatPlugin({
 		"no-widen-then-assert": noWidenThenAssertRule,
 		"postgres-clock-in-queries": postgresClockInQueriesRule,
 		"require-safety-comment-for-type-assertion": requireSafetyCommentForTypeAssertionRule,
+		"servers-answer-in-time": serversAnswerInTimeRule,
 		"unique-step-id-per-iteration": uniqueStepIdPerIterationRule,
 	},
 });

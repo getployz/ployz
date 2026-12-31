@@ -3,7 +3,7 @@
  * one of them over this browser's own connection, so Cloud sees neither the token nor what it was sealed into.
  */
 import { Option, Schema } from "effect";
-import { type Fleet, within } from "#/modules/live-cluster/live-cluster";
+import { ask, type Fleet } from "#/modules/live-cluster/live-cluster";
 import { maySaveLoginServerFn } from "./registry-logins.functions";
 
 export type LoginInput = {
@@ -56,7 +56,7 @@ export async function saveLogin(organizationSlug: string, fleet: Fleet, input: L
   if (server === undefined || fleet.cluster === null) throw new Error("Your servers didn't answer. Try again.");
   const login = sealLogin(fleet.cluster, host, { username: input.username.trim(), password: input.token.trim() });
   try {
-    await within(server.machine.call("set_registry_login", { change: { save: login }, not_on_ployz: input.notOnPloyz }), SAVE_MS);
+    await ask(server.machine, "set_registry_login", { change: { save: login }, not_on_ployz: input.notOnPloyz }, SAVE_MS);
   } catch (error) {
     const refusal = Option.getOrNull(Schema.decodeUnknownOption(Refusal)(error));
     if (refusal === null) throw new Error(`${server.name} didn't answer. Try again.`);

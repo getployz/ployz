@@ -5,7 +5,7 @@
 import type { MachineObservation, RuleInstall } from "@ployz/sdk";
 import { Option, Schema } from "effect";
 import { approve } from "#/modules/passkeys/passkey-approval";
-import { ANSWER_MS, ask, type Fleet, within } from "./live-cluster";
+import { ask, askAll, type Fleet } from "./live-cluster";
 
 const Rule = Schema.fromJsonString(Schema.Struct({
   rule: Schema.String,
@@ -86,10 +86,9 @@ async function serverNames(fleet: Fleet, named: ReadonlySet<string>): Promise<Re
   const names = new Map(fleet.servers.map(({ id, name }) => [id, name]));
   const unlisted = [...named].filter((id) => !names.has(id));
   if (unlisted.length === 0) return names;
-  const lists = (await Promise.all(fleet.reached.map(({ machine }) =>
-    within(ask<{ machines: MachineObservation[] }>(machine, "list_machines", {}), ANSWER_MS).catch(() => null)))).filter((list) => list !== null);
+  const { answers: lists } = await askAll<{ machines: MachineObservation[] }>(fleet, "list_machines", {});
   for (const id of unlisted) {
-    const listed = lists.flatMap(({ machines }) => machines).find(({ machine }) => machine.id === id);
+    const listed = lists.flatMap(({ answer }) => answer.machines).find(({ machine }) => machine.id === id);
     if (listed !== undefined || lists.length === 0) names.set(id, listed?.machine.name ?? id.slice(0, 12));
   }
   return names;
@@ -102,7 +101,7 @@ async function serverNames(fleet: Fleet, named: ReadonlySet<string>): Promise<Re
 export async function readBranchRules(fleet: Fleet, namespace: string, before: ReadonlyArray<BranchRule> = []): Promise<BranchRules> {
   const answers = await Promise.all(fleet.servers.map(async ({ id, machine }) => {
     if (machine === null) return null;
-    const held = await within(ask<{ rules: RuleInstall[] }>(machine, "list_rules", {}), ANSWER_MS).catch(() => null);
+    const held = await ask<{ rules: RuleInstall[] }>(machine, "list_rules", {}).catch(() => null);
     return held?.rules.flatMap((install): Generation[] => Option.match(Schema.decodeUnknownOption(Rule)(install.rule.body), {
       onNone: () => [],
       onSome: (body) => body.namespace === namespace && body.preview === undefined && body.source.events.includes("push") ? [{ install, body, holder: id }] : [],
