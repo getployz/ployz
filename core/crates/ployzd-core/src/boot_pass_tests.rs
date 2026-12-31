@@ -403,17 +403,24 @@ mod alone {
         let cluster = Cluster::new();
         let local = &cluster.local.id;
 
-        assert!(alone(&list(&[&cluster.local], Vec::new()), local, &[]));
-        assert!(alone(&list(&[], Vec::new()), local, &[]));
+        assert!(alone(
+            &list(&[&cluster.local], Vec::new()),
+            local,
+            &[],
+            &BTreeSet::new()
+        ));
+        assert!(alone(&list(&[], Vec::new()), local, &[], &BTreeSet::new()));
         assert!(!alone(
             &list(&[&cluster.local, &cluster.peer], Vec::new()),
             local,
-            &[]
+            &[],
+            &BTreeSet::new()
         ));
         assert!(!alone(
             &list(&[&cluster.local], vec![cluster.peer.id]),
             local,
-            &[]
+            &[],
+            &BTreeSet::new()
         ));
     }
 
@@ -424,7 +431,36 @@ mod alone {
         assert!(!alone(
             &list(&[&cluster.local], Vec::new()),
             &cluster.local.id,
-            std::slice::from_ref(&cluster.peer)
+            &[cluster.peer.id],
+            &BTreeSet::new()
+        ));
+    }
+
+    #[test]
+    fn a_joiner_whose_record_still_lists_its_removed_join_peers() {
+        let cluster = Cluster::new();
+        let local = &cluster.local.id;
+        let gone = MachineId::random();
+        let join_peers = [cluster.peer.id, gone];
+        let only_local = list(&[&cluster.local], Vec::new());
+
+        assert!(alone(
+            &only_local,
+            local,
+            &join_peers,
+            &BTreeSet::from(join_peers)
+        ));
+        assert!(!alone(
+            &only_local,
+            local,
+            &join_peers,
+            &BTreeSet::from([gone])
+        ));
+        assert!(!alone(
+            &list(&[&cluster.local, &cluster.peer], Vec::new()),
+            local,
+            &[gone],
+            &BTreeSet::from([gone])
         ));
     }
 
