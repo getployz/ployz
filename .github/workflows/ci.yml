@@ -254,7 +254,7 @@ jobs:
         if: matrix.node
         with:
           node-version: 22
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-nextest@0.9.143
       - name: Build the group's tests
@@ -320,7 +320,7 @@ jobs:
         with:
           cache-key: uptime
           components: clippy,rustfmt
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-nextest@0.9.143
       - run: cargo fmt --check
