@@ -14,7 +14,7 @@ console = { version = "0.16.6", default-features = false, features = ["std"] }
 crossterm = "0.29.0"
 dialoguer = { version = "0.12.0", default-features = false, features = ["password"] }
 indicatif = { version = "0.18.6", default-features = false, features = ["unicode-width"] }
-is-ai-agent = "0.7"
+is-ai-agent = "0.10"
 ployz-core.workspace = true
 rustix = { version = "1.1.4", features = ["event", "process", "termios"] }
 serde = { version = "1.0.229", features = ["derive"] }
