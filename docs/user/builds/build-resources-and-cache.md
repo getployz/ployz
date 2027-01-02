@@ -71,10 +71,9 @@ Ployz can't tell such a container from one you made the same way, so don't run t
 under those names yourself.
 
 Ployz removes old images after each deploy and every hour. For each service in each project, a
-server keeps the running version and up to 10 before it. When the disk that holds images is short
-of space, it keeps 3, then only the previous one. It never removes the running or the previous
-version by itself. Short of space means under 15% free (at least 8 GB, at most 25 GB), and
-it stops at 20% (at least 10 GB, at most 35 GB).
+server keeps the running version and up to 10 before it. Under 15% free (between 8 and 25 GB) on
+the disk that holds images, it keeps 3, then only the previous one, until 20% is free. It never
+removes the running or the previous version by itself.
 
 A build that never ran stays for a week, or an hour when space is short, and the newest stay
 longer. A deleted service's images go after a week. Ployz never removes an image a container uses,

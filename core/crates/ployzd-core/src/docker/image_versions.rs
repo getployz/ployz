@@ -163,7 +163,6 @@ impl CleanupInputs<'_> {
             let maybe_any = maybe_ran
                 .get(repository)
                 .filter(|images| matches!(images, MaybeRan::Any { .. }));
-            // Another Service's deploy tags an image again, which never changes when it was created.
             let here_since = image.last_tagged.map(|tagged| tagged.min(image.created));
             if maybe_any.is_some_and(|images| images.includes(0, here_since)) {
                 continue;
@@ -300,8 +299,7 @@ impl MachineSpecStore {
                     params![run.service.namespace.as_str(), run.service.service_id.as_str()],
                     |row| row.get(0),
                 )?;
-                // The clock may have gone back since the newest run.
-                let ran_at = match newest {
+                let ran_at_even_if_clock_went_back = match newest {
                     Some(newest) if !run.after_gap => run.ran_at.max(newest + 1),
                     _ => run.ran_at,
                 };
@@ -316,7 +314,7 @@ impl MachineSpecStore {
                         run.service.namespace.as_str(),
                         run.service.service_id.as_str(),
                         run.image,
-                        ran_at,
+                        ran_at_even_if_clock_went_back,
                         run.after_gap,
                         run.seen_at
                     ],
