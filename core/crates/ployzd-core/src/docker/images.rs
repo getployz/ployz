@@ -437,6 +437,15 @@ impl Images {
         .await
     }
 
+    /// Whether a pull of `image` as `policy` asks may download it.
+    pub(crate) async fn may_download(&self, image: &str, policy: PullPolicy) -> bool {
+        match policy {
+            PullPolicy::Never => false,
+            PullPolicy::Always => true,
+            PullPolicy::Missing => self.docker.client.inspect_image(image).await.is_err(),
+        }
+    }
+
     pub(crate) fn hold(&self, image: &str) {
         self.held.hold(image);
     }

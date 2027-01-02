@@ -178,7 +178,9 @@ impl CleanupInputs<'_> {
             let maybe_any = maybe_ran
                 .get(repository)
                 .filter(|images| matches!(images, MaybeRan::Any { .. }));
-            if maybe_any.is_some_and(|images| images.includes(0, image.last_tagged)) {
+            // Another Service's deploy tags an image again, which never changes when it was created.
+            let here_since = image.last_tagged.map(|tagged| tagged.min(image.created));
+            if maybe_any.is_some_and(|images| images.includes(0, here_since)) {
                 continue;
             }
             match last_ran.get(&*image.id) {
@@ -426,7 +428,7 @@ mod tests {
         ImageSummary {
             id: label.to_owned(),
             repo_tags: vec![format!("{repository}:ployz-sha256-{hex:0<64}")],
-            created: 0,
+            created: NOW - hours_ago * 60 * 60,
             size: 1,
             containers: 0,
             platforms: Vec::new(),
@@ -611,6 +613,9 @@ mod tests {
 
         let mut shared = images.to_vec();
         shared.extend([image("blog2", 5), image("blog1", 6)]);
+        for image in shared.iter_mut().filter(|image| image.id == "previous") {
+            image.last_tagged = Some(NOW);
+        }
         let runs = [
             upgraded,
             run("blog", "blog2", 5),
