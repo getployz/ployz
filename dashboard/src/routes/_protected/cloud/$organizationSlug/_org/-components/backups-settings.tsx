@@ -166,7 +166,7 @@ function VolumeBackupsSheet({ organizationSlug, volume, operate, onClose }: {
       </SheetHeader>
       <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4 pb-4">
         {volume === null || volume.unread === null ? null : <p role="alert" className="text-sm text-destructive">{`Couldn't read its backups: ${volume.unread}`}</p>}
-        {volume === null || volume.failure === null ? null : <p role="alert" className="text-sm text-destructive">{failureText(volume.failure, now)}</p>}
+        {volume === null || volume.unread !== null || volume.failure === null ? null : <p role="alert" className="text-sm text-destructive">{failureText(volume.failure, now)}</p>}
         {volume === null ? null : <BackupList backups={volume.backups} />}
       </div>
       {footer()}
