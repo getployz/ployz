@@ -48,6 +48,7 @@ use ployz_decide::volume_delete::{Designated, VolumeDelete, volume_delete};
 
 const IMAGE_SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
 const IMAGE_SWEEP_LIMIT: Duration = Duration::from_secs(60);
+const ROOM_WAIT: Duration = Duration::from_secs(10);
 
 /// A settle inspects local Docker, so a short poll costs little and sets how late a
 /// verdict is seen. Remote health waits keep `HEALTH_POLL_INTERVAL`.
@@ -1233,7 +1234,7 @@ impl LocalMachine {
         .await
     }
 
-    /// Remove each repository's superseded build images while holding Machine mutation
+    /// Remove the old versions of Services in each repository while holding Machine mutation
     /// admission, so no Container is created from a reference as it is removed.
     ///
     /// # Errors
@@ -1302,8 +1303,8 @@ impl LocalMachine {
         let Ok(replicated) = self.replicated() else {
             return ClusterServices::Unknown;
         };
-        match replicated.service_names().await {
-            Ok(names) => ClusterServices::Known(names),
+        match replicated.services().await {
+            Ok(services) => ClusterServices::Known(services),
             Err(error) => {
                 tracing::warn!(
                     error = %ployz_core::error_chain::inline(&error),
@@ -1314,7 +1315,34 @@ impl LocalMachine {
         }
     }
 
+    /// Before a pull, remove old versions when the disk that holds images is short of
+    /// space. The pull goes on without it when other work holds admission for
+    /// [`ROOM_WAIT`].
+    async fn make_room(&self) {
+        let Ok(docker) = self.docker() else { return };
+        if !docker.images().short_of_space().await {
+            return;
+        }
+        if let Err(error) = self
+            .sweep_images(SweepPressure::Reserve, tokio::time::sleep(ROOM_WAIT))
+            .await
+        {
+            tracing::warn!(
+                error = %ployz_core::error_chain::inline(&error),
+                "Image Cleanup before a pull failed"
+            );
+        }
+    }
+
     pub async fn sweep_images_hourly(self, shutdown: tokio_util::sync::CancellationToken) {
+        if let Ok(docker) = self.docker()
+            && let Err(error) = docker.images().record_first_copies().await
+        {
+            tracing::warn!(
+                error = %ployz_core::error_chain::inline(&error),
+                "could not record the images running here; the next deploy tries again"
+            );
+        }
         let mut ticks = tokio::time::interval_at(
             tokio::time::Instant::now() + IMAGE_SWEEP_EVERY,
             IMAGE_SWEEP_EVERY,
@@ -1326,7 +1354,7 @@ impl LocalMachine {
                 _ = ticks.tick() => {}
             }
             match self
-                .sweep_images(SweepPressure::Fifth, std::future::pending())
+                .sweep_images(SweepPressure::Reserve, std::future::pending())
                 .await
             {
                 Ok(removed) => {
@@ -1436,6 +1464,7 @@ impl LocalMachine {
     /// the pull fails.
     pub async fn pull_image(&self, request: PullImageRequest) -> Result<ImagePulled, Error> {
         let request = self.pull_as(self.scope_now()?, request)?;
+        self.make_room().await;
         self.finish_shared_with_caller(move |local, gone| async move {
             let request = local.pull_as(local.scope(), request)?;
             let docker = local.docker()?;
@@ -1498,6 +1527,7 @@ impl LocalMachine {
         request: PullImageFromMachineRequest,
     ) -> Result<ImagePulled, Error> {
         self.peer_pull_as(self.scope_now()?, &request)?;
+        self.make_room().await;
         self.finish_shared_with_caller(move |local, gone| async move {
             local.peer_pull_as(local.scope(), &request)?;
             let containers = local.docker()?;

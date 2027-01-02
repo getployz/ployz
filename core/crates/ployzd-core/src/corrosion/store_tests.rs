@@ -3106,13 +3106,19 @@ async fn certificate_reads_name_an_incomplete_body_and_skip_what_will_not_decode
 }
 
 #[tokio::test]
-async fn service_names_cover_every_row_and_fail_on_one_without_a_name() {
+async fn services_cover_every_row_by_project_and_fail_on_one_without_a_name() {
     let db = corrosion_db();
-    for (id, container) in [
-        ("a", json!({"resolved_spec": {"name": "web"}})),
-        ("b", json!({"resolved_spec": {"name": "api"}})),
-        ("c", json!({"resolved_spec": {"name": "web"}})),
+    let (web, api) = ("a".repeat(32), "b".repeat(32));
+    for (id, project, service, name) in [
+        ("a", "shop", &web, "web"),
+        ("b", "shop", &api, "api"),
+        ("c", "blog", &web, "web"),
+        ("d", "shop", &web, "web"),
     ] {
+        let container = json!({
+            "namespace": project,
+            "resolved_spec": {"service_id": service, "name": name},
+        });
         db.execute(
             "INSERT INTO containers (id, machine_id, container) VALUES (?, '', ?)",
             rusqlite::params![id, container.to_string()],
@@ -3121,23 +3127,35 @@ async fn service_names_cover_every_row_and_fail_on_one_without_a_name() {
     }
     let (store, task) = identity_store(db).await;
     assert_eq!(
-        store.service_names().await.unwrap(),
-        ["api", "web"].map(str::to_owned).into()
+        store.services().await.unwrap(),
+        [
+            ("shop", &web, "web"),
+            ("shop", &api, "api"),
+            ("blog", &web, "web"),
+        ]
+        .map(|(project, service, name)| {
+            let key = crate::docker::ServiceKey::new(
+                ployz_core::Namespace::parse(project).unwrap(),
+                ployz_core::ServiceId::parse(service.clone()).unwrap(),
+            );
+            (key, name.to_owned())
+        })
+        .into()
     );
     store
         .api()
         .execute([Statement::new(
-            "INSERT INTO containers (id, container) VALUES ('d', '{}')",
+            "INSERT INTO containers (id, container) VALUES ('e', '{}')",
             [],
         )])
         .await
         .unwrap();
-    assert!(store.service_names().await.is_err());
+    assert!(store.services().await.is_err());
     task.abort();
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     drop(listener);
     let unreachable = ReplicatedStore::new(ApiClient::new(address, &"a".repeat(64)).unwrap());
-    assert!(unreachable.service_names().await.is_err());
+    assert!(unreachable.services().await.is_err());
 }

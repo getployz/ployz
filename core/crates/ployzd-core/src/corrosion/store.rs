@@ -1180,16 +1180,31 @@ impl ReplicatedStore {
         })
     }
 
-    pub(crate) async fn service_names(&self) -> Result<std::collections::BTreeSet<String>, Error> {
+    pub(crate) async fn services(
+        &self,
+    ) -> Result<std::collections::HashMap<crate::docker::ServiceKey, String>, Error> {
         self.api
             .query(Statement::new(
-                "SELECT DISTINCT service_name FROM containers",
+                "SELECT DISTINCT namespace, service_id, service_name FROM containers",
                 [],
             ))
             .await?
-            .rows(["service_name"])?
+            .rows(["namespace", "service_id", "service_name"])?
             .into_iter()
-            .map(|[name]| text(&name, "container Service name").map(str::to_owned))
+            .map(|[namespace, id, name]| {
+                let invalid = |error: ployz_core::ValueError| {
+                    Error::Protocol(format!("invalid container Service: {error}"))
+                };
+                Ok((
+                    crate::docker::ServiceKey::new(
+                        ployz_core::Namespace::parse(text(&namespace, "container Namespace")?)
+                            .map_err(invalid)?,
+                        ployz_core::ServiceId::parse(text(&id, "container Service ID")?)
+                            .map_err(invalid)?,
+                    ),
+                    text(&name, "container Service name")?.to_owned(),
+                ))
+            })
             .collect()
     }
 
