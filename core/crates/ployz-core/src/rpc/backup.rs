@@ -161,6 +161,17 @@ pub struct BucketBackups {
     pub record: RecordDigest,
     pub bucket: BackupBucket,
     pub volumes: Vec<BucketVolume>,
+    /// The Volumes with backups here that couldn't be read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<UnreadVolume>>", optional)]
+    pub unread: Vec<UnreadVolume>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct UnreadVolume {
+    pub volume: VolumeOrigin,
+    pub why: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]

@@ -81,8 +81,8 @@ earlier release that allows shared writes, gets no new backups.
 
 A backup still uploading after 14 days may be dropped: use a faster link or a closer bucket.
 
-If a volume's last backup failed, **Organization → Backups** says why, as does `ployz backup list`
-on that volume's server.
+**Organization → Backups**, and `ployz backup list` on the volume's server, say why its last backup
+failed or can't be read.
 
 ## See your backups
 

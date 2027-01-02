@@ -16,7 +16,7 @@ use crate::bucket::{Bucket, BucketError, attempt_prefix, catalog_key, upload_of,
 pub enum CatalogError {
     #[error(transparent)]
     Bucket(#[from] BucketError),
-    #[error("the Volume's backup catalog doesn't open")]
+    #[error("the list of its backups in the bucket can't be opened")]
     Unopenable(#[from] OpenFailed),
     #[error("the Volume's backup catalog doesn't encode")]
     Encode(#[from] serde_json::Error),

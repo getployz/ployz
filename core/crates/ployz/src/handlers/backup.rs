@@ -406,7 +406,9 @@ pub(super) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
     ))?;
     let (listed, named) = runtime.block_on(async {
         let listed = listed(&mut client, "ployz backup list").await?;
-        let mut named = match read(&listed).all(|(_, held)| held.volumes.is_empty()) {
+        let mut named = match read(&listed)
+            .all(|(_, held)| held.volumes.is_empty() && held.unread.is_empty())
+        {
             true => BTreeMap::new(),
             false => named(&mut client).await,
         };
@@ -434,6 +436,12 @@ pub(super) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
         ],
         match listed.buckets.is_empty() {
             true => format!("No backup bucket yet. Add one: {ADD_BUCKET}"),
+            false
+                if unread(&listed).next().is_some()
+                    || read(&listed).any(|(_, held)| !held.unread.is_empty()) =>
+            {
+                "No backups Ployz could read.".to_owned()
+            }
             false => "No backups yet. Add one to a Volume: ployz backup add VOLUME".to_owned(),
         },
     );
@@ -485,12 +493,17 @@ pub(super) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
         let BucketContents::Read(held) = &bucket.contents else {
             continue;
         };
-        let volumes = shown
-            .pointer_mut("/contents/volumes")
-            .and_then(Value::as_array_mut);
-        for (shown, volume) in volumes.into_iter().flatten().zip(&held.volumes) {
-            if let Some(shown) = shown.as_object_mut() {
-                shown.insert("of".to_owned(), json!(named.get(&volume.volume)));
+        let volumes = held.volumes.iter().map(|volume| &volume.volume);
+        let unread = held.unread.iter().map(|volume| &volume.volume);
+        for (at, origins) in [
+            ("/contents/volumes", volumes.collect::<Vec<_>>()),
+            ("/contents/unread", unread.collect()),
+        ] {
+            let shown = shown.pointer_mut(at).and_then(Value::as_array_mut);
+            for (shown, origin) in shown.into_iter().flatten().zip(origins) {
+                if let Some(shown) = shown.as_object_mut() {
+                    shown.insert("of".to_owned(), json!(named.get(origin)));
+                }
             }
         }
     }
@@ -498,9 +511,15 @@ pub(super) fn list(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
     for (place, why) in unread(&listed) {
         ui::warn(format!("{} couldn't be read: {why}", label(&listed, place)));
     }
+    let name = |volume: &VolumeOrigin| {
+        (named.get(volume)).map_or_else(|| volume.to_string(), |of| of.name.clone())
+    };
+    for unread in read(&listed).flat_map(|(_, held)| &held.unread) {
+        let name = name(&unread.volume);
+        ui::warn(format!("{name}'s backups couldn't be read: {}", unread.why));
+    }
     for failed in &listed.failed {
-        let origin = failed.volume.to_string();
-        let name = (named.get(&failed.volume)).map_or(&origin, |of| &of.name);
+        let name = name(&failed.volume);
         let ago = at(failed.at).map_or_else(String::new, |at| ui::ago(at, now));
         ui::warn(format!(
             "The last backup of {name} failed {ago}: {}",
