@@ -21,7 +21,7 @@ use ployz_core::{
 
 use super::{
     Error, LocalDocker, MachineSpecStore, Status, classify, containerd_store,
-    image_versions::{self, CleanupInputs, HOLD_SECONDS, ImageRun, Keep, ServiceKey},
+    image_versions::{self, CleanupInputs, HOLD_SECONDS, ImageRun, Keep, SeenServices, ServiceKey},
     project_image,
 };
 
@@ -457,7 +457,6 @@ impl Images {
         .await
     }
 
-    /// Whether a pull of `image` as `policy` asks may download it.
     pub(crate) async fn may_download(&self, image: &str, policy: PullPolicy) -> bool {
         match policy {
             PullPolicy::Never => false,
@@ -528,11 +527,11 @@ impl Images {
             image.last_tagged = self.last_tagged(&image.id).await?;
         }
         let (seen, names) = match services {
-            ClusterServices::Unknown => (None, None),
+            ClusterServices::Unknown => (SeenServices::UnreadSoAssumeAll, None),
             ClusterServices::Known(services) => {
                 let here = self.copies().await?.into_iter().map(|copy| copy.service);
                 (
-                    Some(services.keys().cloned().chain(here).collect()),
+                    SeenServices::Read(services.keys().cloned().chain(here).collect()),
                     Some(services.values().cloned().collect::<BTreeSet<_>>()),
                 )
             }
