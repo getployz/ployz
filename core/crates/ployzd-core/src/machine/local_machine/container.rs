@@ -54,7 +54,7 @@ use ployz_decide::volume_delete::{Designated, VolumeDelete, volume_delete};
 
 const IMAGE_SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
 const IMAGE_SWEEP_LIMIT: Duration = Duration::from_secs(60);
-const ROOM_WAIT: Duration = Duration::from_secs(10);
+const PULL_CLEANUP_ADMISSION_WAIT: Duration = Duration::from_secs(10);
 
 /// A settle inspects local Docker, so a short poll costs little and sets how late a
 /// verdict is seen. Remote health waits keep `HEALTH_POLL_INTERVAL`.
@@ -1089,16 +1089,16 @@ impl LocalMachine {
         }
     }
 
-    /// Before a pull, remove old versions when the disk that holds images is short of
-    /// space. The pull goes on without it when other work holds admission for
-    /// [`ROOM_WAIT`].
-    async fn make_room(&self) {
+    async fn make_room_for_pull(&self) {
         let Ok(docker) = self.docker() else { return };
         if !docker.images().short_of_space().await {
             return;
         }
         if let Err(error) = self
-            .sweep_images(SweepPressure::Reserve, tokio::time::sleep(ROOM_WAIT))
+            .sweep_images(
+                SweepPressure::Reserve,
+                tokio::time::sleep(PULL_CLEANUP_ADMISSION_WAIT),
+            )
             .await
         {
             tracing::warn!(
@@ -1110,7 +1110,7 @@ impl LocalMachine {
 
     pub async fn sweep_images_hourly(self, shutdown: tokio_util::sync::CancellationToken) {
         if let Ok(docker) = self.docker()
-            && let Err(error) = docker.images().record_first_copies().await
+            && let Err(error) = docker.images().record_copies_once().await
         {
             tracing::warn!(
                 error = %ployz_core::error_chain::inline(&error),
@@ -1359,7 +1359,7 @@ impl LocalMachine {
     /// the pull fails.
     pub async fn pull_image(&self, request: PullImageRequest) -> Result<ImagePulled, Error> {
         let request = self.pull_as(self.scope_now()?, request)?;
-        self.make_room().await;
+        self.make_room_for_pull().await;
         self.finish_shared_with_caller(move |local, gone| async move {
             let request = local.pull_as(local.scope(), request)?;
             let docker = local.docker()?;
@@ -1422,7 +1422,7 @@ impl LocalMachine {
         request: PullImageFromMachineRequest,
     ) -> Result<ImagePulled, Error> {
         self.peer_pull_as(self.scope_now()?, &request)?;
-        self.make_room().await;
+        self.make_room_for_pull().await;
         self.finish_shared_with_caller(move |local, gone| async move {
             local.peer_pull_as(local.scope(), &request)?;
             let containers = local.docker()?;
