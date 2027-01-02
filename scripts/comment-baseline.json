@@ -259,7 +259,7 @@
 "core/crates/ployzd-core/src/docker/exec_watch.rs": 9,
 "core/crates/ployzd-core/src/docker/holder.rs": 1,
 "core/crates/ployzd-core/src/docker/http_health.rs": 1,
-"core/crates/ployzd-core/src/docker/images.rs": 5,
+"core/crates/ployzd-core/src/docker/images.rs": 4,
 "core/crates/ployzd-core/src/docker/kept_volumes.rs": 6,
 "core/crates/ployzd-core/src/docker/lifecycle.rs": 31,
 "core/crates/ployzd-core/src/docker/limits.rs": 7,
