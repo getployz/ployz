@@ -66,6 +66,16 @@ impl HeldDigests {
         }
     }
 
+    fn release(&self, retention_tags: &[String]) {
+        let mut held = self.0.lock().expect("held digests lock");
+        for digest in retention_tags
+            .iter()
+            .filter_map(|tag| ployz_core::retained_digest(tag))
+        {
+            held.remove(digest.as_str());
+        }
+    }
+
     fn within(&self, seconds: i64) -> BTreeSet<String> {
         let within = std::time::Duration::from_secs(seconds.unsigned_abs());
         let mut held = self.0.lock().expect("held digests lock");
@@ -366,12 +376,15 @@ impl Images {
             let now = chrono::Utc::now();
             let run = ImageRun {
                 service,
-                image,
+                image: image.clone(),
                 ran_at: now.timestamp_millis(),
                 after_gap: false,
                 seen_at: now.timestamp(),
             };
-            Ok::<_, Error>(self.runs.specs.record_image_runs(vec![run]).await?)
+            self.runs.specs.record_image_runs(vec![run]).await?;
+            let names = self.docker.client.inspect_image(&image).await?.repo_tags;
+            self.held.release(&names.unwrap_or_default());
+            Ok::<_, Error>(())
         };
         if let Err(error) = recorded.await {
             tracing::warn!(container = %id, error = %ployz_core::error_chain::inline(&error), "could not record the image a copy runs");
@@ -993,6 +1006,8 @@ mod tests {
             unheld(vec![tag("asked"), tag("other")], &held.within(HOLD_SECONDS)),
             [tag("other")]
         );
+        held.release(&["ployz-build/web:pending".to_owned(), tag("asked")]);
+        assert!(held.within(HOLD_SECONDS).is_empty());
     }
 
     /// The deploy output for a pull that containerd failed mid-extract, as the
