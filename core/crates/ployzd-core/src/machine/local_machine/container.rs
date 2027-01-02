@@ -1360,7 +1360,12 @@ impl LocalMachine {
     /// the pull fails.
     pub async fn pull_image(&self, request: PullImageRequest) -> Result<ImagePulled, Error> {
         let request = self.pull_as(self.scope_now()?, request)?;
-        if request.policy != ployz_core::PullPolicy::Never {
+        if let Ok(docker) = self.docker()
+            && docker
+                .images()
+                .may_download(&request.image, request.policy)
+                .await
+        {
             self.make_room_for_pull(&request.image).await;
         }
         self.finish_shared_with_caller(move |local, gone| async move {
