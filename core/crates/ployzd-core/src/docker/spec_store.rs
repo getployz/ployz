@@ -264,7 +264,7 @@ impl MachineSpecStore {
     /// [`Self::run`] for work that writes, after the writes queued before it. The turn
     /// is held until the blocking thread ends, so a caller that stops waiting frees it
     /// only once the database has the write.
-    async fn write<T: Send + 'static>(
+    pub(super) async fn write<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Connection) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, Error> {
@@ -1721,6 +1721,7 @@ fn initialize(path: &Path) -> Result<Connection, Error> {
     connection.execute_batch(KEY_NAMED_SERVICES)?;
     connection.execute_batch(service_versions::SCHEMA)?;
     connection.execute_batch(version_ledger::SCHEMA)?;
+    connection.execute_batch(super::image_versions::SCHEMA)?;
     connection.execute_batch(branch_heads::SCHEMA)?;
     connection.execute_batch(peer_specs::SCHEMA)?;
     version_ledger::catch_up(&mut connection)?;

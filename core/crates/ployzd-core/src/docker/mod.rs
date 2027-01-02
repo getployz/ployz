@@ -8,6 +8,7 @@ mod error;
 pub(crate) use doors::{DoorFacts, NetnsId};
 pub(crate) mod holder;
 mod http_health;
+mod image_versions;
 mod images;
 pub(crate) use images::ClusterServices;
 pub use images::Images;
@@ -410,6 +411,9 @@ impl RotationTurn<'_> {
             .set_rotation_from(&self.container_id, self.read.as_ref(), rotation, handoff)
             .await?
         {
+            if *rotation == ployz_core::CopyRotation::In {
+                self.runtime.images.went_in(&self.container_id).await;
+            }
             Ok(())
         } else {
             Err(Error::RotationMoved(self.container_id))
@@ -488,7 +492,7 @@ impl ContainerRuntime {
             checks: Arc::new(std::sync::Mutex::new(CheckRecords::new(chrono::Utc::now()))),
             sealing: settings.sealing.clone(),
         };
-        let images = Images::new(docker.clone());
+        let images = Images::new(docker.clone(), specs.clone());
         let volumes = Volumes::new(docker.clone());
         let doors = Doors::new(docker.clone(), observation.clone());
         let lifecycle = Lifecycle {

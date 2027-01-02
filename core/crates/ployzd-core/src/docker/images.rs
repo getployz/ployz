@@ -1,6 +1,6 @@
-//! Images on this Machine: a deploy's registry pull, and Image Cleanup, which finds
-//! each repository's superseded images and removes them unforced, keeping any a
-//! Container uses.
+//! Images on this Machine: a deploy's registry pull, and Image Cleanup, which removes
+//! the versions each Service no longer needs, as [`super::image_versions`] chooses them,
+//! unforced, keeping any a Container uses.
 //!
 //! Only `repository:ployz-sha256-*` tags are candidates. Builds, Direct Image Transfer
 //! and a Deploy's own registry pull write them; an image a user pulled has none.
@@ -14,21 +14,17 @@ use bollard::{
     },
 };
 use ployz_core::{
-    DOCKER_ROOT_NEARLY_FULL_BYTES, DiskFull, DiskSpace, ExposedPort, ImageRemoval,
-    ImageRemovalOutcome, ImageSummary, ImagesRemoved, MachineImages, PullPolicy, RETENTION_TAG,
+    ContainerId, CopyRotation, DOCKER_ROOT_NEARLY_FULL_BYTES, DiskFull, DiskSpace, ExposedPort,
+    ImageRemoval, ImageRemovalOutcome, ImageSummary, ImagesRemoved, MachineImages, Namespace,
+    PullPolicy, RETENTION_TAG, ServiceId, ServiceKey, labels,
 };
 
-use super::{Error, LocalDocker, Status, classify, containerd_store, project_image};
+use super::{
+    Error, LocalDocker, MachineSpecStore, Status, classify, containerd_store,
+    image_versions::{self, HOLD_SECONDS, ImageRun, Keep, Shelf},
+    project_image,
+};
 
-/// Unused images kept for rollback.
-const KEEP: usize = 3;
-/// Unused images kept when the Docker root is nearly full.
-const KEEP_UNDER_PRESSURE: usize = 1;
-/// Beyond [`KEEP`], an unused image goes once this idle.
-const IDLE_SECONDS: i64 = 7 * 24 * 60 * 60;
-const HOLD_SECONDS: i64 = 60 * 60;
-/// Below this free share of the Docker root, keep only [`KEEP_UNDER_PRESSURE`].
-const PRESSURE_FREE_PERCENT: u64 = 20;
 /// ENOSPC, as Docker words it.
 pub const OUT_OF_SPACE: &str = "no space left on device";
 /// The steps in which containerd writes a pulled layer to disk.
@@ -46,7 +42,10 @@ const DISK_READ_BOUND: std::time::Duration = std::time::Duration::from_secs(3);
 #[derive(Clone)]
 pub struct Images {
     docker: LocalDocker,
+    specs: MachineSpecStore,
     held: HeldDigests,
+    /// Set once the runs of the copies already here are recorded.
+    recorded: std::sync::Arc<tokio::sync::OnceCell<()>>,
 }
 
 /// When a Deploy last asked for each digest here or a peer delivered it: Docker keeps
@@ -72,16 +71,19 @@ impl HeldDigests {
     }
 }
 
+/// The Services with a copy on any Server, by their names.
 pub(crate) enum ClusterServices {
-    Known(BTreeSet<String>),
+    Known(HashMap<ServiceKey, String>),
     Unknown,
 }
 
 impl Images {
-    pub(super) fn new(docker: LocalDocker) -> Self {
+    pub(super) fn new(docker: LocalDocker, specs: MachineSpecStore) -> Self {
         Self {
             docker,
+            specs,
             held: HeldDigests::default(),
+            recorded: std::sync::Arc::default(),
         }
     }
 
@@ -278,27 +280,125 @@ impl Images {
         }
     }
 
-    /// Remove each repository's superseded build images.
+    /// Record the image of every copy that is In here. Whatever its Service ran before is
+    /// unknown.
+    async fn record_copies(&self) -> Result<(), Error> {
+        let copies = self.copies().await?;
+        let ids = copies.iter().map(|copy| copy.id).collect();
+        let rotations = self.specs.rotations(ids).await?;
+        let now = chrono::Utc::now().timestamp();
+        let runs = copies
+            .into_iter()
+            .filter(|copy| rotations.get(&copy.id) == Some(&CopyRotation::In))
+            .map(|copy| ImageRun {
+                service: copy.service,
+                image: copy.image,
+                ran_at: copy.created.saturating_mul(1000),
+                after_gap: true,
+                seen_at: now,
+            })
+            .collect();
+        Ok(self.specs.record_image_runs(runs).await?)
+    }
+
+    /// [`Self::record_copies`], once per daemon run.
+    pub(crate) async fn record_first_copies(&self) -> Result<(), Error> {
+        self.recorded
+            .get_or_try_init(|| self.record_copies())
+            .await?;
+        Ok(())
+    }
+
+    /// Record that the copy `id` went In on its image. One that can't be recorded is only
+    /// logged: the next cleanup records it from the copy itself.
+    pub(super) async fn went_in(&self, id: &ContainerId) {
+        let recorded = async {
+            self.record_first_copies().await?;
+            let copy = self.docker.inspect(id).await?;
+            let (Some(service), Some(image)) = (copy.labels().and_then(service_of), copy.image)
+            else {
+                return Ok(());
+            };
+            let now = chrono::Utc::now();
+            let run = ImageRun {
+                service,
+                image,
+                ran_at: now.timestamp_millis(),
+                after_gap: false,
+                seen_at: now.timestamp(),
+            };
+            Ok::<_, Error>(self.specs.record_image_runs(vec![run]).await?)
+        };
+        if let Err(error) = recorded.await {
+            tracing::warn!(container = %id, error = %ployz_core::error_chain::inline(&error), "could not record the image a copy runs");
+        }
+    }
+
+    async fn copies(&self) -> Result<Vec<Copy>, Error> {
+        let options = ListContainersOptionsBuilder::default().all(true).build();
+        Ok(self
+            .docker
+            .client
+            .list_containers(Some(options))
+            .await?
+            .into_iter()
+            .filter_map(|container| {
+                Some(Copy {
+                    id: ContainerId::parse(container.id?).ok()?,
+                    service: service_of(&container.labels?)?,
+                    image: container.image_id?,
+                    created: container.created?,
+                })
+            })
+            .collect())
+    }
+
+    /// The filesystem that holds this Docker's images, which containerd's store may keep
+    /// apart from the Docker root and its build cache. `None` when it can't be measured.
+    async fn disk(&self) -> Option<ImageDisk> {
+        let info = self.docker.client.info().await.ok()?;
+        let docker_root = info.docker_root_dir?;
+        let root = if info.driver_status.as_deref().is_some_and(containerd_store)
+            && std::path::Path::new(CONTAINERD_ROOT).exists()
+        {
+            CONTAINERD_ROOT.to_owned()
+        } else {
+            docker_root.clone()
+        };
+        let device =
+            |path: &str| std::os::unix::fs::MetadataExt::dev(&std::fs::metadata(path).ok()?).into();
+        let image_device: Option<u64> = device(&root);
+        Some(ImageDisk {
+            holds_build_cache: image_device.is_some() && image_device == device(&docker_root),
+            root,
+        })
+    }
+
+    /// Whether the disk that holds images is short of space.
+    pub(crate) async fn short_of_space(&self) -> bool {
+        self.disk()
+            .await
+            .and_then(|disk| disk.space())
+            .is_some_and(image_versions::short_of_space)
+    }
+
+    /// Remove the old versions of Services whose images are in `repositories`, and of every
+    /// Service when the disk is short of space.
     ///
     /// # Errors
     ///
     /// Returns when Docker cannot list images or Containers; per-reference failures
     /// are results.
     pub async fn prune_images(&self, repositories: &[String]) -> Result<ImagesRemoved, Error> {
-        let now = chrono::Utc::now().timestamp();
-        let mut references = Vec::new();
-        for repository in repositories {
-            let store = self
-                .list_images(Some(&format!("{repository}{RETENTION_TAG}*")), true)
-                .await?;
-            references.extend(superseded(
-                &store.images,
-                repository,
-                under_pressure(store.docker_root),
-                now,
-            ));
+        if repositories.is_empty() {
+            return Ok(ImagesRemoved::default());
         }
-        self.remove_unheld(references).await
+        self.clean(
+            &ClusterServices::Unknown,
+            &SweepPressure::Reserve,
+            Some(repositories),
+        )
+        .await
     }
 
     pub(crate) fn hold(&self, image: &str) {
@@ -337,35 +437,98 @@ impl Images {
     pub(crate) async fn sweep_images(
         &self,
         services: &ClusterServices,
-        threshold: &SweepPressure,
+        pressure: &SweepPressure,
     ) -> Result<ImagesRemoved, Error> {
+        self.clean(services, pressure, None).await
+    }
+
+    async fn clean(
+        &self,
+        services: &ClusterServices,
+        pressure: &SweepPressure,
+        repositories: Option<&[String]>,
+    ) -> Result<ImagesRemoved, Error> {
+        self.record_first_copies().await?;
+        self.record_copies().await?;
         let now = chrono::Utc::now().timestamp();
-        let mut store = self.list_images(None, false).await?;
-        store.images.retain(|image| {
+        let mut images = self.list_images(None, false).await?.images;
+        let listed: HashSet<String> = images.iter().map(|image| image.id.clone()).collect();
+        images.retain(|image| {
             image
                 .repo_tags
                 .iter()
                 .any(|tag| ployz_core::retained_digest(tag).is_some())
         });
-        for image in &mut store.images {
+        for image in &mut images {
             image.last_tagged = self.last_tagged(&image.id).await?;
         }
-        let pressure = match threshold {
-            SweepPressure::Fifth => under_pressure(store.docker_root),
-            SweepPressure::BuildFloor(floor) => store.docker_root.is_some_and(|root| {
-                under_pressure(Some(root))
-                    || floor
-                        .bytes(root.total_bytes)
-                        .is_some_and(|floor| root.free_bytes < floor)
-            }),
+        let (seen, names) = match services {
+            ClusterServices::Unknown => (None, None),
+            ClusterServices::Known(services) => {
+                let here = self.copies().await?.into_iter().map(|copy| copy.service);
+                (
+                    Some(services.keys().cloned().chain(here).collect()),
+                    Some(services.values().cloned().collect::<BTreeSet<_>>()),
+                )
+            }
         };
-        let mut references = swept(&store.images, pressure, now);
-        if let ClusterServices::Known(services) = services {
-            references.extend(orphaned(&store.images, services, now));
-            references.sort();
-            references.dedup();
+        let runs = self.specs.image_runs(seen, now).await?;
+        let gone: BTreeSet<_> = runs
+            .iter()
+            .filter(|run| !listed.contains(&run.image))
+            .map(|run| run.image.clone())
+            .collect();
+        self.specs
+            .forget_image_runs(gone.into_iter().collect())
+            .await?;
+        let in_use = self.in_use().await?;
+        let shelf = Shelf {
+            images: &images,
+            in_use: &in_use,
+            runs: &runs,
+            service_names: names.as_ref(),
+            now,
+        };
+        let mut surplus = shelf.surplus(Keep::Ten);
+        if let Some(repositories) = repositories {
+            surplus.retain(|tag| {
+                repositories
+                    .iter()
+                    .any(|repository| ployz_core::image_repository(tag) == repository)
+            });
         }
-        self.remove_unheld(references).await
+        let mut removed = self.remove_unheld(surplus).await?;
+        let Some(disk) = self.disk().await else {
+            return Ok(removed);
+        };
+        let Some(short) = disk.space().and_then(|space| pressure.on(space, &disk)) else {
+            return Ok(removed);
+        };
+        for keep in short.keep {
+            for tag in shelf.surplus(*keep) {
+                if disk
+                    .space()
+                    .is_none_or(|space| space.free_bytes >= short.until)
+                {
+                    return Ok(removed);
+                }
+                let one = self.remove_unheld(vec![tag]).await?;
+                removed.results.extend(one.results);
+            }
+        }
+        Ok(removed)
+    }
+
+    async fn in_use(&self) -> Result<HashSet<String>, Error> {
+        let options = ListContainersOptionsBuilder::default().all(true).build();
+        Ok(self
+            .docker
+            .client
+            .list_containers(Some(options))
+            .await?
+            .into_iter()
+            .filter_map(|container| container.image_id)
+            .collect())
     }
 
     /// Remove each reference without force. A reference whose image any Container
@@ -389,15 +552,7 @@ impl Images {
         &self,
         references: &[(String, Option<String>)],
     ) -> Result<ImagesRemoved, Error> {
-        let options = ListContainersOptionsBuilder::default().all(true).build();
-        let in_use = self
-            .docker
-            .client
-            .list_containers(Some(options))
-            .await?
-            .into_iter()
-            .filter_map(|container| container.image_id)
-            .collect::<HashSet<_>>();
+        let in_use = self.in_use().await?;
         let mut results = Vec::with_capacity(references.len());
         for (reference, expected) in references {
             // Held while a removal may take a retention name, so a sweep of peer pulls'
@@ -428,54 +583,35 @@ impl Images {
     }
 }
 
-/// Retention tags in `repository` to remove, newest kept. Images a Container uses,
-/// or whose use Docker did not count, are neither kept nor removed. Only an exact
-/// retention name counts: an ordinary tag such as `repo:ployz-sha256-staging` is a
-/// user's, whatever it starts with.
-pub(super) fn superseded(
-    images: &[ImageSummary],
-    repository: &str,
-    pressure: bool,
-    now: i64,
-) -> Vec<String> {
-    let prefix = format!("{repository}{RETENTION_TAG}");
-    let mut unused = images
-        .iter()
-        .filter(|image| image.containers == 0)
-        .flat_map(|image| {
-            image
-                .repo_tags
-                .iter()
-                .filter(|tag| {
-                    tag.starts_with(&prefix) && ployz_core::retained_digest(tag).is_some()
-                })
-                .map(|tag| (image.last_tagged, tag))
-        })
-        .collect::<Vec<_>>();
-    // Newest first; an unknown tag time sorts oldest.
-    unused.sort_by_key(|(tagged, _)| std::cmp::Reverse(*tagged));
-    let keep = if pressure { KEEP_UNDER_PRESSURE } else { KEEP };
-    unused
-        .into_iter()
-        .skip(keep)
-        .filter(|(tagged, _)| pressure || tagged.is_some_and(|at| now - at > IDLE_SECONDS))
-        .map(|(_, tag)| tag.clone())
-        .collect()
+/// A managed Container and the image it uses.
+struct Copy {
+    id: ContainerId,
+    service: ServiceKey,
+    image: String,
+    /// Unix seconds.
+    created: i64,
 }
 
-fn swept(images: &[ImageSummary], pressure: bool, now: i64) -> Vec<String> {
-    images
-        .iter()
-        .flat_map(|image| &image.repo_tags)
-        .filter(|tag| ployz_core::retained_digest(tag).is_some())
-        .filter_map(|tag| {
-            tag.split_once(RETENTION_TAG)
-                .map(|(repository, _)| repository)
+fn service_of(labels: &HashMap<String, String>) -> Option<ServiceKey> {
+    Some(ServiceKey::new(
+        Namespace::parse(labels.get(labels::NAMESPACE)?).ok()?,
+        ServiceId::parse(labels.get(labels::SERVICE_ID)?).ok()?,
+    ))
+}
+
+struct ImageDisk {
+    root: String,
+    holds_build_cache: bool,
+}
+
+impl ImageDisk {
+    fn space(&self) -> Option<DiskSpace> {
+        let (total_bytes, free_bytes) = crate::host_capacity::filesystem_space(&self.root).ok()?;
+        Some(DiskSpace {
+            total_bytes,
+            free_bytes,
         })
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .flat_map(|repository| superseded(images, repository, pressure, now))
-        .collect()
+    }
 }
 
 /// `image` pinned to the digest it was pulled as: its own pin, else the one Docker
@@ -529,25 +665,6 @@ fn daemon_pin(digest: &str) -> bool {
     crate::images::DAEMON
         .iter()
         .any(|pin| ployz_core::ImageRef::new(pin).digest == Some(digest))
-}
-
-fn orphaned(images: &[ImageSummary], services: &BTreeSet<String>, now: i64) -> Vec<String> {
-    images
-        .iter()
-        .filter(|image| image.containers == 0)
-        .filter(|image| image.last_tagged.is_some_and(|at| now - at > IDLE_SECONDS))
-        .flat_map(|image| &image.repo_tags)
-        .filter(|tag| {
-            ployz_core::retained_digest(tag).is_some()
-                && tag
-                    .split_once(RETENTION_TAG)
-                    .and_then(|(repository, _)| {
-                        repository.strip_prefix(ployz_core::BUILD_REPOSITORY_PREFIX)
-                    })
-                    .is_some_and(|service| !services.contains(service))
-        })
-        .cloned()
-        .collect()
 }
 
 /// What in a failed pull's output points at a full disk.
@@ -646,18 +763,39 @@ fn exposed_ports(keys: Vec<String>) -> Vec<ExposedPort> {
     ports
 }
 
-/// When a sweep keeps only the newest image of each Service. A sweep before a Build
-/// frees cache also counts a disk under that Build's floor, so Images go first.
+/// When a sweep removes more than each Service's oldest versions.
 pub(crate) enum SweepPressure {
-    Fifth,
+    Reserve,
+    /// A Build is about to free cache down to its floor. Versions go first, but the last
+    /// three of each Service cost more to lose than cache does.
     BuildFloor(ployz_build::CacheFloor),
 }
 
-fn under_pressure(space: Option<DiskSpace>) -> bool {
-    space.is_some_and(|space| {
-        u128::from(space.free_bytes) * 100
-            < u128::from(space.total_bytes) * u128::from(PRESSURE_FREE_PERCENT)
-    })
+/// How a sweep frees a disk short of space: until `until` bytes are free, through `keep`.
+struct Short {
+    until: u64,
+    keep: &'static [Keep],
+}
+
+impl SweepPressure {
+    fn on(&self, space: DiskSpace, disk: &ImageDisk) -> Option<Short> {
+        let reserve = image_versions::short_of_space(space)
+            .then(|| image_versions::high_mark(space.total_bytes));
+        match self {
+            Self::Reserve => reserve.map(|until| Short {
+                until,
+                keep: &[Keep::Three, Keep::Previous],
+            }),
+            Self::BuildFloor(floor) => floor
+                .bytes(space.total_bytes)
+                .filter(|floor| disk.holds_build_cache && space.free_bytes < *floor)
+                .max(reserve)
+                .map(|until| Short {
+                    until,
+                    keep: &[Keep::Three],
+                }),
+        }
+    }
 }
 
 fn refusal(error: DockerError) -> ImageRemovalOutcome {
@@ -674,9 +812,6 @@ fn refusal(error: DockerError) -> ImageRemovalOutcome {
 mod tests {
     use super::*;
 
-    const NOW: i64 = 100 * 24 * 60 * 60;
-    const DAY: i64 = 24 * 60 * 60;
-
     /// The 64 lowercase hex characters that stand for `label` in a retention name.
     fn hex(label: &str) -> String {
         let hex = label
@@ -684,33 +819,6 @@ mod tests {
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
         format!("{hex:0<64}")
-    }
-
-    /// An image `label` keeps under its retention name in `ployz-build/web`.
-    fn image(label: &str, days_ago: Option<i64>, containers: i64) -> ImageSummary {
-        ImageSummary {
-            id: format!("sha256:{label}"),
-            repo_tags: vec![format!("ployz-build/web:ployz-sha256-{}", hex(label))],
-            created: 0,
-            size: 1,
-            containers,
-            platforms: Vec::new(),
-            last_tagged: days_ago.map(|days| NOW - days * DAY),
-        }
-    }
-
-    /// The labels of the images whose retention names Image Cleanup removes.
-    fn removed(images: &[ImageSummary], pressure: bool) -> Vec<String> {
-        superseded(images, "ployz-build/web", pressure, NOW)
-            .into_iter()
-            .map(|tag| {
-                let image = images
-                    .iter()
-                    .find(|image| image.repo_tags.contains(&tag))
-                    .unwrap();
-                image.id.trim_start_matches("sha256:").to_owned()
-            })
-            .collect()
     }
 
     #[test]
@@ -735,139 +843,6 @@ mod tests {
                 (8080, ployz_core::TransportProtocol::Tcp),
             ]
         );
-    }
-
-    /// Tag pulls and Publish deliveries write retention names too, so they count toward a
-    /// repository's keep-3 and push older pinned images out of it. An image a Container
-    /// uses still stays, however far out of the newest three it falls.
-    #[test]
-    fn an_image_a_container_uses_stays_when_newer_retention_names_push_it_out() {
-        let images = [
-            image("pinned", Some(60), 1),
-            image("tag-a", Some(10), 0),
-            image("tag-b", Some(11), 0),
-            image("tag-c", Some(12), 0),
-            image("tag-d", Some(13), 0),
-        ];
-
-        for pressure in [false, true] {
-            let removed = removed(&images, pressure);
-            assert!(!removed.contains(&"pinned".to_owned()), "{removed:?}");
-            assert!(removed.contains(&"tag-d".to_owned()), "{removed:?}");
-        }
-    }
-
-    #[test]
-    fn keeps_three_unused_and_removes_older_idle_ones() {
-        let images = [
-            image("running", Some(30), 1),
-            image("uncounted", Some(30), -1),
-            image("a", Some(1), 0),
-            image("b", Some(2), 0),
-            image("c", Some(3), 0),
-            image("recent", Some(4), 0),
-            image("old", Some(8), 0),
-            image("unknown", None, 0),
-        ];
-        assert_eq!(removed(&images, false), ["old"]);
-    }
-
-    #[test]
-    fn pressure_keeps_only_the_newest_unused() {
-        let images = [
-            image("running", Some(30), 1),
-            image("a", Some(1), 0),
-            image("b", Some(2), 0),
-            image("unknown", None, 0),
-        ];
-        assert_eq!(removed(&images, true), ["b", "unknown"]);
-    }
-
-    #[test]
-    fn ignores_other_repositories_and_tags() {
-        let mut other = image("x", Some(90), 0);
-        other.repo_tags = vec![
-            format!("ployz-build/web-api:ployz-sha256-{}", hex("x")),
-            "ployz-build/web:latest".into(),
-        ];
-        assert!(removed(&[other.clone(), other.clone(), other.clone(), other], true).is_empty());
-    }
-
-    /// Image Cleanup removes only an exact retention name, `ployz-sha256-` and 64
-    /// lowercase hex characters. A user's tag that only starts like one stays, however
-    /// old and unused.
-    #[test]
-    fn only_an_exact_retention_name_is_selected() {
-        let tagged = |label: &str, tag: String| ImageSummary {
-            repo_tags: vec![format!("ployz-build/web:ployz-sha256-{tag}")],
-            ..image(label, Some(90), 0)
-        };
-        let images = [
-            tagged("staging", "staging".into()),
-            tagged("short", "a".repeat(63)),
-            tagged("upper", "A".repeat(64)),
-            tagged("long", "a".repeat(65)),
-            tagged("newest", "b".repeat(64)),
-        ];
-        for pressure in [false, true] {
-            assert!(removed(&images, pressure).is_empty(), "{pressure}");
-        }
-    }
-
-    fn labels(images: &[ImageSummary], tags: Vec<String>) -> Vec<String> {
-        tags.into_iter()
-            .map(|tag| {
-                let image = images
-                    .iter()
-                    .find(|image| image.repo_tags.contains(&tag))
-                    .unwrap();
-                image.id.trim_start_matches("sha256:").to_owned()
-            })
-            .collect()
-    }
-
-    /// An image a Deploy pulled from a registry carries a retention name in its own
-    /// repository, so the sweep keeps each repository's newest unused images as it does a
-    /// Build's, never one a Container uses, and never an image a user pulled.
-    #[test]
-    fn the_hourly_sweep_keeps_each_repositorys_newest_unused_images() {
-        let pulled = |label: &str, days_ago, containers| ImageSummary {
-            repo_tags: vec![
-                format!("ghcr.io/acme/api:{label}"),
-                format!("ghcr.io/acme/api:ployz-sha256-{}", hex(label)),
-            ],
-            ..image(label, Some(days_ago), containers)
-        };
-        let users = |label: &str| ImageSummary {
-            repo_tags: vec![format!("postgres:{label}")],
-            ..image(label, Some(90), 0)
-        };
-        let images = [
-            image("a", Some(30), 0),
-            image("b", Some(31), 0),
-            image("c", Some(32), 0),
-            image("d", Some(33), 0),
-            image("e", Some(34), 0),
-            image("running", Some(90), 1),
-            pulled("r1", 1, 0),
-            pulled("r2", 30, 0),
-            pulled("r3", 31, 0),
-            pulled("r4", 32, 0),
-            pulled("r5", 33, 0),
-            pulled("live", 90, 1),
-            users("15"),
-            users("16"),
-            users("17"),
-            users("18"),
-        ];
-        for (pressure, expected) in [
-            (false, &["d", "e", "r4", "r5"][..]),
-            (true, &["b", "c", "d", "e", "r2", "r3", "r4", "r5"][..]),
-        ] {
-            let mut swept = labels(&images, swept(&images, pressure, NOW));
-            swept.sort();
-            assert_eq!(swept, expected, "{pressure}");
-        }
     }
 
     /// A superseded pull frees its space only when its tag and digest go with its
@@ -928,39 +903,6 @@ mod tests {
         assert_eq!(pulled_pin("ghcr.io/acme/api:v1", &[]), None);
     }
 
-    fn orphaned_labels(images: &[ImageSummary], services: &[&str], held: &[&str]) -> Vec<String> {
-        let services = services.iter().map(|name| (*name).to_owned()).collect();
-        let held = held
-            .iter()
-            .map(|label| format!("sha256:{}", hex(label)))
-            .collect();
-        let mut removed = labels(images, unheld(orphaned(images, &services, NOW), &held));
-        removed.sort();
-        removed
-    }
-
-    #[test]
-    fn an_orphaned_repository_loses_every_unused_image_idle_a_week() {
-        let images = [
-            image("a", Some(8), 0),
-            image("b", Some(30), 0),
-            image("c", Some(9), 0),
-            image("d", Some(10), 0),
-            image("recent", Some(6), 0),
-            image("running", Some(30), 1),
-            image("delivering", Some(30), 0),
-            image("unknown", None, 0),
-        ];
-        assert_eq!(
-            orphaned_labels(&images, &["api"], &["delivering"]),
-            ["a", "b", "c", "d"]
-        );
-        assert!(orphaned_labels(&images, &["web"], &[]).is_empty());
-        let mut live = labels(&images, swept(&images, false, NOW));
-        live.sort();
-        assert_eq!(live, ["b", "d", "delivering"]);
-    }
-
     /// A Deploy names its built image as Build writes it, `docker.io/ployz-build/…`,
     /// while Docker lists the retention tag as `ployz-build/…`.
     #[test]
@@ -975,19 +917,6 @@ mod tests {
             unheld(vec![tag("asked"), tag("other")], &held.within(HOLD_SECONDS)),
             [tag("other")]
         );
-    }
-
-    #[test]
-    fn pressure_starts_below_a_fifth_free() {
-        let space = |free_bytes| {
-            Some(DiskSpace {
-                total_bytes: 100,
-                free_bytes,
-            })
-        };
-        assert!(under_pressure(space(19)));
-        assert!(!under_pressure(space(20)));
-        assert!(!under_pressure(None));
     }
 
     /// The deploy output for a pull that containerd failed mid-extract, as the
@@ -1235,7 +1164,16 @@ mod tests {
             bollard::API_DEFAULT_VERSION,
         )
         .unwrap();
-        Images::new(LocalDocker::from_client(docker, format!("tcp://{address}")))
+        let root = std::env::temp_dir().join(format!(
+            "ployzd-stalled-info-{}",
+            ployz_core::MachineId::random()
+        ));
+        Images::new(
+            LocalDocker::from_client(docker, format!("tcp://{address}")),
+            MachineSpecStore::open(root.join("machine.db"))
+                .await
+                .unwrap(),
+        )
     }
 
     const MANIFEST_UNKNOWN: &str =

@@ -38,7 +38,8 @@ Each deploy moves a tag to its newest image, so set an older one at its source.
 ## When a version can't come back
 
 - **Only the last 10.** Deploy an older one again as a new change.
-- **Its build is gone.** Servers keep three unused builds of a service, and older ones for a week.
+- **Its build is gone.** A server short of disk space keeps 3 old versions' images, then only the
+  previous one. See [disk space](../builds/build-resources-and-cache.md#free-up-disk-space).
 - **Removing a device.** A version only that device signed stops counting: servers refuse to start
   it again until a person deploys it again.
 - **Sealed values.** A version carries its sealed values as your servers sealed them, so a
