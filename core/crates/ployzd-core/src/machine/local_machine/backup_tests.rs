@@ -909,15 +909,13 @@ async fn a_listing_takes_as_long_as_the_bucket_keeps_answering() {
         for byte in 1..=24 {
             store_catalog(&bucket, &keys, VolumeOrigin::from_bytes([byte; 32]), 1, 100).await;
         }
-        Ok::<_, BucketError>(listed_volumes(&bucket, &keys).await?.0.len())
+        let (volumes, unread) = listed_volumes(&bucket, &keys).await.unwrap();
+        (volumes.len(), unread.len())
     };
     let [steady, silent] = [3, 60].map(Duration::from_secs);
 
-    assert_eq!(volumes(steady).await.unwrap(), 24);
-    assert!(matches!(
-        volumes(silent).await,
-        Err(BucketError::Unanswered)
-    ));
+    assert_eq!(volumes(steady).await, (24, 0));
+    assert_eq!(volumes(silent).await, (0, 24));
 }
 
 #[test]

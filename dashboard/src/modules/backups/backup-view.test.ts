@@ -63,17 +63,25 @@ describe("a volume whose backups in a readable bucket can't be read", () => {
   it.each([["still backed up", true], ["no longer backed up", false]] as const)("is listed while %s", (_, chosen) => {
     expect(labels(only(unread, null, chosen))).toEqual(["Couldn't read"]);
   });
+
+  it("is listed after it moved to a new bucket and was deleted", () => {
+    const moved: ClusterBackups = {
+      buckets: [{ place: place("old"), contents: unread }, { place: place("new"), contents: read("new", 0) }],
+      backed_up: [{ of, bucket: place("new") }], named: [of], generation: 1,
+    };
+    expect(labels(overviewOf(moved, [], (namespace) => namespace, { copies: [], mounted: [] }))).toEqual(["Couldn't read"]);
+  });
 });
 
 describe("a backed-up volume", () => {
-  const docker = "shop--production_data";
-  const deleted = { dockerNames: new Set<string>(), mounted: [] };
+  const deleted: HeldVolumes = { copies: [], mounted: [] };
+  const copy = (server: string) => ({ server, dockerName: "shop--production_data" });
 
   it.each([
     ["Deleted", "no server holds it", deleted],
-    ["Deleted", "another volume took its name", { dockerNames: new Set([docker]), mounted: [{ dockerName: docker, volumeOrigin: "v2" }] }],
-    ["Backed up", "a server holds it unmounted", { dockerNames: new Set([docker]), mounted: [] }],
-    ["Backed up", "a service mounts it", { dockerNames: new Set([docker]), mounted: [{ dockerName: docker, volumeOrigin: of.volume }] }],
+    ["Deleted", "another volume took its name", { copies: [copy("a")], mounted: [{ ...copy("a"), volumeOrigin: "v2" }] }],
+    ["Backed up", "another volume took its name on one server and a second still holds it", { copies: [copy("a"), copy("b")], mounted: [{ ...copy("a"), volumeOrigin: "v2" }] }],
+    ["Backed up", "a service mounts it", { copies: [copy("a")], mounted: [{ ...copy("a"), volumeOrigin: of.volume }] }],
     ["Backed up", "a server didn't answer", null],
   ] satisfies ReadonlyArray<readonly [string, string, HeldVolumes | null]>)("says %s when %s", (label, _, volumes) => {
     expect(labels(only(read("new", 1), volumes))?.[0]?.split(" · ")[0]).toBe(label);

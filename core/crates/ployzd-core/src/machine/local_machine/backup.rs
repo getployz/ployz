@@ -578,7 +578,6 @@ async fn listed_volumes(
         let (volume, listed) = match answered(catalogs.next()).await {
             Ok(Some(read)) => read,
             Ok(None) => break,
-            Err(error) if found.is_empty() => return Err(error),
             Err(error) => {
                 unread.extend(
                     waiting

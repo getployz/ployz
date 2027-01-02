@@ -32,8 +32,8 @@ export type BackupVolume = {
 export type BackupFailure = { readonly at: number; readonly reason: string };
 
 export type HeldVolumes = {
-  readonly dockerNames: ReadonlySet<string>;
-  readonly mounted: ReadonlyArray<{ readonly dockerName: string; readonly volumeOrigin: string }>;
+  readonly copies: ReadonlyArray<{ readonly server: string; readonly dockerName: string }>;
+  readonly mounted: ReadonlyArray<{ readonly server: string; readonly dockerName: string; readonly volumeOrigin: string }>;
 };
 
 export type BackupTerms = {
@@ -66,9 +66,10 @@ const held = (contents: BucketContents) => contents.state === "read" ? contents.
 
 const unreadIn = (contents: BucketContents) => contents.state === "read" ? contents.unread ?? [] : [];
 
-function isDeleted({ volume, namespace, name }: NamedOrigin, { dockerNames, mounted }: HeldVolumes) {
+function isDeleted({ volume, namespace, name }: NamedOrigin, { copies, mounted }: HeldVolumes) {
   if (mounted.some(({ volumeOrigin }) => volumeOrigin === volume)) return false;
-  return [`${namespace}_${name}`, name].every((held) => !dockerNames.has(held) || mounted.some(({ dockerName }) => dockerName === held));
+  return copies.filter(({ dockerName }) => dockerName === `${namespace}_${name}` || dockerName === name)
+    .every((copy) => mounted.some(({ server, dockerName }) => server === copy.server && dockerName === copy.dockerName));
 }
 
 function lastFailure(failed: readonly FailedBackup[], backups: readonly Backup[]): BackupFailure | null {
@@ -108,8 +109,9 @@ export function overviewOf(listed: ClusterBackups, failed: readonly FailedBackup
         of,
         environment: of === null ? null : environmentLabel(of.namespace),
         bucket,
-        unread: listed.buckets.filter(({ place }) => bucket === null || samePlace(place, bucket)).flatMap(({ contents }) =>
-          contents.state === "unread" && bucket !== null ? [contents.why] : unreadIn(contents).filter(({ volume }) => volume === origin).map(({ why }) => why))[0] ?? null,
+        unread: listed.buckets.flatMap(({ place, contents }) => contents.state !== "unread"
+          ? unreadIn(contents).filter(({ volume }) => volume === origin).map(({ why }) => why)
+          : bucket !== null && samePlace(place, bucket) ? [contents.why] : [])[0] ?? null,
         deleted: deleted.has(origin),
         backups,
         failure: bucket === null ? null : lastFailure(
