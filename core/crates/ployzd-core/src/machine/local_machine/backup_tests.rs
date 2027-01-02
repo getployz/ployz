@@ -830,83 +830,50 @@ async fn one_bucket_that_cant_be_opened_leaves_the_others_in_use() {
     ));
 }
 
-fn manifest_key(volume: VolumeOrigin, upload: u64) -> object_store::path::Path {
-    crate::bucket::attempt_prefix(volume, upload, uuid::Uuid::from_u128(upload.into()))
-        .join("manifest")
-}
-
-async fn store_backups(
+async fn store_catalog(
     bucket: &Bucket,
     keys: &BackupKeys,
     volume: VolumeOrigin,
     uploads: u64,
     bounds: u64,
-    first_chunks: usize,
 ) {
-    use ployz_core::backup::{Catalog, CatalogEntry, Manifest, ManifestDigest, Tier};
-    use uuid::Uuid;
+    use ployz_core::backup::{Catalog, CatalogEntry, ManifestDigest, Tier};
 
-    let mut listed = Vec::new();
-    for upload in 0..uploads {
-        let manifest = Manifest {
-            volume,
-            upload,
-            tier: Tier::Monthly,
-            snapped: 1_765_000_000 + upload / 2,
-            attempt: Uuid::from_u128(upload.into()),
-            guid: upload + 1,
-            base: None,
-            record: RecordDigest::of_body("{}"),
-            bound: bounds + upload,
-            chunks: vec![1; if upload == 0 { first_chunks } else { 1 }],
-        };
-        let sealed = keys.seal(&manifest).unwrap();
-        listed.push(CatalogEntry {
-            upload,
-            attempt: manifest.attempt,
-            manifest: ManifestDigest::of(&sealed),
-            tier: manifest.tier,
-            snapped: manifest.snapped,
-            guid: manifest.guid,
-            base: None,
-        });
-        bucket
-            .put(&manifest_key(volume, upload), sealed)
-            .await
-            .unwrap();
-    }
     let catalog = Catalog {
         volume,
         next: uploads,
-        listed,
+        listed: (0..uploads)
+            .map(|upload| CatalogEntry {
+                upload,
+                attempt: uuid::Uuid::from_u128(upload.into()),
+                manifest: ManifestDigest::of(b"manifest"),
+                tier: Tier::Monthly,
+                snapped: 1_765_000_000 + upload / 2,
+                guid: upload + 1,
+                base: None,
+                bound: bounds + upload,
+            })
+            .collect(),
         pending: Vec::new(),
     };
-    let sealed = keys.seal(&catalog).unwrap();
     bucket
-        .put(&crate::bucket::catalog_key(volume), sealed)
+        .put(
+            &crate::bucket::catalog_key(volume),
+            keys.seal(&catalog).unwrap(),
+        )
         .await
         .unwrap();
 }
 
 #[tokio::test]
-async fn an_unreadable_backup_or_catalog_hides_and_shifts_no_other_in_the_listing() {
+async fn a_listing_needs_only_each_volumes_catalog_and_passes_over_one_that_doesnt_open() {
     let bucket = Bucket::in_memory();
     let keys = SealingKey::generate().backup_keys();
     let [first, unopenable, empty, last] =
         [1, 2, 3, 4].map(|byte| VolumeOrigin::from_bytes([byte; 32]));
-    for (volume, uploads, bounds) in [
-        (first, 4, 100),
-        (unopenable, 4, 200),
-        (empty, 0, 300),
-        (last, 4, 400),
-    ] {
-        store_backups(&bucket, &keys, volume, uploads, bounds, 1).await;
+    for (volume, uploads, bounds) in [(first, 2, 100), (empty, 0, 300), (last, 4, 400)] {
+        store_catalog(&bucket, &keys, volume, uploads, bounds).await;
     }
-    bucket.delete(&manifest_key(first, 0)).await.unwrap();
-    bucket
-        .put(&manifest_key(first, 2), b"corrupt".to_vec())
-        .await
-        .unwrap();
     bucket
         .put(&crate::bucket::catalog_key(unopenable), b"corrupt".to_vec())
         .await
@@ -927,7 +894,7 @@ async fn an_unreadable_backup_or_catalog_hides_and_shifts_no_other_in_the_listin
     assert_eq!(
         listed,
         [
-            (first, vec![(3, 103), (1, 101)]),
+            (first, vec![(0, 100), (1, 101)]),
             (empty, vec![]),
             (last, vec![(2, 402), (3, 403), (0, 400), (1, 401)]),
         ]
@@ -937,25 +904,18 @@ async fn an_unreadable_backup_or_catalog_hides_and_shifts_no_other_in_the_listin
 #[tokio::test(start_paused = true)]
 async fn a_listing_takes_as_long_as_the_bucket_keeps_answering() {
     let keys = SealingKey::generate().backup_keys();
-    let volume = VolumeOrigin::from_bytes([1; 32]);
-    let backups = async |each, byte, first_chunks| {
-        let bucket = Bucket::in_memory_reading_in(each, byte);
-        store_backups(&bucket, &keys, volume, 24, 100, first_chunks).await;
-        let listed = listed_volumes(&bucket, &keys).await?;
-        Ok::<_, BucketError>(
-            listed
-                .iter()
-                .map(|volume| volume.backups.len())
-                .sum::<usize>(),
-        )
+    let volumes = async |each| {
+        let bucket = Bucket::in_memory_reading_in(each);
+        for byte in 1..=24 {
+            store_catalog(&bucket, &keys, VolumeOrigin::from_bytes([byte; 32]), 1, 100).await;
+        }
+        Ok::<_, BucketError>(listed_volumes(&bucket, &keys).await?.len())
     };
     let [steady, silent] = [3, 60].map(Duration::from_secs);
 
-    assert_eq!(backups(steady, Duration::ZERO, 1).await.unwrap(), 24);
-    let slow_first = backups(steady, Duration::from_micros(500), 8000).await;
-    assert_eq!(slow_first.unwrap(), 24);
+    assert_eq!(volumes(steady).await.unwrap(), 24);
     assert!(matches!(
-        backups(silent, Duration::ZERO, 1).await,
+        volumes(silent).await,
         Err(BucketError::Unanswered)
     ));
 }

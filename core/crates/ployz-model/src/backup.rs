@@ -119,6 +119,7 @@ pub struct CatalogEntry {
     pub snapped: u64,
     pub guid: u64,
     pub base: Option<u64>,
+    pub bound: u64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -429,7 +430,7 @@ mod keys {
 
         use super::*;
         use crate::backup::RecordDigest;
-        use crate::backup::{Base, Catalog, Tier};
+        use crate::backup::{Base, Catalog, CatalogEntry, PendingUpload, Tier};
 
         fn origin(byte: u8) -> crate::VolumeOrigin {
             crate::VolumeOrigin::from_bytes([byte; 32])
@@ -578,6 +579,31 @@ mod keys {
                 "47ffb6ec45c4fd41a19ee2f130017c0b493883f4e2471371b6ee8005525a7bc4\n{\"volume\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"upload\":3,\"tier\":\"hourly\",\"snapped\":1765000000,\"attempt\":\"00000000-0000-0000-0000-000000000005\",\"guid\":11,\"base\":{\"upload\":2,\"manifest\":\"cae662172fd450bb0cd710a769079c05bfc5d8e35efa6576edc7d0377afdd4a2\",\"guid\":10},\"record\":\"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\"bound\":1073741824,\"chunks\":[64,17]}"
             );
             assert_eq!(keys().open::<Manifest>(&origin(1), &sealed), Ok(manifest()));
+            let catalog = Catalog {
+                volume: origin(1),
+                next: 5,
+                listed: vec![CatalogEntry {
+                    upload: 3,
+                    attempt: Uuid::from_u128(5),
+                    manifest: ManifestDigest::of(b"manifest"),
+                    tier: Tier::Hourly,
+                    snapped: 1_765_000_000,
+                    guid: 11,
+                    base: Some(2),
+                    bound: 1 << 30,
+                }],
+                pending: vec![PendingUpload {
+                    upload: 4,
+                    started: 1_765_003_600,
+                    attempt: Uuid::from_u128(6),
+                }],
+            };
+            let sealed = keys().seal(&catalog).unwrap();
+            assert_eq!(
+                String::from_utf8(sealed.clone()).unwrap(),
+                "a9acb2c2af541ca29f0083cc674fe5d466389ef5c28cfebf97d682d6a61f5545\n{\"volume\":\"0101010101010101010101010101010101010101010101010101010101010101\",\"next\":5,\"listed\":[{\"upload\":3,\"attempt\":\"00000000-0000-0000-0000-000000000005\",\"manifest\":\"05b3abf2579a5eb66403cd78be557fd860633a1fe2103c7642030defe32c657f\",\"tier\":\"hourly\",\"snapped\":1765000000,\"guid\":11,\"base\":2,\"bound\":1073741824}],\"pending\":[{\"upload\":4,\"started\":1765003600,\"attempt\":\"00000000-0000-0000-0000-000000000006\"}]}"
+            );
+            assert_eq!(keys().open::<Catalog>(&origin(1), &sealed), Ok(catalog));
             let record = keys().seal_record(b"{}");
             assert_eq!(
                 String::from_utf8(record.clone()).unwrap(),

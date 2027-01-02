@@ -70,7 +70,7 @@ pub(crate) async fn chain(
     Ok(chain)
 }
 
-pub(crate) async fn opened_manifest(
+async fn opened_manifest(
     backups: &VolumeBackups<'_>,
     entry: &CatalogEntry,
 ) -> Result<Manifest, RestoreError> {
