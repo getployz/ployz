@@ -31,10 +31,9 @@ export type BackupVolume = {
 
 export type BackupFailure = { readonly at: number; readonly reason: string };
 
-/** The Docker volumes every Server holds, and which data each one a container mounts is. */
 export type HeldVolumes = {
-  readonly docker: ReadonlySet<string>;
-  readonly mounted: ReadonlyArray<{ readonly docker: string; readonly origin: string }>;
+  readonly dockerNames: ReadonlySet<string>;
+  readonly mounted: ReadonlyArray<{ readonly dockerName: string; readonly volumeOrigin: string }>;
 };
 
 export type BackupTerms = {
@@ -67,9 +66,9 @@ const held = (contents: BucketContents) => contents.state === "read" ? contents.
 
 const unreadIn = (contents: BucketContents) => contents.state === "read" ? contents.unread ?? [] : [];
 
-function isDeleted({ volume, namespace, name }: NamedOrigin, { docker, mounted }: HeldVolumes) {
-  if (mounted.some(({ origin }) => origin === volume)) return false;
-  return [`${namespace}_${name}`, name].every((held) => !docker.has(held) || mounted.some((other) => other.docker === held));
+function isDeleted({ volume, namespace, name }: NamedOrigin, { dockerNames, mounted }: HeldVolumes) {
+  if (mounted.some(({ volumeOrigin }) => volumeOrigin === volume)) return false;
+  return [`${namespace}_${name}`, name].every((held) => !dockerNames.has(held) || mounted.some(({ dockerName }) => dockerName === held));
 }
 
 function lastFailure(failed: readonly FailedBackup[], backups: readonly Backup[]): BackupFailure | null {

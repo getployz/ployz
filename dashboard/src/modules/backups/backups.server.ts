@@ -78,8 +78,8 @@ const heldVolumes = Effect.fn("Backups.heldVolumes")(function* (organizationId: 
   const { copies, unanswered: silent } = yield* opened.connected.observeCopies().pipe(Effect.timeout("5 seconds"));
   if (silent.length > 0) return null;
   const mounted = containers.flatMap(({ resolved_spec: { volumes } }) => volumes ?? []).flatMap(({ source }) =>
-    source.kind === "provisioned" ? [{ docker: source.name, origin: volumeOrigin(source.name, source.birth ?? null) }] : []);
-  return { docker: new Set(copies.map(({ name }) => name)), mounted } satisfies HeldVolumes;
+    source.kind === "provisioned" ? [{ dockerName: source.name, volumeOrigin: volumeOrigin(source.name, source.birth ?? null) }] : []);
+  return { dockerNames: new Set(copies.map(({ name }) => name)), mounted } satisfies HeldVolumes;
 }, Effect.scoped);
 
 export const readBackups = Effect.fn("Backups.read")(function* (actor: Actor, input: { readonly organizationSlug: string }) {

@@ -67,13 +67,13 @@ describe("a volume whose backups in a readable bucket can't be read", () => {
 
 describe("a backed-up volume", () => {
   const docker = "shop--production_data";
-  const deleted = { docker: new Set<string>(), mounted: [] };
+  const deleted = { dockerNames: new Set<string>(), mounted: [] };
 
   it.each([
     ["Deleted", "no server holds it", deleted],
-    ["Deleted", "another volume took its name", { docker: new Set([docker]), mounted: [{ docker, origin: "v2" }] }],
-    ["Backed up", "a server holds it unmounted", { docker: new Set([docker]), mounted: [] }],
-    ["Backed up", "a service mounts it", { docker: new Set([docker]), mounted: [{ docker, origin: of.volume }] }],
+    ["Deleted", "another volume took its name", { dockerNames: new Set([docker]), mounted: [{ dockerName: docker, volumeOrigin: "v2" }] }],
+    ["Backed up", "a server holds it unmounted", { dockerNames: new Set([docker]), mounted: [] }],
+    ["Backed up", "a service mounts it", { dockerNames: new Set([docker]), mounted: [{ dockerName: docker, volumeOrigin: of.volume }] }],
     ["Backed up", "a server didn't answer", null],
   ] satisfies ReadonlyArray<readonly [string, string, HeldVolumes | null]>)("says %s when %s", (label, _, volumes) => {
     expect(labels(only(read("new", 1), volumes))?.[0]?.split(" · ")[0]).toBe(label);
