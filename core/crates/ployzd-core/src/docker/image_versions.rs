@@ -288,6 +288,11 @@ fn retained(images: &[ImageSummary]) -> Vec<Retained<'_>> {
         .collect()
 }
 
+pub(super) enum SeenServices {
+    Read(BTreeSet<ServiceKey>),
+    UnreadSoAssumeAll,
+}
+
 impl MachineSpecStore {
     pub(super) async fn record_image_runs(&self, runs: Vec<ImageRun>) -> Result<(), Error> {
         self.write(move |connection| {
@@ -326,18 +331,19 @@ impl MachineSpecStore {
         .await
     }
 
-    /// A `seen` of `None` is a Cluster that wasn't read: every Service answers as seen now, and
-    /// the record keeps when each really was.
     pub(super) async fn mark_seen_and_list_runs(
         &self,
-        seen: Option<BTreeSet<ServiceKey>>,
+        seen: SeenServices,
         now: i64,
     ) -> Result<Vec<ImageRun>, Error> {
         self.write(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let unread = seen.is_none();
-            for service in seen.into_iter().flatten() {
+            let (seen, assume_all) = match seen {
+                SeenServices::Read(seen) => (seen, false),
+                SeenServices::UnreadSoAssumeAll => (BTreeSet::new(), true),
+            };
+            for service in seen {
                 transaction.execute(
                     "UPDATE image_runs SET seen_at = ?3 WHERE namespace = ?1 AND service_id = ?2",
                     params![service.namespace.as_str(), service.service_id.as_str(), now],
@@ -364,7 +370,7 @@ impl MachineSpecStore {
                             image,
                             ran_at,
                             after_gap,
-                            seen_at: if unread { now } else { seen_at },
+                            seen_at: if assume_all { now } else { seen_at },
                         })
                     })
                     .transpose()
@@ -711,7 +717,10 @@ mod tests {
     async fn a_run_keeps_its_gap_until_the_service_runs_something_else() {
         let store = store().await;
         let gaps = || async {
-            let mut runs = store.mark_seen_and_list_runs(None, NOW).await.unwrap();
+            let mut runs = store
+                .mark_seen_and_list_runs(SeenServices::UnreadSoAssumeAll, NOW)
+                .await
+                .unwrap();
             runs.sort_by_key(|run| run.ran_at);
             runs.into_iter()
                 .map(|run| (run.image, run.after_gap))
@@ -742,7 +751,10 @@ mod tests {
                 .await
                 .unwrap();
         }
-        let runs = store.mark_seen_and_list_runs(None, NOW).await.unwrap();
+        let runs = store
+            .mark_seen_and_list_runs(SeenServices::UnreadSoAssumeAll, NOW)
+            .await
+            .unwrap();
         let images = ["a", "b", "c", "d"].map(|label| image(label, 3));
         assert_eq!(surplus(&images, &["d"], &runs, Keep::Previous), ["a", "b"]);
     }
@@ -759,10 +771,13 @@ mod tests {
             .record_image_runs(vec![stale("shop"), stale("blog")])
             .await
             .unwrap();
-        let unread = store.mark_seen_and_list_runs(None, NOW).await.unwrap();
+        let unread = store
+            .mark_seen_and_list_runs(SeenServices::UnreadSoAssumeAll, NOW)
+            .await
+            .unwrap();
         assert!(unread.iter().all(|run| run.seen_at == NOW));
         let runs = store
-            .mark_seen_and_list_runs(Some(BTreeSet::from([service("shop")])), NOW)
+            .mark_seen_and_list_runs(SeenServices::Read(BTreeSet::from([service("shop")])), NOW)
             .await
             .unwrap();
         let seen: BTreeMap<_, _> = runs
