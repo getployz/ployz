@@ -1089,8 +1089,9 @@ impl LocalMachine {
         }
     }
 
-    async fn make_room_for_pull(&self) {
+    async fn make_room_for_pull(&self, image: &str) {
         let Ok(docker) = self.docker() else { return };
+        docker.images().hold(image);
         if !docker.images().short_of_space().await {
             return;
         }
@@ -1359,7 +1360,9 @@ impl LocalMachine {
     /// the pull fails.
     pub async fn pull_image(&self, request: PullImageRequest) -> Result<ImagePulled, Error> {
         let request = self.pull_as(self.scope_now()?, request)?;
-        self.make_room_for_pull().await;
+        if request.policy != ployz_core::PullPolicy::Never {
+            self.make_room_for_pull(&request.image).await;
+        }
         self.finish_shared_with_caller(move |local, gone| async move {
             let request = local.pull_as(local.scope(), request)?;
             let docker = local.docker()?;
@@ -1422,7 +1425,7 @@ impl LocalMachine {
         request: PullImageFromMachineRequest,
     ) -> Result<ImagePulled, Error> {
         self.peer_pull_as(self.scope_now()?, &request)?;
-        self.make_room_for_pull().await;
+        self.make_room_for_pull(request.pull.image()).await;
         self.finish_shared_with_caller(move |local, gone| async move {
             local.peer_pull_as(local.scope(), &request)?;
             let containers = local.docker()?;

@@ -489,11 +489,12 @@ impl Images {
                     .any(|repository| ployz_core::image_repository(tag) == repository)
             });
         }
+        let disk = self.disk().await;
+        let plan = disk
+            .as_ref()
+            .and_then(|disk| pressure.on(disk.space()?, disk));
         let mut removed = self.remove_unheld(surplus).await?;
-        let Some(disk) = self.disk().await else {
-            return Ok(removed);
-        };
-        let Some(plan) = disk.space().and_then(|space| pressure.on(space, &disk)) else {
+        let (Some(disk), Some(plan)) = (disk, plan) else {
             return Ok(removed);
         };
         for keep in plan.keep_steps {

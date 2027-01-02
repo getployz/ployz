@@ -99,7 +99,7 @@ enum MaybeRan {
         /// Unix seconds.
         before: i64,
     },
-    AnyOfSeveralServices {
+    Any {
         /// Unix seconds.
         before: i64,
     },
@@ -109,7 +109,7 @@ impl MaybeRan {
     fn includes(self, earlier_ones: usize, tagged: Option<i64>) -> bool {
         let (before, count) = match self {
             Self::Newest { count, before } => (before, count),
-            Self::AnyOfSeveralServices { before } => (before, usize::MAX),
+            Self::Any { before } => (before, usize::MAX),
         };
         earlier_ones < count && tagged.is_none_or(|at| at <= before)
     }
@@ -118,6 +118,7 @@ impl MaybeRan {
 /// How many versions a Service lacks before its first recorded run.
 struct Unrecorded {
     versions: usize,
+    previous_is_recorded: bool,
     /// Unix seconds.
     before: i64,
 }
@@ -138,6 +139,10 @@ impl CleanupInputs<'_> {
                     .push(unrecorded(&runs, keep));
             }
         }
+        let maybe_ran: HashMap<&str, MaybeRan> = services
+            .into_iter()
+            .filter_map(|(repository, services)| Some((repository, maybe_ran(&services)?)))
+            .collect();
         let mut last_ran: HashMap<&str, i64> = HashMap::new();
         for run in self.runs {
             let last = last_ran.entry(&run.image).or_insert(run.ran_at / 1000);
@@ -155,6 +160,12 @@ impl CleanupInputs<'_> {
             {
                 continue;
             }
+            let maybe_any = maybe_ran
+                .get(repository)
+                .filter(|images| matches!(images, MaybeRan::Any { .. }));
+            if maybe_any.is_some_and(|images| images.includes(0, image.last_tagged)) {
+                continue;
+            }
             match last_ran.get(&*image.id) {
                 Some(at) => surplus.push((Some(*at), *tag)),
                 None => unrun
@@ -165,7 +176,7 @@ impl CleanupInputs<'_> {
         }
         for (repository, mut images) in unrun {
             images.sort_by_key(|(tagged, _)| std::cmp::Reverse(*tagged));
-            let maybe_ran = services.get(repository).and_then(|of| maybe_ran(of));
+            let maybe_ran = maybe_ran.get(repository).copied();
             surplus.extend(self.surplus_unrun(repository, images, maybe_ran, keep));
         }
         surplus.sort();
@@ -233,12 +244,15 @@ fn unrecorded(newest_first: &[&ImageRun], keep: Keep) -> Option<Unrecorded> {
     let versions = keep.versions().checked_sub(recorded_before)?;
     (versions > 0).then_some(Unrecorded {
         versions,
+        previous_is_recorded: recorded_before > 0,
         before: first.ran_at / 1000,
     })
 }
 
 fn maybe_ran(services: &[Option<Unrecorded>]) -> Option<MaybeRan> {
-    if let [only] = services {
+    if let [only] = services
+        && only.as_ref().is_none_or(|only| only.previous_is_recorded)
+    {
         return only.as_ref().map(|only| MaybeRan::Newest {
             count: only.versions.max(KEEP_UNRUN_PER_REPOSITORY),
             before: only.before,
@@ -249,7 +263,7 @@ fn maybe_ran(services: &[Option<Unrecorded>]) -> Option<MaybeRan> {
         .flatten()
         .map(|service| service.before)
         .max()
-        .map(|before| MaybeRan::AnyOfSeveralServices { before })
+        .map(|before| MaybeRan::Any { before })
 }
 
 struct Retained<'a> {
@@ -279,6 +293,16 @@ impl MachineSpecStore {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             for run in runs {
+                let newest: Option<i64> = transaction.query_row(
+                    "SELECT MAX(ran_at) FROM image_runs WHERE namespace = ?1 AND service_id = ?2",
+                    params![run.service.namespace.as_str(), run.service.service_id.as_str()],
+                    |row| row.get(0),
+                )?;
+                // The clock may have gone back since the newest run.
+                let ran_at = match newest {
+                    Some(newest) if !run.after_gap => run.ran_at.max(newest + 1),
+                    _ => run.ran_at,
+                };
                 transaction.execute(
                     "INSERT INTO image_runs (namespace, service_id, image, ran_at, after_gap, seen_at) \
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
@@ -290,7 +314,7 @@ impl MachineSpecStore {
                         run.service.namespace.as_str(),
                         run.service.service_id.as_str(),
                         run.image,
-                        run.ran_at,
+                        ran_at,
                         run.after_gap,
                         run.seen_at
                     ],
@@ -302,7 +326,8 @@ impl MachineSpecStore {
         .await
     }
 
-    /// A `seen` of `None` is a Cluster that can't be read, which counts every Service as seen.
+    /// A `seen` of `None` is a Cluster that wasn't read: every Service answers as seen now, and
+    /// the record keeps when each really was.
     pub(super) async fn mark_seen_and_list_runs(
         &self,
         seen: Option<BTreeSet<ServiceKey>>,
@@ -311,18 +336,12 @@ impl MachineSpecStore {
         self.write(move |connection| {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            match seen {
-                None => {
-                    transaction.execute("UPDATE image_runs SET seen_at = ?1", [now])?;
-                }
-                Some(seen) => {
-                    for service in seen {
-                        transaction.execute(
-                            "UPDATE image_runs SET seen_at = ?3 WHERE namespace = ?1 AND service_id = ?2",
-                            params![service.namespace.as_str(), service.service_id.as_str(), now],
-                        )?;
-                    }
-                }
+            let unread = seen.is_none();
+            for service in seen.into_iter().flatten() {
+                transaction.execute(
+                    "UPDATE image_runs SET seen_at = ?3 WHERE namespace = ?1 AND service_id = ?2",
+                    params![service.namespace.as_str(), service.service_id.as_str(), now],
+                )?;
             }
             let runs = transaction
                 .prepare("SELECT namespace, service_id, image, ran_at, after_gap, seen_at FROM image_runs")?
@@ -345,7 +364,7 @@ impl MachineSpecStore {
                             image,
                             ran_at,
                             after_gap,
-                            seen_at,
+                            seen_at: if unread { now } else { seen_at },
                         })
                     })
                     .transpose()
@@ -553,10 +572,37 @@ mod tests {
         let images: Vec<_> = (0..20)
             .map(|days| image(&format!("v{days:02}"), 10 + days * 24))
             .collect();
-        let runs = [after_gap(run("shop", "v00", 10))];
+        let runs = [run("shop", "v00", 10), after_gap(run("shop", "v01", 34))];
         let gone = |keep| surplus(&images, &["v00"], &runs, keep);
         assert_eq!(gone(Keep::History).last().unwrap(), "v11");
-        assert_eq!(gone(Keep::Previous).last().unwrap(), "v04");
+        assert_eq!(gone(Keep::Previous).last().unwrap(), "v03");
+    }
+
+    #[test]
+    fn no_image_that_may_be_the_previous_version_goes_before_a_deploy_records_one() {
+        let images = [
+            image("running", 10),
+            image("failed1", 11),
+            image("failed2", 12),
+            image("failed3", 13),
+            image("previous", 900),
+        ];
+        let upgraded = after_gap(run("shop", "running", 10));
+        for keep in [Keep::History, Keep::Three, Keep::Previous] {
+            assert!(
+                surplus(&images, &["running"], std::slice::from_ref(&upgraded), keep).is_empty()
+            );
+        }
+
+        let mut shared = images.to_vec();
+        shared.extend([image("blog2", 5), image("blog1", 6)]);
+        let runs = [
+            upgraded,
+            run("blog", "blog2", 5),
+            run("blog", "blog1", 6),
+            run("blog", "previous", 890),
+        ];
+        assert!(surplus(&shared, &["running", "blog2"], &runs, Keep::Previous).is_empty());
     }
 
     #[test]
@@ -685,6 +731,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn runs_keep_their_order_when_the_clock_goes_back() {
+        let store = store().await;
+        for (image, hours_ago) in [("a", 2), ("b", 1), ("c", 9), ("d", 8)] {
+            store
+                .record_image_runs(vec![run("shop", image, hours_ago)])
+                .await
+                .unwrap();
+        }
+        let runs = store.mark_seen_and_list_runs(None, NOW).await.unwrap();
+        let images = ["a", "b", "c", "d"].map(|label| image(label, 3));
+        assert_eq!(surplus(&images, &["d"], &runs, Keep::Previous), ["a", "b"]);
+    }
+
+    #[tokio::test]
     async fn only_services_still_in_the_cluster_count_as_seen() {
         let store = store().await;
         let old = NOW - 30 * DAY;
@@ -696,6 +756,8 @@ mod tests {
             .record_image_runs(vec![stale("shop"), stale("blog")])
             .await
             .unwrap();
+        let unread = store.mark_seen_and_list_runs(None, NOW).await.unwrap();
+        assert!(unread.iter().all(|run| run.seen_at == NOW));
         let runs = store
             .mark_seen_and_list_runs(Some(BTreeSet::from([service("shop")])), NOW)
             .await
