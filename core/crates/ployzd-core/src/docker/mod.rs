@@ -410,7 +410,7 @@ impl RotationTurn<'_> {
         {
             self.runtime.invalidate_list_cache();
             if *rotation == ployz_core::CopyRotation::In {
-                self.runtime.images.went_in(&self.container_id).await;
+                self.runtime.images.record_went_in(&self.container_id).await;
             }
             Ok(())
         } else {

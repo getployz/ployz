@@ -2471,7 +2471,7 @@ esac
                 last_tagged: Some(now - days * 24 * 60 * 60),
             })
             .collect::<Vec<_>>();
-        let removed = crate::docker::image_versions::Shelf {
+        let removed = crate::docker::image_versions::CleanupInputs {
             images: &images,
             in_use: &Default::default(),
             runs: &[],

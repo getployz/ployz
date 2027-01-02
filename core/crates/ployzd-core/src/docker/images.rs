@@ -21,7 +21,7 @@ use ployz_core::{
 
 use super::{
     Error, LocalDocker, MachineSpecStore, Status, classify, containerd_store,
-    image_versions::{self, HOLD_SECONDS, ImageRun, Keep, ServiceKey, Shelf},
+    image_versions::{self, CleanupInputs, HOLD_SECONDS, ImageRun, Keep, ServiceKey},
     project_image,
 };
 
@@ -44,8 +44,7 @@ pub struct Images {
     docker: LocalDocker,
     specs: MachineSpecStore,
     held: HeldDigests,
-    /// Set once the runs of the copies already here are recorded.
-    recorded: std::sync::Arc<tokio::sync::OnceCell<()>>,
+    copies_recorded: std::sync::Arc<tokio::sync::OnceCell<()>>,
 }
 
 /// When a Deploy last asked for each digest here or a peer delivered it: Docker keeps
@@ -71,7 +70,6 @@ impl HeldDigests {
     }
 }
 
-/// The Services with a copy on any Server, by their names.
 pub(crate) enum ClusterServices {
     Known(HashMap<ServiceKey, String>),
     Unknown,
@@ -83,7 +81,7 @@ impl Images {
             docker,
             specs,
             held: HeldDigests::default(),
-            recorded: std::sync::Arc::default(),
+            copies_recorded: std::sync::Arc::default(),
         }
     }
 
@@ -324,8 +322,6 @@ impl Images {
         }
     }
 
-    /// Record the image of every copy that is In here. Whatever its Service ran before is
-    /// unknown.
     async fn record_copies(&self) -> Result<(), Error> {
         let copies = self.copies().await?;
         let ids = copies.iter().map(|copy| copy.id).collect();
@@ -345,19 +341,16 @@ impl Images {
         Ok(self.specs.record_image_runs(runs).await?)
     }
 
-    /// [`Self::record_copies`], once per daemon run.
-    pub(crate) async fn record_first_copies(&self) -> Result<(), Error> {
-        self.recorded
+    pub(crate) async fn record_copies_once(&self) -> Result<(), Error> {
+        self.copies_recorded
             .get_or_try_init(|| self.record_copies())
             .await?;
         Ok(())
     }
 
-    /// Record that the copy `id` went In on its image. One that can't be recorded is only
-    /// logged: the next cleanup records it from the copy itself.
-    pub(super) async fn went_in(&self, id: &ContainerId) {
+    pub(super) async fn record_went_in(&self, id: &ContainerId) {
         let recorded = async {
-            self.record_first_copies().await?;
+            self.record_copies_once().await?;
             let copy = self.docker.inspect(id).await?;
             let (Some(service), Some(image)) = (copy.labels().and_then(service_of), copy.image)
             else {
@@ -378,7 +371,7 @@ impl Images {
         }
     }
 
-    async fn copies(&self) -> Result<Vec<Copy>, Error> {
+    async fn copies(&self) -> Result<Vec<ManagedCopy>, Error> {
         let options = ListContainersOptionsBuilder::default().all(true).build();
         Ok(self
             .docker
@@ -387,7 +380,7 @@ impl Images {
             .await?
             .into_iter()
             .filter_map(|container| {
-                Some(Copy {
+                Some(ManagedCopy {
                     id: ContainerId::parse(container.id?).ok()?,
                     service: service_of(&container.labels?)?,
                     image: container.image_id?,
@@ -418,7 +411,6 @@ impl Images {
         })
     }
 
-    /// Whether the disk that holds images is short of space.
     pub(crate) async fn short_of_space(&self) -> bool {
         self.disk()
             .await
@@ -492,7 +484,7 @@ impl Images {
         pressure: &SweepPressure,
         repositories: Option<&[String]>,
     ) -> Result<ImagesRemoved, Error> {
-        self.record_first_copies().await?;
+        self.record_copies_once().await?;
         self.record_copies().await?;
         let now = chrono::Utc::now().timestamp();
         let mut images = self.list_images(None, false).await?.images;
@@ -516,7 +508,7 @@ impl Images {
                 )
             }
         };
-        let runs = self.specs.image_runs(seen, now).await?;
+        let runs = self.specs.mark_seen_and_list_runs(seen, now).await?;
         let gone: BTreeSet<_> = runs
             .iter()
             .filter(|run| !listed.contains(&run.image))
@@ -526,14 +518,14 @@ impl Images {
             .forget_image_runs(gone.into_iter().collect())
             .await?;
         let in_use = self.in_use().await?;
-        let shelf = Shelf {
+        let inputs = CleanupInputs {
             images: &images,
             in_use: &in_use,
             runs: &runs,
             service_names: names.as_ref(),
             now,
         };
-        let mut surplus = shelf.surplus(Keep::Ten);
+        let mut surplus = inputs.surplus(Keep::History);
         if let Some(repositories) = repositories {
             surplus.retain(|tag| {
                 repositories
@@ -545,14 +537,14 @@ impl Images {
         let Some(disk) = self.disk().await else {
             return Ok(removed);
         };
-        let Some(short) = disk.space().and_then(|space| pressure.on(space, &disk)) else {
+        let Some(plan) = disk.space().and_then(|space| pressure.on(space, &disk)) else {
             return Ok(removed);
         };
-        for keep in short.keep {
-            for tag in shelf.surplus(*keep) {
+        for keep in plan.keep_steps {
+            for tag in inputs.surplus(*keep) {
                 if disk
                     .space()
-                    .is_none_or(|space| space.free_bytes >= short.until)
+                    .is_none_or(|space| space.free_bytes >= plan.target_free_bytes)
                 {
                     return Ok(removed);
                 }
@@ -627,8 +619,7 @@ impl Images {
     }
 }
 
-/// A managed Container and the image it uses.
-struct Copy {
+struct ManagedCopy {
     id: ContainerId,
     service: ServiceKey,
     image: String,
@@ -807,36 +798,32 @@ fn exposed_ports(keys: Vec<String>) -> Vec<ExposedPort> {
     ports
 }
 
-/// When a sweep removes more than each Service's oldest versions.
 pub(crate) enum SweepPressure {
     Reserve,
-    /// A Build is about to free cache down to its floor. Versions go first, but the last
-    /// three of each Service cost more to lose than cache does.
     BuildFloor(ployz_build::CacheFloor),
 }
 
-/// How a sweep frees a disk short of space: until `until` bytes are free, through `keep`.
-struct Short {
-    until: u64,
-    keep: &'static [Keep],
+struct ReclaimPlan {
+    target_free_bytes: u64,
+    keep_steps: &'static [Keep],
 }
 
 impl SweepPressure {
-    fn on(&self, space: DiskSpace, disk: &ImageDisk) -> Option<Short> {
+    fn on(&self, space: DiskSpace, disk: &ImageDisk) -> Option<ReclaimPlan> {
         let reserve = image_versions::short_of_space(space)
-            .then(|| image_versions::high_mark(space.total_bytes));
+            .then(|| image_versions::cleanup_target_free_bytes(space.total_bytes));
         match self {
-            Self::Reserve => reserve.map(|until| Short {
-                until,
-                keep: &[Keep::Three, Keep::Previous],
+            Self::Reserve => reserve.map(|target_free_bytes| ReclaimPlan {
+                target_free_bytes,
+                keep_steps: &[Keep::Three, Keep::Previous],
             }),
             Self::BuildFloor(floor) => floor
                 .bytes(space.total_bytes)
                 .filter(|floor| disk.holds_build_cache && space.free_bytes < *floor)
                 .max(reserve)
-                .map(|until| Short {
-                    until,
-                    keep: &[Keep::Three],
+                .map(|target_free_bytes| ReclaimPlan {
+                    target_free_bytes,
+                    keep_steps: &[Keep::Three],
                 }),
         }
     }

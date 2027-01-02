@@ -21,14 +21,11 @@ CREATE TABLE IF NOT EXISTS image_runs (
 );
 ";
 
-/// Versions kept before the running one.
 const KEEP: usize = 10;
-/// Images that never ran here kept in each repository.
-const KEEP_UNRUN: usize = 3;
+const KEEP_UNRUN_PER_REPOSITORY: usize = 3;
 const IDLE_SECONDS: i64 = 7 * 24 * 60 * 60;
 pub(super) const HOLD_SECONDS: i64 = 60 * 60;
 
-/// One Service of one project's environment.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(crate) struct ServiceKey {
     namespace: Namespace,
@@ -62,7 +59,7 @@ pub(super) struct ImageRun {
 /// How many versions before the running one Image Cleanup leaves each Service.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Keep {
-    Ten,
+    History,
     Three,
     Previous,
 }
@@ -70,7 +67,7 @@ pub(super) enum Keep {
 impl Keep {
     const fn versions(self) -> usize {
         match self {
-            Self::Ten => KEEP,
+            Self::History => KEEP,
             Self::Three => 3,
             Self::Previous => 1,
         }
@@ -78,7 +75,7 @@ impl Keep {
 
     const fn unrun(self) -> usize {
         match self {
-            Self::Ten | Self::Three => KEEP_UNRUN,
+            Self::History | Self::Three => KEEP_UNRUN_PER_REPOSITORY,
             Self::Previous => 1,
         }
     }
@@ -86,22 +83,19 @@ impl Keep {
 
 const GB: u64 = 1_000_000_000;
 
-/// A disk is short of space below this.
-pub(super) fn low_mark(total_bytes: u64) -> u64 {
+pub(super) fn short_below_free_bytes(total_bytes: u64) -> u64 {
     (total_bytes / 100 * 15).clamp(8 * GB, 25 * GB)
 }
 
-/// Where Image Cleanup stops once a disk was short of space.
-pub(super) fn high_mark(total_bytes: u64) -> u64 {
+pub(super) fn cleanup_target_free_bytes(total_bytes: u64) -> u64 {
     (total_bytes / 100 * 20).clamp(10 * GB, 35 * GB)
 }
 
 pub(super) fn short_of_space(space: DiskSpace) -> bool {
-    space.free_bytes < low_mark(space.total_bytes)
+    space.free_bytes < short_below_free_bytes(space.total_bytes)
 }
 
-/// What Image Cleanup chooses from.
-pub(super) struct Shelf<'a> {
+pub(super) struct CleanupInputs<'a> {
     pub(super) images: &'a [ImageSummary],
     /// The IDs of the images Containers use, running or not.
     pub(super) in_use: &'a HashSet<String>,
@@ -112,62 +106,71 @@ pub(super) struct Shelf<'a> {
     pub(super) now: i64,
 }
 
-/// A Service of a repository whose record begins after runs it doesn't hold.
+/// Images that may be versions a Service ran before its record began.
+#[derive(Clone, Copy)]
+enum MaybeRan {
+    Newest {
+        count: usize,
+        /// Unix seconds.
+        before: i64,
+    },
+    AnyOfSeveralServices {
+        /// Unix seconds.
+        before: i64,
+    },
+}
+
+impl MaybeRan {
+    fn includes(self, earlier_ones: usize, tagged: Option<i64>) -> bool {
+        let (before, count) = match self {
+            Self::Newest { count, before } => (before, count),
+            Self::AnyOfSeveralServices { before } => (before, usize::MAX),
+        };
+        earlier_ones < count && tagged.is_none_or(|at| at <= before)
+    }
+}
+
+/// How many versions a Service lacks before its first recorded run.
 struct Unrecorded {
     versions: usize,
     /// Unix seconds.
     before: i64,
 }
 
-impl Shelf<'_> {
+impl CleanupInputs<'_> {
     /// The retention tags of the images `keep` has no place for, oldest first.
     pub(super) fn surplus(&self, keep: Keep) -> Vec<String> {
-        let tags = retention_tags(self.images);
+        let retained = retained(self.images);
         let mut kept = HashSet::new();
-        let mut unrecorded: HashMap<&str, Vec<Unrecorded>> = HashMap::new();
-        for runs in self.services() {
+        let mut services: HashMap<&str, Vec<Option<Unrecorded>>> = HashMap::new();
+        for runs in self.recent_runs_by_service() {
             kept.extend(runs.iter().take(1 + keep.versions()).map(|run| &*run.image));
-            let gap = runs.iter().enumerate().find(|(_, run)| run.after_gap);
             let Some(newest) = runs.first() else { continue };
-            let missing = gap.map_or(
-                Unrecorded {
-                    versions: 0,
-                    before: 0,
-                },
-                |(at, run)| Unrecorded {
-                    versions: keep.versions().saturating_sub(at),
-                    before: run.ran_at / 1000,
-                },
-            );
-            for (_, repository, _) in tags.iter().filter(|(image, ..)| image.id == newest.image) {
-                unrecorded
-                    .entry(repository)
+            for of_newest in retained.iter().filter(|held| held.image.id == newest.image) {
+                services
+                    .entry(of_newest.repository)
                     .or_default()
-                    .push(Unrecorded { ..missing });
+                    .push(unrecorded(&runs, keep));
             }
         }
-        let ran = self
-            .runs
-            .iter()
-            .map(|run| (&*run.image, run.ran_at / 1000))
-            .fold(
-                HashMap::new(),
-                |mut ran: HashMap<&str, i64>, (image, at)| {
-                    let last = ran.entry(image).or_insert(at);
-                    *last = at.max(*last);
-                    ran
-                },
-            );
-        let unused =
-            |image: &ImageSummary| image.containers == 0 && !self.in_use.contains(&image.id);
+        let mut last_ran: HashMap<&str, i64> = HashMap::new();
+        for run in self.runs {
+            let last = last_ran.entry(&run.image).or_insert(run.ran_at / 1000);
+            *last = (run.ran_at / 1000).max(*last);
+        }
         let mut surplus = Vec::new();
         let mut unrun: BTreeMap<&str, Vec<(Option<i64>, &str)>> = BTreeMap::new();
-        for (image, repository, tag) in &tags {
-            if !unused(image) {
+        for Retained {
+            image,
+            repository,
+            tag,
+        } in &retained
+        {
+            if image.containers != 0 || self.in_use.contains(&image.id) || kept.contains(&*image.id)
+            {
                 continue;
             }
-            match ran.get(&*image.id) {
-                Some(_) if kept.contains(&*image.id) => {}
+            match last_ran.get(&*image.id) {
                 Some(at) => surplus.push((Some(*at), *tag)),
                 None => unrun
                     .entry(repository)
@@ -177,15 +180,14 @@ impl Shelf<'_> {
         }
         for (repository, mut images) in unrun {
             images.sort_by_key(|(tagged, _)| std::cmp::Reverse(*tagged));
-            let services = unrecorded.get(repository).map_or(&[][..], Vec::as_slice);
-            self.surplus_unrun(repository, &images, services, keep, &mut surplus);
+            let maybe_ran = services.get(repository).and_then(|of| maybe_ran(of));
+            surplus.extend(self.surplus_unrun(repository, images, maybe_ran, keep));
         }
         surplus.sort();
         surplus.into_iter().map(|(_, tag)| tag.to_owned()).collect()
     }
 
-    /// Each Service with a copy in the Cluster in the last week, its runs newest first.
-    fn services(&self) -> Vec<Vec<&ImageRun>> {
+    fn recent_runs_by_service(&self) -> Vec<Vec<&ImageRun>> {
         let present: HashSet<&str> = self.images.iter().map(|image| &*image.id).collect();
         let mut services: BTreeMap<&ServiceKey, Vec<&ImageRun>> = BTreeMap::new();
         for run in self.runs {
@@ -202,62 +204,87 @@ impl Shelf<'_> {
             .collect()
     }
 
-    /// Of a repository's `images` that no recorded run names, newest first, those to
-    /// remove. One may be a version that ran before the record began. Where several
-    /// Services share the repository nothing says whose it was, so all of them stay until
-    /// each Service has enough recorded versions of its own.
     fn surplus_unrun<'t>(
         &self,
         repository: &str,
-        images: &[(Option<i64>, &'t str)],
-        services: &[Unrecorded],
+        newest_first: Vec<(Option<i64>, &'t str)>,
+        maybe_ran: Option<MaybeRan>,
         keep: Keep,
-        surplus: &mut Vec<(Option<i64>, &'t str)>,
-    ) {
-        let before = services
-            .iter()
-            .filter(|service| service.versions > 0)
-            .map(|service| service.before)
-            .max();
-        // A build that never ran may be newer than the version that did.
-        let mut places = match services {
-            [only] => only.versions.max(KEEP_UNRUN),
-            _ => usize::MAX,
-        };
-        let deleted = self.service_names.is_some_and(|names| {
+    ) -> Vec<(Option<i64>, &'t str)> {
+        let service_deleted = self.service_names.is_some_and(|names| {
             repository
                 .strip_prefix(ployz_core::BUILD_REPOSITORY_PREFIX)
                 .is_some_and(|name| !names.contains(name))
         });
-        for (at, (tagged, tag)) in images.iter().enumerate() {
-            let earlier = before.is_some_and(|before| tagged.is_none_or(|at| at <= before));
-            if earlier && places > 0 {
-                places -= 1;
-                continue;
-            }
-            let idle = tagged.map(|at| self.now - at);
-            let goes = match keep {
-                _ if deleted => idle.is_some_and(|idle| idle > IDLE_SECONDS),
-                Keep::Ten => at >= keep.unrun() && idle.is_some_and(|idle| idle > IDLE_SECONDS),
-                Keep::Three | Keep::Previous => {
-                    at >= keep.unrun() && idle.is_none_or(|idle| idle > HOLD_SECONDS)
+        let mut earlier_ones = 0;
+        newest_first
+            .into_iter()
+            .enumerate()
+            .filter(|(at, (tagged, _))| {
+                if maybe_ran.is_some_and(|images| images.includes(earlier_ones, *tagged)) {
+                    earlier_ones += 1;
+                    return false;
                 }
-            };
-            if goes {
-                surplus.push((*tagged, tag));
-            }
-        }
+                let idle = tagged.map(|at| self.now - at);
+                let idle_a_week = idle.is_some_and(|idle| idle > IDLE_SECONDS);
+                match keep {
+                    _ if service_deleted => idle_a_week,
+                    Keep::History => *at >= keep.unrun() && idle_a_week,
+                    Keep::Three | Keep::Previous => {
+                        *at >= keep.unrun() && idle.is_none_or(|idle| idle > HOLD_SECONDS)
+                    }
+                }
+            })
+            .map(|(_, image)| image)
+            .collect()
     }
 }
 
-/// Each image's retention names with their repositories. An ordinary tag such as
-/// `repo:ployz-sha256-staging` is a user's, whatever it starts with.
-fn retention_tags(images: &[ImageSummary]) -> Vec<(&ImageSummary, &str, &str)> {
+fn unrecorded(newest_first: &[&ImageRun], keep: Keep) -> Option<Unrecorded> {
+    let (recorded_before, first) = newest_first
+        .iter()
+        .enumerate()
+        .find(|(_, run)| run.after_gap)?;
+    let versions = keep.versions().checked_sub(recorded_before)?;
+    (versions > 0).then_some(Unrecorded {
+        versions,
+        before: first.ran_at / 1000,
+    })
+}
+
+fn maybe_ran(services: &[Option<Unrecorded>]) -> Option<MaybeRan> {
+    if let [only] = services {
+        return only.as_ref().map(|only| MaybeRan::Newest {
+            count: only.versions.max(KEEP_UNRUN_PER_REPOSITORY),
+            before: only.before,
+        });
+    }
+    services
+        .iter()
+        .flatten()
+        .map(|service| service.before)
+        .max()
+        .map(|before| MaybeRan::AnyOfSeveralServices { before })
+}
+
+struct Retained<'a> {
+    image: &'a ImageSummary,
+    repository: &'a str,
+    tag: &'a str,
+}
+
+fn retained(images: &[ImageSummary]) -> Vec<Retained<'_>> {
     images
         .iter()
         .flat_map(|image| image.repo_tags.iter().map(move |tag| (image, tag)))
         .filter(|(_, tag)| ployz_core::retained_digest(tag).is_some())
-        .filter_map(|(image, tag)| Some((image, tag.split_once(RETENTION_TAG)?.0, tag.as_str())))
+        .filter_map(|(image, tag)| {
+            Some(Retained {
+                image,
+                repository: tag.split_once(RETENTION_TAG)?.0,
+                tag,
+            })
+        })
         .collect()
 }
 
@@ -267,7 +294,6 @@ impl MachineSpecStore {
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             for run in runs {
-                // A version that runs again after others has them recorded before it.
                 transaction.execute(
                     "INSERT INTO image_runs (namespace, service_id, image, ran_at, after_gap, seen_at) \
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
@@ -291,9 +317,8 @@ impl MachineSpecStore {
         .await
     }
 
-    /// Every recorded run, after noting that the Services `seen` names have copies `now`.
-    /// `None` is a Cluster that can't be read, which counts every Service as seen.
-    pub(super) async fn image_runs(
+    /// A `seen` of `None` is a Cluster that can't be read, which counts every Service as seen.
+    pub(super) async fn mark_seen_and_list_runs(
         &self,
         seen: Option<BTreeSet<ServiceKey>>,
         now: i64,
@@ -347,7 +372,6 @@ impl MachineSpecStore {
         .await
     }
 
-    /// Drop the runs of images this Docker no longer holds.
     pub(super) async fn forget_image_runs(&self, images: Vec<String>) -> Result<(), Error> {
         self.write(move |connection| {
             let transaction = connection.transaction()?;
@@ -375,7 +399,6 @@ mod tests {
         )
     }
 
-    /// An image Ployz keeps in `repository`, tagged `hours_ago`.
     fn image_in(repository: &str, label: &str, hours_ago: i64) -> ImageSummary {
         let hex = label
             .bytes()
@@ -419,14 +442,14 @@ mod tests {
         runs: &[ImageRun],
         keep: Keep,
     ) -> Vec<String> {
-        let shelf = Shelf {
+        let inputs = CleanupInputs {
             images,
             in_use: &in_use.iter().map(|id| (*id).to_owned()).collect(),
             runs,
             service_names: None,
             now: NOW,
         };
-        ids(images, &shelf.surplus(keep))
+        ids(images, &inputs.surplus(keep))
     }
 
     fn ids(images: &[ImageSummary], tags: &[String]) -> Vec<String> {
@@ -453,7 +476,7 @@ mod tests {
             .zip(&labels)
             .map(|(hours, label)| run("shop", label, hours))
             .collect();
-        for (keep, first) in [(Keep::Ten, 11), (Keep::Three, 4), (Keep::Previous, 2)] {
+        for (keep, first) in [(Keep::History, 11), (Keep::Three, 4), (Keep::Previous, 2)] {
             let mut expected = labels.split_at(first).1.to_vec();
             expected.reverse();
             assert_eq!(
@@ -502,7 +525,6 @@ mod tests {
         assert_eq!(surplus(&images, &["a"], &runs, Keep::Previous), ["b"]);
     }
 
-    /// A Machine upgraded from a release that recorded nothing knows only what runs.
     #[test]
     fn versions_from_before_the_record_stay_while_one_may_be_a_previous_version() {
         let images = [
@@ -520,7 +542,7 @@ mod tests {
             after_gap(run("shop", "shop-now", 10)),
             after_gap(run("blog", "blog-now", 500)),
         ];
-        for keep in [Keep::Ten, Keep::Three] {
+        for keep in [Keep::History, Keep::Three] {
             assert!(surplus(&images, &in_use, &upgraded, keep).is_empty());
         }
         assert_eq!(
@@ -548,7 +570,7 @@ mod tests {
             .collect();
         let runs = [after_gap(run("shop", "v00", 10))];
         let gone = |keep| surplus(&images, &["v00"], &runs, keep);
-        assert_eq!(gone(Keep::Ten).last().unwrap(), "v11");
+        assert_eq!(gone(Keep::History).last().unwrap(), "v11");
         assert_eq!(gone(Keep::Previous).last().unwrap(), "v04");
     }
 
@@ -572,14 +594,14 @@ mod tests {
                 seen_at: NOW - days * DAY - 1,
                 ..run
             });
-            let shelf = Shelf {
+            let inputs = CleanupInputs {
                 images: &images,
                 in_use: &HashSet::new(),
                 runs: &runs,
                 service_names: Some(&BTreeSet::from(["api".to_owned()])),
                 now: NOW,
             };
-            ids(&images, &shelf.surplus(Keep::Ten))
+            ids(&images, &inputs.surplus(Keep::History))
         };
         assert_eq!(gone(6), ["unrun"]);
         assert_eq!(gone(7), ["unrun", "before", "now"]);
@@ -594,11 +616,9 @@ mod tests {
             surplus(&images, &[], &[], Keep::Previous),
             ["b4", "b3", "b2"]
         );
-        assert!(surplus(&images, &[], &[], Keep::Ten).is_empty());
+        assert!(surplus(&images, &[], &[], Keep::History).is_empty());
     }
 
-    /// Image Cleanup removes only an exact retention name, `ployz-sha256-` and 64
-    /// lowercase hex characters, of an image no Container uses.
     #[test]
     fn images_ployz_did_not_name_and_images_in_use_are_never_chosen() {
         let named = |label: &str, tag: String| ImageSummary {
@@ -627,7 +647,7 @@ mod tests {
             },
         ];
         images.extend((0..3).map(|at| image(&format!("newer{at}"), 0)));
-        for keep in [Keep::Ten, Keep::Three, Keep::Previous] {
+        for keep in [Keep::History, Keep::Three, Keep::Previous] {
             assert!(
                 surplus(&images, &["in-use"], &[], keep).is_empty(),
                 "{keep:?}"
@@ -638,8 +658,8 @@ mod tests {
     #[test]
     fn a_disk_is_short_below_fifteen_percent_within_eight_and_twenty_five_gigabytes() {
         for (total, low, high) in [(40, 8, 10), (100, 15, 20), (500, 25, 35)] {
-            assert_eq!(low_mark(total * GB), low * GB);
-            assert_eq!(high_mark(total * GB), high * GB);
+            assert_eq!(short_below_free_bytes(total * GB), low * GB);
+            assert_eq!(cleanup_target_free_bytes(total * GB), high * GB);
         }
     }
 
@@ -657,7 +677,7 @@ mod tests {
     async fn a_run_keeps_its_gap_until_the_service_runs_something_else() {
         let store = store().await;
         let gaps = || async {
-            let mut runs = store.image_runs(None, NOW).await.unwrap();
+            let mut runs = store.mark_seen_and_list_runs(None, NOW).await.unwrap();
             runs.sort_by_key(|run| run.ran_at);
             runs.into_iter()
                 .map(|run| (run.image, run.after_gap))
@@ -692,7 +712,7 @@ mod tests {
             .await
             .unwrap();
         let runs = store
-            .image_runs(Some(BTreeSet::from([service("shop")])), NOW)
+            .mark_seen_and_list_runs(Some(BTreeSet::from([service("shop")])), NOW)
             .await
             .unwrap();
         let seen: BTreeMap<_, _> = runs
