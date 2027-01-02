@@ -42,9 +42,13 @@ const DISK_READ_BOUND: std::time::Duration = std::time::Duration::from_secs(3);
 #[derive(Clone)]
 pub struct Images {
     docker: LocalDocker,
-    specs: MachineSpecStore,
     held: HeldDigests,
-    copies_recorded: std::sync::Arc<tokio::sync::OnceCell<()>>,
+    runs: std::sync::Arc<RunRecord>,
+}
+
+struct RunRecord {
+    specs: MachineSpecStore,
+    copies_recorded: tokio::sync::OnceCell<()>,
 }
 
 /// When a Deploy last asked for each digest here or a peer delivered it: Docker keeps
@@ -79,9 +83,11 @@ impl Images {
     pub(super) fn new(docker: LocalDocker, specs: MachineSpecStore) -> Self {
         Self {
             docker,
-            specs,
             held: HeldDigests::default(),
-            copies_recorded: std::sync::Arc::default(),
+            runs: std::sync::Arc::new(RunRecord {
+                specs,
+                copies_recorded: tokio::sync::OnceCell::new(),
+            }),
         }
     }
 
@@ -325,7 +331,7 @@ impl Images {
     async fn record_copies(&self) -> Result<(), Error> {
         let copies = self.copies().await?;
         let ids = copies.iter().map(|copy| copy.id).collect();
-        let rotations = self.specs.rotations(ids).await?;
+        let rotations = self.runs.specs.rotations(ids).await?;
         let now = chrono::Utc::now().timestamp();
         let runs = copies
             .into_iter()
@@ -338,11 +344,12 @@ impl Images {
                 seen_at: now,
             })
             .collect();
-        Ok(self.specs.record_image_runs(runs).await?)
+        Ok(self.runs.specs.record_image_runs(runs).await?)
     }
 
     pub(crate) async fn record_copies_once(&self) -> Result<(), Error> {
-        self.copies_recorded
+        self.runs
+            .copies_recorded
             .get_or_try_init(|| self.record_copies())
             .await?;
         Ok(())
@@ -364,7 +371,7 @@ impl Images {
                 after_gap: false,
                 seen_at: now.timestamp(),
             };
-            Ok::<_, Error>(self.specs.record_image_runs(vec![run]).await?)
+            Ok::<_, Error>(self.runs.specs.record_image_runs(vec![run]).await?)
         };
         if let Err(error) = recorded.await {
             tracing::warn!(container = %id, error = %ployz_core::error_chain::inline(&error), "could not record the image a copy runs");
@@ -517,13 +524,14 @@ impl Images {
                 )
             }
         };
-        let runs = self.specs.mark_seen_and_list_runs(seen, now).await?;
+        let runs = self.runs.specs.mark_seen_and_list_runs(seen, now).await?;
         let gone: BTreeSet<_> = runs
             .iter()
             .filter(|run| !listed.contains(&run.image))
             .map(|run| run.image.clone())
             .collect();
-        self.specs
+        self.runs
+            .specs
             .forget_image_runs(gone.into_iter().collect())
             .await?;
         let in_use = self.in_use().await?;
