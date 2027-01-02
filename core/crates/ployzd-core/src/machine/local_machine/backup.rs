@@ -555,7 +555,6 @@ async fn answered<T>(read: impl Future<Output = T>) -> Result<T, BucketError> {
         .map_err(|_| BucketError::Unanswered)
 }
 
-/// Every Volume in `bucket` whose catalog opens, each with its listed backups, newest first.
 async fn listed_volumes(
     bucket: &Bucket,
     keys: &BackupKeys,
