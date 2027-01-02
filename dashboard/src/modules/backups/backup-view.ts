@@ -36,13 +36,17 @@ export type VolumeStatus = { readonly label: string; readonly tone: "success" | 
 export const failureText = (failure: BackupFailure, now: Date) =>
   `Last try failed ${formatRelativeTime(new Date(failure.at), now)}: ${failure.reason}`;
 
-export function volumeStatus({ bucket, unread, backups, failure }: BackupVolume): VolumeStatus {
+export function volumeStatus({ bucket, unread, deleted, backups, failure }: BackupVolume): VolumeStatus {
+  if (unread !== null) return { label: "Couldn't read", tone: "warning" };
+  if (deleted) {
+    const last = lastKeptUntil(backups);
+    return { label: last === null ? "Deleted" : `Deleted · kept until ${last}`, tone: "outline" };
+  }
   if (bucket === null) {
     const last = lastKeptUntil(backups);
     return { label: last === null ? "No backup" : `Old backups until ${last}`, tone: "outline" };
   }
   if (failure !== null) return { label: "Last backup failed", tone: "warning" };
-  if (unread) return { label: "Couldn't read", tone: "outline" };
   return backups.some((backup) => samePlace(backup.bucket, bucket)) ? { label: "Backed up", tone: "success" }
     : { label: "Starts within the hour", tone: "outline" };
 }

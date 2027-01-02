@@ -12,7 +12,7 @@ use ployz_core::{
     ChangeBackupsRequest, ClusterBackups, DockerVolumeName, FailedBackup, KeepKeyCopyRequest,
     KeyCopy, KeyCopyKept, ListBucketBackupsRequest, ListedBackup, ListedBucket, PlatformPurpose,
     ReadBucketKeyCopyRequest, ReadBucketRecordRequest, SealingPublicKey, ServiceMode,
-    SetBackupBucketRequest, VolumeOrigin,
+    SetBackupBucketRequest, UnreadVolume, VolumeOrigin,
     authority::{
         AuthorityRefusal, BackupEdit, BucketApproval, BucketFacts, BucketPlace, BucketRecord,
         InstalledBucket, NamedOrigin, ReadChange, RecordDigest, backups, bucket,
@@ -558,8 +558,9 @@ async fn answered<T>(read: impl Future<Output = T>) -> Result<T, BucketError> {
 async fn listed_volumes(
     bucket: &Bucket,
     keys: &BackupKeys,
-) -> Result<Vec<BucketVolume>, BucketError> {
+) -> Result<(Vec<BucketVolume>, Vec<UnreadVolume>), BucketError> {
     let volumes = answered(bucket.volumes()).await??;
+    let mut waiting: BTreeSet<_> = volumes.iter().copied().collect();
     let mut catalogs = stream::iter(volumes)
         .map(|volume| async move {
             let backups = VolumeBackups {
@@ -572,11 +573,27 @@ async fn listed_volumes(
         .buffer_unordered(CATALOG_READS_AT_ONCE)
         .boxed();
     let mut found = BTreeMap::new();
-    while let Some((volume, listed)) = answered(catalogs.next()).await? {
+    let mut unread = BTreeMap::new();
+    loop {
+        let (volume, listed) = match answered(catalogs.next()).await {
+            Ok(Some(read)) => read,
+            Ok(None) => break,
+            Err(error) if found.is_empty() => return Err(error),
+            Err(error) => {
+                unread.extend(
+                    waiting
+                        .into_iter()
+                        .map(|volume| (volume, error.to_string())),
+                );
+                break;
+            }
+        };
+        waiting.remove(&volume);
         let listed = match listed {
             Ok(listed) => listed,
             Err(error) => {
-                tracing::warn!(%volume, error = %ployz_core::error_chain::inline(&error), "passed over a Volume whose catalog doesn't open");
+                tracing::warn!(%volume, error = %ployz_core::error_chain::inline(&error), "couldn't read a Volume's backup catalog");
+                unread.insert(volume, error.to_string());
                 continue;
             }
         };
@@ -610,10 +627,16 @@ async fn listed_volumes(
         backups.sort_by_key(|backup| std::cmp::Reverse(backup.snapped));
         found.insert(volume, backups);
     }
-    Ok(found
-        .into_iter()
-        .map(|(volume, backups)| BucketVolume { volume, backups })
-        .collect())
+    Ok((
+        found
+            .into_iter()
+            .map(|(volume, backups)| BucketVolume { volume, backups })
+            .collect(),
+        unread
+            .into_iter()
+            .map(|(volume, why)| UnreadVolume { volume, why })
+            .collect(),
+    ))
 }
 
 fn read_held(data_dir: &Path) -> Result<TakenWhileTrusted, BackupError> {
@@ -668,7 +691,7 @@ impl Opened {
         key: &SealingKey,
         keys: &BackupKeys,
     ) -> Result<BucketBackups, BackupError> {
-        let volumes = listed_volumes(&self.bucket, keys).await?;
+        let (volumes, unread) = listed_volumes(&self.bucket, keys).await?;
         let record = bucket::installed(&self.held.approval, key.public_key())
             .map_err(|_| BackupError::NotThisCluster)?
             .record;
@@ -681,6 +704,7 @@ impl Opened {
                 generation: record.generation,
             },
             volumes,
+            unread,
         })
     }
 }

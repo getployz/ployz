@@ -59,7 +59,7 @@ Owners and admins can do this, and nothing restarts. The first backup starts wit
 right away with `ployz backup now data`.
 
 After you remove a volume's backup, or delete the volume, you can still restore what it has until
-each one's **kept until** date.
+each one's **kept until** date. A deleted volume stays under **Organization → Backups** until then.
 
 ## When backups run
 
@@ -81,8 +81,8 @@ earlier release that allows shared writes, gets no new backups.
 
 A backup still uploading after 14 days may be dropped: use a faster link or a closer bucket.
 
-If a volume's last backup failed, **Organization → Backups** says why, as does `ployz backup list`
-on that volume's server.
+If a volume's backups can't be read, **Organization → Backups** and `ployz backup list` say why. If
+its last backup failed, the dashboard says why, as does `ployz backup list` on that volume's server.
 
 ## See your backups
 

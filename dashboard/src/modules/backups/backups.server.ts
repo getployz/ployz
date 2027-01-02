@@ -1,5 +1,6 @@
 import "@tanstack/react-start/server-only";
-import type { ClusterBackups, MachineId } from "@ployz/sdk";
+import type { ClusterBackups, MachineId, RuntimeView } from "@ployz/sdk";
+import { volumeOrigin } from "@ployz/sdk/config";
 import { Effect } from "effect";
 import { type PloyzSdkError, type PloyzSession, refusalWords, refusedByClusterState } from "#/modules/runtime/ployz.server";
 import type { Actor } from "#/modules/identity/actor";
@@ -9,7 +10,7 @@ import { firstRuntimeRows, OrganizationRuntime } from "#/modules/runtime/organiz
 import { heldSealingKey } from "#/modules/sealing/awaited-key";
 import { readSealingRecovery } from "#/modules/sealing/sealing-key.server";
 import { Unavailable, Validation } from "#/server/public-error";
-import { type BackupsOverview, type BackupTerms, overviewOf, type PasskeyBackupApproval, type PasskeyBucketApproval } from "./backups";
+import { type BackupsOverview, type BackupTerms, type HeldVolumes, overviewOf, type PasskeyBackupApproval, type PasskeyBucketApproval } from "./backups";
 
 const NO_RECOVERY_CODE = "Make a recovery code first: ployz recovery rotate.";
 
@@ -21,6 +22,7 @@ const holders = Effect.fn("Backups.holders")(function* (organizationId: string) 
   const machines = rows?.machines.map(({ machine }) => machine) ?? [];
   return {
     cluster: heldSealingKey(machines.map((machine) => machine.runtime.sealing)),
+    containers: rows?.containers ?? null,
     ids: machines.filter((machine) => machine.runtime.sealing?.kind === "held").map(({ id }): MachineId => id),
   };
 });
@@ -69,14 +71,26 @@ const failures = Effect.fn("Backups.failures")(function* (organizationId: string
   return answers.flat();
 }, Effect.scoped);
 
+const heldVolumes = Effect.fn("Backups.heldVolumes")(function* (organizationId: string, containers: RuntimeView["containers"] | null) {
+  if (containers === null) return null;
+  const opened = yield* (yield* OrganizationRuntime).open(organizationId);
+  if (opened.status !== "connected") return null;
+  const { copies, unanswered: silent } = yield* opened.connected.observeCopies().pipe(Effect.timeout("5 seconds"));
+  if (silent.length > 0) return null;
+  const mounted = containers.flatMap(({ resolved_spec: { volumes } }) => volumes ?? []).flatMap(({ source }) =>
+    source.kind === "provisioned" ? [{ docker: source.name, origin: volumeOrigin(source.name, source.birth ?? null) }] : []);
+  return { docker: new Set(copies.map(({ name }) => name)), mounted } satisfies HeldVolumes;
+}, Effect.scoped);
+
 export const readBackups = Effect.fn("Backups.read")(function* (actor: Actor, input: { readonly organizationSlug: string }) {
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "volumes:read");
-  const { ids } = yield* holders(organization.id);
+  const { ids, containers } = yield* holders(organization.id);
   return yield* Effect.all([
+    heldVolumes(organization.id, containers).pipe(Effect.orElseSucceed(() => null)),
     listFromAnyHolder(organization.id, ids),
     failures(organization.id, ids).pipe(Effect.orElseSucceed(() => [])),
   ], { concurrency: "unbounded" }).pipe(
-    Effect.map(([listed, failed]) => overviewOf(listed, [...listed.failed ?? [], ...failed], environmentLabel)),
+    Effect.map(([volumes, listed, failed]) => overviewOf(listed, [...listed.failed ?? [], ...failed], environmentLabel, volumes)),
     Effect.orElseSucceed((): BackupsOverview => ({ state: "unreachable" })),
   );
 });

@@ -866,7 +866,7 @@ async fn store_catalog(
 }
 
 #[tokio::test]
-async fn a_listing_needs_only_each_volumes_catalog_and_passes_over_one_that_doesnt_open() {
+async fn a_listing_needs_only_each_volumes_catalog_and_names_one_that_doesnt_open() {
     let bucket = Bucket::in_memory();
     let keys = SealingKey::generate().backup_keys();
     let [first, unopenable, empty, last] =
@@ -879,9 +879,9 @@ async fn a_listing_needs_only_each_volumes_catalog_and_passes_over_one_that_does
         .await
         .unwrap();
 
-    let listed: Vec<_> = listed_volumes(&bucket, &keys)
-        .await
-        .unwrap()
+    let (volumes, unread) = listed_volumes(&bucket, &keys).await.unwrap();
+    assert!(matches!(unread[..], [UnreadVolume { volume, .. }] if volume == unopenable));
+    let listed: Vec<_> = volumes
         .into_iter()
         .map(|BucketVolume { volume, backups }| {
             let backups: Vec<_> = backups
@@ -909,7 +909,7 @@ async fn a_listing_takes_as_long_as_the_bucket_keeps_answering() {
         for byte in 1..=24 {
             store_catalog(&bucket, &keys, VolumeOrigin::from_bytes([byte; 32]), 1, 100).await;
         }
-        Ok::<_, BucketError>(listed_volumes(&bucket, &keys).await?.len())
+        Ok::<_, BucketError>(listed_volumes(&bucket, &keys).await?.0.len())
     };
     let [steady, silent] = [3, 60].map(Duration::from_secs);
 

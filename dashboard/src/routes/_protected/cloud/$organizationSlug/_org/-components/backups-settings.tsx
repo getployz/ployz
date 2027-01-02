@@ -64,15 +64,19 @@ function Buckets({ organizationSlug, buckets, operate }: { organizationSlug: str
   </SettingsSection>;
 }
 
-function RemoveBucket({ organizationSlug, bucket: { place, backsUp }, onClose }: { organizationSlug: string; bucket: BackupBucket; onClose: () => void }) {
+function RemoveBucket({ organizationSlug, bucket: { place, backsUp, backsUpDeleted }, onClose }: { organizationSlug: string; bucket: BackupBucket; onClose: () => void }) {
   const change = useChangeBackups(organizationSlug);
   const used = backsUp.length > 0;
+  async function remove() {
+    if (backsUpDeleted.length > 0) await change.mutateAsync({ volumes: { volumes: [...backsUpDeleted] } });
+    await change.mutateAsync({ remove_bucket: place });
+  }
   return <ConfirmDialog open onOpenChange={(open) => { if (!open) onClose(); }}
     title={used ? `${place.bucket} is in use` : `Remove bucket ${place.bucket}?`}
     description={used ? `It backs up ${backsUp.join(", ")}. Remove ${backsUp.length === 1 ? "that backup" : "those backups"} first.`
       : "You won't be able to restore the backups in it. Its files stay."}
     failure={change.error?.message} actionLabel="Remove" actionDisabled={used} variant="destructive"
-    onConfirm={() => change.mutateAsync({ remove_bucket: place }).then(() => {
+    onConfirm={() => remove().then(() => {
       toast("Bucket removed");
       onClose();
     }, () => {})} />;
@@ -161,6 +165,7 @@ function VolumeBackupsSheet({ organizationSlug, volume, operate, onClose }: {
         <SheetDescription>{last === null ? null : `Last backup kept until ${last}`}</SheetDescription>
       </SheetHeader>
       <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-4 pb-4">
+        {volume === null || volume.unread === null ? null : <p role="alert" className="text-sm text-destructive">{`Couldn't read its backups: ${volume.unread}`}</p>}
         {volume === null || volume.failure === null ? null : <p role="alert" className="text-sm text-destructive">{failureText(volume.failure, now)}</p>}
         {volume === null ? null : <BackupList backups={volume.backups} />}
       </div>
