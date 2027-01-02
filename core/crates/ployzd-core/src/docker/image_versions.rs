@@ -438,7 +438,7 @@ mod tests {
             .map(|(hours, label)| run("shop", label, hours))
             .collect();
         for (keep, first) in [(Keep::Ten, 11), (Keep::Three, 4), (Keep::Previous, 2)] {
-            let mut expected = labels[first..].to_vec();
+            let mut expected = labels.split_at(first).1.to_vec();
             expected.reverse();
             assert_eq!(
                 surplus(&images, &["v00"], &runs, keep),
