@@ -156,6 +156,7 @@ impl VolumeBackups<'_> {
         reserved: &Reserved,
         guid: u64,
         manifest: ManifestDigest,
+        bound: u64,
     ) -> Result<Published, CatalogError> {
         loop {
             let held = self.read().await?;
@@ -208,6 +209,7 @@ impl VolumeBackups<'_> {
                 snapped: reserved.snapped,
                 guid,
                 base: reserved.base.map(|base| base.upload),
+                bound,
             });
             match self.write(&held, &catalog).await {
                 Ok(()) => return Ok(Published::Listed),

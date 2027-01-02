@@ -69,6 +69,7 @@ async fn a_prune_drops_an_abandoned_upload_from_the_catalog_and_deletes_its_obje
                 snapped: START,
                 guid: 1,
                 base: None,
+                bound: 1 << 30,
             }],
             pending: vec![PendingUpload {
                 upload: 1,
@@ -155,7 +156,7 @@ async fn a_publish_after_a_prune_abandoned_its_reservation_is_refused_and_its_ob
 
     assert_eq!(
         backups
-            .publish(&upload, 1, ManifestDigest::of(b"manifest"))
+            .publish(&upload, 1, ManifestDigest::of(b"manifest"), 1 << 30)
             .await
             .unwrap(),
         Published::Abandoned
@@ -183,11 +184,11 @@ async fn a_published_backup_is_listed_once_and_its_diff_names_its_manifest() {
     );
     let manifest = ManifestDigest::of(b"full");
     assert_eq!(
-        backups.publish(&full, 1, manifest).await.unwrap(),
+        backups.publish(&full, 1, manifest, 1 << 30).await.unwrap(),
         Published::Listed
     );
     assert_eq!(
-        backups.publish(&full, 1, manifest).await.unwrap(),
+        backups.publish(&full, 1, manifest, 1 << 30).await.unwrap(),
         Published::Listed
     );
     let hourly = reserved(
@@ -207,7 +208,9 @@ async fn a_published_backup_is_listed_once_and_its_diff_names_its_manifest() {
             guid: 1,
         })
     );
-    assert_eq!(backups.read().await.unwrap().catalog.listed.len(), 1);
+    let listed = backups.listed().await.unwrap();
+    let bounds: Vec<_> = listed.iter().map(|entry| entry.bound).collect();
+    assert_eq!(bounds, [1 << 30]);
 }
 
 #[tokio::test]
@@ -228,7 +231,7 @@ async fn back_up_now_takes_an_hourly_before_one_is_due_unless_nothing_was_writte
             .unwrap(),
     );
     backups
-        .publish(&full, 1, ManifestDigest::of(b"full"))
+        .publish(&full, 1, ManifestDigest::of(b"full"), 1 << 30)
         .await
         .unwrap();
     let soon = at(START + 60);
@@ -304,7 +307,7 @@ async fn a_resumed_upload_never_replaces_the_manifest_its_listed_attempt_names()
         backups.put_manifest(&full, manifest(vec![65])).await,
         Err(CatalogError::ManifestDiffers)
     ));
-    backups.publish(&full, 1, digest).await.unwrap();
+    backups.publish(&full, 1, digest, 1 << 30).await.unwrap();
     assert_eq!(
         backups.standing(full.attempt).await.unwrap(),
         Standing::Listed(digest)

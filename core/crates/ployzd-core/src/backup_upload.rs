@@ -225,7 +225,9 @@ impl Upload<'_> {
             .put_manifest(&reserved, self.backups.keys.seal(&manifest)?)
             .await?;
         Ok(Uploaded::Published(
-            self.backups.publish(&reserved, guid, digest).await?,
+            self.backups
+                .publish(&reserved, guid, digest, snapped.bound)
+                .await?,
         ))
     }
 

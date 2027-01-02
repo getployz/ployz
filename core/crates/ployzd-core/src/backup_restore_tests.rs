@@ -77,6 +77,7 @@ async fn write(
             snapped: manifest.snapped,
             guid,
             base: base.map(|base| base.entry.upload),
+            bound: manifest.bound,
         },
         manifest,
         sealed,

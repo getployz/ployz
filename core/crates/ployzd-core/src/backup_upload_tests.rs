@@ -154,10 +154,16 @@ async fn a_retry_never_writes_to_an_attempt_whose_publish_lands_late() {
         let stored = objects(&bucket, &first_prefix).await;
 
         if publish_lands_first {
-            backups.publish(&first, TARGET, digest).await.unwrap();
+            backups
+                .publish(&first, TARGET, digest, 1 << 30)
+                .await
+                .unwrap();
         }
         let settled = backups.retire(first.attempt).await.unwrap();
-        let late = backups.publish(&first, TARGET, digest).await.unwrap();
+        let late = backups
+            .publish(&first, TARGET, digest, 1 << 30)
+            .await
+            .unwrap();
         let second = reserve(When::Now).await;
         let mut stream = record(TARGET + 1, 0);
         stream.extend_from_slice(b"second");
