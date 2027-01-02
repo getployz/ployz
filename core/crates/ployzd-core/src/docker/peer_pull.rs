@@ -2471,7 +2471,14 @@ esac
                 last_tagged: Some(now - days * 24 * 60 * 60),
             })
             .collect::<Vec<_>>();
-        let removed = crate::docker::images::superseded(&images, "app", true, now);
+        let removed = crate::docker::image_versions::CleanupInputs {
+            images: &images,
+            in_use: &Default::default(),
+            runs: &[],
+            service_names: None,
+            now,
+        }
+        .surplus(crate::docker::image_versions::Keep::Previous);
         assert_eq!(
             removed,
             [retention_tag(&format!("app@{}", digests[0])).unwrap()]
